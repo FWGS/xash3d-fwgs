@@ -656,8 +656,8 @@ void SV_RestartDecals( void )
 
 	numdecals = ref.dllFuncs.R_CreateDecalList( list );
 
-	// remove decals from map
-	ref.dllFuncs.R_ClearAllDecals();
+	// remove decals from map for clean demo recording state (keep permanent)
+	ref.dllFuncs.R_ClearAllDecals( false );
 
 	// write decals into reliable datagram
 	msg = SV_GetReliableDatagram();
@@ -666,6 +666,11 @@ void SV_RestartDecals( void )
 	for( int i = 0; i < numdecals; i++ )
 	{
 		decallist_t *entry = &list[i];
+
+		// skip permanent decals - they're map data sent via svc_bspdecal on map load
+		if( FBitSet( entry->flags, FDECAL_PERMANENT ))
+			continue;
+
 		int modelIndex = SV_PEntityOfEntIndex( entry->entityIndex, true )->v.modelindex;
 
 		// game override
@@ -3046,9 +3051,9 @@ static void SV_AllocStringPool( void )
 	{
 		str64.maxstringarray = Q_atoi( lenstr );
 		if( str64.maxstringarray < 1024 || str64.maxstringarray >= INT_MAX )
-			str64.maxstringarray = 65536 * Q_ceil( GI->max_edicts / 1024.0f );
+			str64.maxstringarray = 65536 * ceil( GI->max_edicts / 1024.0f );
 	}
-	else str64.maxstringarray = 65536 * Q_ceil( GI->max_edicts / 1024.0f );
+	else str64.maxstringarray = 65536 * ceil( GI->max_edicts / 1024.0f );
 	if( Sys_CheckParm( "-str64dup" ) )
 		str64.allowdup = true;
 
@@ -3274,11 +3279,11 @@ void SV_PrintStr64Stats_f( void )
 	Con_Printf( "====================\n" );
 	Con_Printf( "64 bit string pool statistics\n" );
 	Con_Printf( "====================\n" );
-	Con_Printf( "string array size: %lu\n", str64.maxstringarray );
-	Con_Printf( "total alloc %lu\n", str64.totalalloc );
-	Con_Printf( "maximum array usage: %lu\n", str64.maxalloc );
-	Con_Printf( "overflow counter: %lu\n", str64.numoverflows );
-	Con_Printf( "dup string counter: %lu\n", str64.numdups );
+	Con_Printf( "string array size: %zu\n", str64.maxstringarray );
+	Con_Printf( "total alloc %zu\n", str64.totalalloc );
+	Con_Printf( "maximum array usage: %zu\n", str64.maxalloc );
+	Con_Printf( "overflow counter: %zu\n", str64.numoverflows );
+	Con_Printf( "dup string counter: %zu\n", str64.numdups );
 #else // !XASH_64BIT
 	Con_Printf( "Not implemented\n" );
 #endif // !XASH_64BIT
@@ -3783,7 +3788,9 @@ static void GAME_EXPORT pfnSetClientMaxspeed( const edict_t *pEdict, float fNewM
 	// There isn't any reference to "maxspd" anywhere except some commented-out code in SDK
 	Info_SetValueForKeyf( cl->physinfo, "maxspd", MAX_INFO_STRING, "%.f", fNewMaxspeed );
 
-	cl->edict->v.maxspeed = fNewMaxspeed;
+	// cl->edict is NULL once the client has dropped, but game dlls (e.g. Marine Bot)
+	// may still call this for its edict, so write to the edict we've been given
+	((edict_t *)pEdict)->v.maxspeed = fNewMaxspeed;
 }
 
 /*
@@ -4759,8 +4766,8 @@ static enginefuncs_t gEngfuncs =
 	pfnRegUserMsg,
 	pfnAnimationAutomove,
 	pfnGetBonePosition,
-	(void*)pfnFunctionFromName,
-	(void*)pfnNameForFunction,
+	pfnFunctionFromName,
+	pfnNameForFunction,
 	pfnClientPrintf,
 	pfnServerPrint,
 	Cmd_Args,
@@ -5081,6 +5088,13 @@ static void SV_LoadFromFile( const char *mapname, char *entities )
 
 			if( !SV_ParseEdict( &entities, ent ))
 				continue;
+
+			if( deathmatch.value && FBitSet( host.bugcomp, BUGCOMP_SPAWNFLAG_NOT_DEATHMATCH ) && FBitSet( ent->v.spawnflags, SF_NOT_DEATHMATCH ))
+			{
+				SV_FreeEdict( ent );
+				inhibited++;
+				continue;
+			}
 
 			if( svgame.dllFuncs.pfnSpawn( ent ) == -1 )
 			{
