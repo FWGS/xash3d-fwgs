@@ -89,9 +89,9 @@ bool CFreeTypeFont::Create(const char *name, int tall, int weight, int blur, flo
 	}
 
 	FT_Set_Pixel_Sizes( face, 0, tall );
-	m_iAscent = PIXEL(face->size->metrics.ascender );
-	m_iHeight = PIXEL( face->size->metrics.height );
-	m_iMaxCharWidth = PIXEL(face->size->metrics.max_advance );
+	m_iAscent = PIXEL( face->size->metrics.ascender );
+	m_iHeight = PIXEL( face->size->metrics.ascender - face->size->metrics.descender );
+	m_iMaxCharWidth = PIXEL( face->size->metrics.max_advance );
 
 	return true;
 }

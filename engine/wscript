@@ -339,7 +339,6 @@ def build(bld):
 			font_sources = [
 				'client/font/TrueTypeFont.cpp',
 				'client/font/BMPUtils.cpp',
-				'../3rdparty/miniutl/utlmemory.cpp',
 			]
 			if bld.get_define('XASH_ENGINE_FONT_STB'):
 				font_sources += ['client/font/StbFont.cpp']
@@ -350,7 +349,7 @@ def build(bld):
 				# Windows WinAPI backend
 				font_sources += ['client/font/WinAPIFont.cpp']
 			source += font_sources
-			includes += ['client/font', '../3rdparty/miniutl']
+			includes += ['client/font']
 
 		# Android port is linked differently
 		if bld.env.DEST_OS == 'android':

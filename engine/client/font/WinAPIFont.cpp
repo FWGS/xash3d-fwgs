@@ -214,8 +214,8 @@ void CWinAPIFont::GetCharRGBA( int ch, Point pt, Size sz, unsigned char *rgba, S
 			}
 		}
 
-		drawSize.w = glyphMetrics.gmBlackBoxX - xstart + m_iOutlineSize * 2 + m_iBlur * 2;;
-		drawSize.h = glyphMetrics.gmBlackBoxY;
+		drawSize.w = glyphMetrics.gmBlackBoxX - xstart + m_iOutlineSize * 2 + m_iBlur * 2;
+		drawSize.h = glyphMetrics.gmBlackBoxY + m_iOutlineSize * 2 + m_iBlur * 2;
 	}
 	else
 	{
@@ -283,7 +283,7 @@ void CWinAPIFont::GetCharRGBA( int ch, Point pt, Size sz, unsigned char *rgba, S
 		}
 
 		drawSize.w = wide + m_iOutlineSize + m_iBlur * 2;
-		drawSize.h = tall;
+		drawSize.h = tall + m_iBlur * 2;
 	}
 	ApplyBlur( sz, rgba );
 	ApplyOutline( Point( 0, 0 ), sz, rgba );

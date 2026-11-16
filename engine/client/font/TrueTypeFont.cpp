@@ -37,12 +37,53 @@ CTrueTypeFont::CTrueTypeFont()
 	: m_iTall(), m_iWeight(), m_iFlags(),
 	m_iHeight(), m_iMaxCharWidth(), m_iAscent(),
 	m_iBlur(), m_fBrighten(),
-	m_iEllipsisWide( 0 ),
-	m_glyphs(0, 0), m_ABCCache( 0, 0 )
+	m_iEllipsisWide( 0 )
 {
 	m_szTextureName[0] = m_szName[0] = 0;
-	SetDefLessFunc( m_glyphs );
-	SetDefLessFunc( m_ABCCache );
+	memset( m_glyphPages, 0, sizeof( m_glyphPages ) );
+	memset( m_abcPages, 0, sizeof( m_abcPages ) );
+}
+
+// top byte selects page, low byte selects slot
+#define PAGE_IDX(ch) ((ch) >> 8)
+#define SLOT_IDX(ch) ((ch) & 0xFF)
+
+CTrueTypeFont::glyph_t *CTrueTypeFont::GetGlyph( int ch ) const
+{
+	if( ch < 0 || ch > 0xFFFF || !m_glyphPages[PAGE_IDX( ch )] )
+		return NULL;
+	glyph_t *g = &m_glyphPages[PAGE_IDX( ch )][SLOT_IDX( ch )];
+	return g->valid ? g : NULL;
+}
+
+void CTrueTypeFont::PutGlyph( const CTrueTypeFont::glyph_t &g )
+{
+	if( g.ch < 0 || g.ch > 0xFFFF )
+		return;
+	if( !m_glyphPages[PAGE_IDX( g.ch )] )
+		m_glyphPages[PAGE_IDX( g.ch )] = new glyph_t[256];
+	glyph_t &slot = m_glyphPages[PAGE_IDX( g.ch )][SLOT_IDX( g.ch )];
+	slot = g;
+	slot.valid = true;
+}
+
+CTrueTypeFont::abc_t *CTrueTypeFont::GetABC( int ch ) const
+{
+	if( ch < 0 || ch > 0xFFFF || !m_abcPages[PAGE_IDX( ch )] )
+		return NULL;
+	abc_t *a = &m_abcPages[PAGE_IDX( ch )][SLOT_IDX( ch )];
+	return a->valid ? a : NULL;
+}
+
+void CTrueTypeFont::PutABC( const CTrueTypeFont::abc_t &a )
+{
+	if( a.ch < 0 || a.ch > 0xFFFF )
+		return;
+	if( !m_abcPages[PAGE_IDX( a.ch )] )
+		m_abcPages[PAGE_IDX( a.ch )] = new abc_t[256];
+	abc_t &slot = m_abcPages[PAGE_IDX( a.ch )][SLOT_IDX( a.ch )];
+	slot = a;
+	slot.valid = true;
 }
 
 
@@ -91,8 +132,6 @@ void CTrueTypeFont::GetTextureName( char *dst, size_t len ) const
 	}
 }
 
-#define MAX_PAGE_SIZE 256
-
 void CTrueTypeFont::UploadGlyphsForRanges(charRange_t *range, int rangeSize)
 {
 	const int maxWidth = GetMaxCharWidth();
@@ -119,8 +158,10 @@ void CTrueTypeFont::UploadGlyphsForRanges(charRange_t *range, int rangeSize)
 	byte *temp = new byte[tempSize];
 
 	// abscissa atlas optimization
-	CUtlVector<uint> lines;
+	uint lines[MAX_ATLAS_ROWS];
+	int numLines = 0;
 	int line = 0;
+	memset( lines, 0, sizeof( lines ) );
 
 	// texture is reversed by Y coordinates
 	int xstart = 0, ystart = hdr->height-1;
@@ -143,23 +184,25 @@ void CTrueTypeFont::UploadGlyphsForRanges(charRange_t *range, int rangeSize)
 			if( xstart + drawSize.w > (int)hdr->width )
 			{
 				// update or push
-				if( lines.IsValidIndex( line ) )
+				if( line < numLines )
 				{
 					lines[line] = xstart;
 					line++;
 					// do we have next or don't have it yet?
-					if( lines.IsValidIndex( line ) )
+					if( line < numLines )
 						xstart = lines[line];
 					else
 						xstart = 0;
 				}
 				else
 				{
-					lines.AddToTail(xstart);
+					if( numLines < MAX_ATLAS_ROWS )
+						lines[numLines++] = xstart;
+					else
+						Con_Printf( S_WARN "Font atlas exceeded MAX_ATLAS_ROWS (%d) for %s\n", MAX_ATLAS_ROWS, m_szName );
 					line++;
 					// obviously we don't have next
 					xstart = 0;
-
 				}
 				ystart -= height + 1; // HACKHACK: Add more space between rows, this removes ugly 1 height pixel rubbish
 
@@ -220,7 +263,7 @@ void CTrueTypeFont::UploadGlyphsForRanges(charRange_t *range, int rangeSize)
 			glyph.offX = m_iBlur + m_iOutlineSize;
 			glyph.offY = m_iBlur + m_iOutlineSize;
 
-			m_glyphs.Insert( glyph );
+			PutGlyph( glyph );
 		}
 	}
 
@@ -231,11 +274,14 @@ void CTrueTypeFont::UploadGlyphsForRanges(charRange_t *range, int rangeSize)
 
 	delete[] temp;
 
-	for( int i = m_glyphs.FirstInorder();; i = m_glyphs.NextInorder( i ) )
+	for( int i = 0; i < 256; i++ )
 	{
-		m_glyphs[i].texture = hImage;
-		if( i == m_glyphs.LastInorder() )
-			break;
+		if( m_glyphPages[i] )
+		{
+			for( int j = 0; j < 256; j++ )
+				if( m_glyphPages[i][j].valid )
+					m_glyphPages[i][j].texture = hImage;
+		}
 	}
 
 	int dotWideA, dotWideB, dotWideC;
@@ -252,24 +298,27 @@ CTrueTypeFont::~CTrueTypeFont()
 		if( handle )
 			ref.dllFuncs.GL_FreeTexture( handle );
 	}
+	for( int i = 0; i < 256; i++ )
+	{
+		delete[] m_glyphPages[i];
+		delete[] m_abcPages[i];
+	}
 }
 
 void CTrueTypeFont::GetCharABCWidths( int ch, int &a, int &b, int &c )
 {
-	abc_t find;
-	find.ch = ch;
-
-	const int i = m_ABCCache.Find( find );
-	if( m_ABCCache.IsValidIndex( i ))
+	abc_t *pabc = GetABC( ch );
+	if( pabc )
 	{
-		find = m_ABCCache[i];
-		a = find.a;
-		b = find.b;
-		c = find.c;
+		a = pabc->a;
+		b = pabc->b;
+		c = pabc->c;
 		return;
 	}
 
 	// not found in cache
+	abc_t find;
+	find.ch = ch;
 	GetCharABCWidthsNoCache( ch, find.a, find.b, find.c );
 
 	find.a -= m_iBlur;
@@ -279,7 +328,7 @@ void CTrueTypeFont::GetCharABCWidths( int ch, int &a, int &b, int &c )
 	b = find.b;
 	c = find.c;
 
-	m_ABCCache.Insert( find );
+	PutABC( find );
 }
 
 void CTrueTypeFont::ApplyBlur(Size rgbaSz, byte *rgba)
@@ -474,12 +523,11 @@ int CTrueTypeFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int
 		}
 	}
 
-	CTrueTypeFont::glyph_t find( ch );
-	int idx = m_glyphs.Find( find );
+	CTrueTypeFont::glyph_t *pglyph = GetGlyph( ch );
 
-	if( m_glyphs.IsValidIndex( idx ) )
+	if( pglyph )
 	{
-		CTrueTypeFont::glyph_t &glyph = m_glyphs[idx];
+		CTrueTypeFont::glyph_t &glyph = *pglyph;
 
 		int r, g, b, alpha;
 
@@ -617,7 +665,7 @@ bool CTrueTypeFont::ReadFromCache( const char *filename, charRange_t *range, siz
 
 	bmp = reinterpret_cast<bmp_t *>(data + sizeof( cached_font_t ) + hdr->charsCount * sizeof( char_data_t ));
 
-	if( bmp->id[0] != 'B' && bmp->id[1] != 'M' )
+	if( bmp->id[0] != 'B' || bmp->id[1] != 'M' )
 	{
 		Con_Printf( "Font cache BMP file id check failed\n" );
 		Mem_Free( data );
@@ -674,14 +722,14 @@ bool CTrueTypeFont::ReadFromCache( const char *filename, charRange_t *range, siz
 			glyph.offX = ch->offX;
 			glyph.offY = ch->offY;
 
-			m_glyphs.Insert( glyph );
+			PutGlyph( glyph );
 
 			abc.ch = ch->ch;
 			abc.a = ch->a;
 			abc.b = ch->b;
 			abc.c = ch->c;
 
-			m_ABCCache.Insert( abc );
+			PutABC( abc );
 
 			ch++;
 		}
@@ -730,17 +778,21 @@ void CTrueTypeFont::SaveToCache( const char *filename, charRange_t *range, size_
 			ch.ch = range[i].Character( j );
 			GetCharABCWidths( ch.ch, ch.a, ch.b, ch.c );
 
-			glyph_t glyph( ch.ch );
-			int idx = m_glyphs.Find( glyph );
+			glyph_t *pglyph = GetGlyph( ch.ch );
 
-			glyph = m_glyphs[idx];
-
-			ch.left   = glyph.rect.left;
-			ch.right  = glyph.rect.right;
-			ch.bottom = glyph.rect.bottom;
-			ch.top    = glyph.rect.top;
-			ch.offX   = glyph.offX;
-			ch.offY   = glyph.offY;
+			if( pglyph )
+			{
+				ch.left = pglyph->rect.left;
+				ch.right = pglyph->rect.right;
+				ch.bottom = pglyph->rect.bottom;
+				ch.top = pglyph->rect.top;
+				ch.offX = pglyph->offX;
+				ch.offY = pglyph->offY;
+			}
+			else
+			{
+				ch.left = ch.right = ch.bottom = ch.top = ch.offX = ch.offY = 0;
+			}
 
 			memcpy( buf_p, &ch, sizeof( ch ));
 			buf_p += sizeof( ch );
@@ -765,13 +817,11 @@ CTrueTypeFontManager *g_TTFontMgr;
 // CTrueTypeFontManager
 // ============================================================
 
-CTrueTypeFontManager::CTrueTypeFontManager()
+CTrueTypeFontManager::CTrueTypeFontManager( ) : m_nFonts( 0 ), m_nFontFiles( 0 )
 {
 #if defined( XASH_ENGINE_FONT_FREETYPE )
 	CFreeTypeFont::InitLibrary();
 #endif
-	m_Fonts.EnsureCapacity( 4 );
-	m_FontFiles.EnsureCapacity( 2 );
 }
 
 CTrueTypeFontManager::~CTrueTypeFontManager()
@@ -781,27 +831,28 @@ CTrueTypeFontManager::~CTrueTypeFontManager()
 	CFreeTypeFont::DoneLibrary();
 #endif
 
-	for( int i = 0; i < m_FontFiles.Count(); i++ )
+	for( int i = 0; i < m_nFontFiles; i++ )
 		Mem_Free( m_FontFiles[i].data );
+	m_nFontFiles = 0;
 }
 
 void CTrueTypeFontManager::DeleteAllFonts()
 {
-	for( int i = 0; i < m_Fonts.Count(); i++ )
+	for( int i = 0; i < m_nFonts; i++ )
 	{
 		delete m_Fonts[i];
 	}
-	m_Fonts.RemoveAll();
+	m_nFonts = 0;
 }
 
 void CTrueTypeFontManager::DeleteFont( CTrueTypeFont *font )
 {
-	for( int i = 0; i < m_Fonts.Count(); i++ )
+	for( int i = 0; i < m_nFonts; i++ )
 	{
 		if( m_Fonts[i] == font )
 		{
 			delete font;
-			m_Fonts.FastRemove( i );
+			m_Fonts[i] = m_Fonts[--m_nFonts];
 			return;
 		}
 	}
@@ -809,6 +860,12 @@ void CTrueTypeFontManager::DeleteFont( CTrueTypeFont *font )
 
 CTrueTypeFont *CTrueTypeFontManager::CreateFont( const char *name, int tall, int weight, int flags, int outlineSize )
 {
+	if( m_nFonts >= MAX_LOADED_FONTS )
+	{
+		Con_Printf( "CTrueTypeFontManager::CreateFont: font limit reached (%d)\n", MAX_LOADED_FONTS );
+		return NULL;
+	}
+
 #if defined( XASH_ENGINE_FONT_STB )
 	CStbFont *font = new CStbFont();
 #elif defined( XASH_ENGINE_FONT_FREETYPE )
@@ -825,7 +882,7 @@ CTrueTypeFont *CTrueTypeFontManager::CreateFont( const char *name, int tall, int
 		return NULL;
 	}
 
-	m_Fonts.AddToTail( font );
+	m_Fonts[m_nFonts++] = font;
 	return font;
 }
 
@@ -858,7 +915,7 @@ bool CTrueTypeFontManager::FindFontDataFile( const char *name, int tall, int wei
 byte *CTrueTypeFontManager::LoadFontDataFile( const char *vfspath, int *plen )
 {
 	// return cached copy if we already loaded this .ttf
-	for( int i = 0; i < m_FontFiles.Count(); i++ )
+	for( int i = 0; i < m_nFontFiles; i++ )
 	{
 		if( !Q_strcmp( m_FontFiles[i].path, vfspath ))
 		{
@@ -871,13 +928,20 @@ byte *CTrueTypeFontManager::LoadFontDataFile( const char *vfspath, int *plen )
 	byte *p = g_fsapi.LoadFile( vfspath, &len, false );
 	if( !p ) return NULL;
 
+	if( m_nFontFiles >= MAX_CACHED_FONT_FILES )
+	{
+		Con_Printf( S_WARN "CTrueTypeFontManager: font file cache full (%d), %s will not be cached\n", MAX_CACHED_FONT_FILES, vfspath );
+		if( plen ) *plen = (int)len;
+		return p;
+	}
+
 	fontfile_t ff;
 	Q_strncpy( ff.path, vfspath, sizeof( ff.path ));
 	ff.data = p;
 	ff.len  = (int)len;
-	m_FontFiles.AddToTail( ff );
+	m_FontFiles[m_nFontFiles++] = ff;
 
-	if( plen ) *plen = len;
+	if( plen ) *plen = (int)len;
 	return p;
 }
 

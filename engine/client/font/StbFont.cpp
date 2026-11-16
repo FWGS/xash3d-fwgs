@@ -188,7 +188,7 @@ void CStbFont::GetCharABCWidthsNoCache(int ch, int &a, int &b, int &c)
 
 bool CStbFont::HasChar(int ch) const
 {
-	return true;
+	return stbtt_FindGlyphIndex( &m_fontInfo, ch ) != 0;
 }
 
 #endif // XASH_ENGINE_FONT_STB

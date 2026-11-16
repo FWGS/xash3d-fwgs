@@ -18,15 +18,6 @@ GNU General Public License for more details.
 
 #include "xash3d_types.h"
 #include "wrect.h"
-#if defined(Assert)
-#undef Assert
-#endif
-#if defined(Msg)
-#undef Msg
-#endif
-
-#include "utlrbtree.h"
-#include "utlvector.h"
 #include "BMPUtils.h"
 #include "menu_int.h"
 
@@ -80,6 +71,12 @@ struct charRange_t
 		return chMin + pos;
 	}
 };
+
+// font engine capacities
+#define MAX_PAGE_SIZE         256
+#define MAX_ATLAS_ROWS        1024
+#define MAX_LOADED_FONTS      64
+#define MAX_CACHED_FONT_FILES 32
 
 class CTrueTypeFont
 {
@@ -146,33 +143,30 @@ private:
 
 	struct glyph_t
 	{
-		glyph_t() : ch( 0 ), texture( 0 ), rect(), offX( 0 ), offY( 0 ) { }
-		glyph_t( int ch ) : ch( ch ), texture( 0 ), rect(), offX( 0 ), offY( 0 ) { }
+		glyph_t( ) : ch( 0 ), texture( 0 ), rect( ), offX( 0 ), offY( 0 ), valid( false ) { }
+		glyph_t( int ch ) : ch( ch ), texture( 0 ), rect( ), offX( 0 ), offY( 0 ), valid( false ) { }
 		int ch;
 		int texture; // engine GL texture handle
 		wrect_t rect;
 		int offX; // pixels from rect left to glyph origin
 		int offY; // pixels from rect top to glyph baseline
-
-		bool operator< (const glyph_t &a) const
-		{
-			return ch < a.ch;
-		}
+		bool valid;
 	};
 
 	struct abc_t
 	{
+		abc_t( ) : ch( 0 ), a( 0 ), b( 0 ), c( 0 ), valid( false ) { }
 		int ch;
 		int a, b, c;
-
-		bool operator< ( const abc_t &a ) const
-		{
-			return ch < a.ch;
-		}
+		bool valid;
 	};
 
-	CUtlRBTree<glyph_t, int> m_glyphs;
-	CUtlRBTree<abc_t, int>   m_ABCCache;
+	glyph_t *m_glyphPages[256];
+	abc_t *m_abcPages[256];
+	glyph_t *GetGlyph( int ch ) const;
+	void     PutGlyph( const glyph_t &g );
+	abc_t *GetABC( int ch ) const;
+	void     PutABC( const abc_t &a );
 
 	char m_szTextureName[256];
 };
@@ -194,7 +188,8 @@ public:
 	byte *LoadFontDataFile( const char *vfspath, int *plen );
 
 private:
-	CUtlVector<CTrueTypeFont*> m_Fonts;
+	CTrueTypeFont *m_Fonts[MAX_LOADED_FONTS];
+	int m_nFonts;
 
 	// cached TTF file bytes to avoid double-loading the same .ttf
 	struct fontfile_t
@@ -203,7 +198,8 @@ private:
 		byte *data;
 		int   len;
 	};
-	CUtlVector<fontfile_t> m_FontFiles;
+	fontfile_t m_FontFiles[MAX_CACHED_FONT_FILES];
+	int m_nFontFiles;
 };
 
 extern CTrueTypeFontManager *g_TTFontMgr; // global instance, created in TrueTypeFont.cpp
