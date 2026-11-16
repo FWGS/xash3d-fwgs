@@ -56,7 +56,7 @@ bool CWinAPIFont::Create( const char *name, int tall, int weight, int blur, floa
 {
 	Q_strncpy( m_szName, name, sizeof( m_szName )  );
 
-	m_iTall = tall;
+	m_iTall = tall + 6;
 	m_iWeight = weight;
 	m_iFlags = flags;
 
@@ -187,7 +187,7 @@ void CWinAPIFont::GetCharRGBA( int ch, Point pt, Size sz, unsigned char *rgba, S
 			{
 				int x = i - xstart + m_iBlur + m_iOutlineSize;
 				int y = j + pushDown;
-				if( ( x < sz.w ) && ( y < sz.h ) )
+				if( x >= 0 && y >= 0 && x < sz.w && y < sz.h )
 				{
 					unsigned char grayscale = lpbuf[( j*wide + i )];
 
@@ -313,7 +313,16 @@ void CWinAPIFont::GetCharABCWidthsNoCache( int ch, int &a, int &b, int &c )
 
 bool CWinAPIFont::HasChar( int ch ) const
 {
-	return true;
+	if( ch < 0 || ch > 0xFFFF || !m_hDC || !m_hFont )
+		return false;
+
+	::SelectObject( m_hDC, m_hFont );
+	wchar_t wch = (wchar_t)ch;
+	WORD gi = 0xFFFF;
+	if( ::GetGlyphIndicesW( m_hDC, &wch, 1, &gi, GGI_MARK_NONEXISTING_GLYPHS ) == GDI_ERROR )
+		return true;
+
+	return gi != 0xFFFF;
 }
 
 #endif // _WIN32 && !XASH_ENGINE_FONT_STB

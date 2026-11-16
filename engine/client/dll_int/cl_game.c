@@ -28,6 +28,7 @@ GNU General Public License for more details.
 #include "r_efx.h"
 #include "demo_api.h"
 #include "ivoicetweak.h"
+#include "utflib.h"
 #include "pm_local.h"
 #include "cl_tent.h"
 #include "input.h"
@@ -313,7 +314,7 @@ void CL_CenterPrint( const char *text, float y )
 
 		clgame.centerPrint.lines = lines;
 		clgame.centerPrint.totalHeight = lines * charHeight;
-		clgame.centerPrint.totalWidth = 0;
+		CL_DrawStringLen( &cls.creditsFont, text, &clgame.centerPrint.totalWidth, NULL, FONT_DRAW_HUD | FONT_DRAW_UTF8 );
 	}
 	else
 	{
@@ -478,6 +479,8 @@ void CL_DrawCenterPrint( void )
 		CL_SetFontRendermode( &cls.creditsFont );
 		CL_SetFontColor( &cls.creditsFont, colorDefault );
 
+		uint32_t utfLine[MAX_LINELENGTH];
+		utfstate_t utfstate = { 0 };
 		int ry, lineWidthPx, rx;
 		float elapsedTime = cl.time - clgame.centerPrint.time;
 		float fadeTime = Q_max( scr_centertime.value * 0.25f, 0.5f ); // fade for last 25% of display time up to 0.5s
@@ -485,8 +488,9 @@ void CL_DrawCenterPrint( void )
 
 		if( elapsedTime > scr_centertime.value - fadeTime )
 		{
-			float fadeProgress = (elapsedTime - (scr_centertime.value - fadeTime)) / fadeTime;
-			alpha = (int)( 255.0f * (1.0f - fadeProgress) + 0.5f );
+			float fadeProgress = ( elapsedTime - ( scr_centertime.value - fadeTime )) / fadeTime;
+			alpha = (int)( 255.0f * ( 1.0f - fadeProgress ) + 0.5f );
+			alpha = bound( 0, alpha, 255 );
 		}
 
 		ry = (int)( y * refState.height / (float)clgame.scrInfo.iHeight + 0.5f );
@@ -496,26 +500,27 @@ void CL_DrawCenterPrint( void )
 		{
 			int lineLength = 0;
 			lineWidthPx = 0;
+			memset( &utfstate, 0, sizeof( utfstate ));
 
-			while( *pText && *pText != '\n' && lineLength < MAX_LINELENGTH )
+			while( *pText && *pText != '\n' )
 			{
-				int number = Con_UtfProcessChar(( byte ) * pText );
+				uint32_t number = Q_DecodeUTF8( &utfstate, (byte)*pText );
 				pText++;
 				if( number == 0 )
 					continue;
-				line[lineLength++] = number;
-				lineWidthPx += TTF_GetCharWidth( cls.creditsFont.ttfont, number );
+				if( lineLength < MAX_LINELENGTH )
+				{
+					utfLine[lineLength++] = number;
+					lineWidthPx += TTF_GetCharWidth( cls.creditsFont.ttfont, number );
+				}
 			}
 
-			if( lineLength == MAX_LINELENGTH )
-				lineLength--;
-
-			pText++; // Skip LineFeed
-			line[lineLength] = 0;
+			if( *pText == '\n' )
+				pText++;
 
 			rx = ( refState.width - lineWidthPx ) / 2;
 			for( int j = 0; j < lineLength; j++ )
-				rx += TTF_DrawChar( cls.creditsFont.ttfont, rx, ry, line[j], colorDefault[0], colorDefault[1], colorDefault[2], alpha );
+				rx += TTF_DrawChar( cls.creditsFont.ttfont, rx, ry, utfLine[j], colorDefault[0], colorDefault[1], colorDefault[2], alpha );
 
 			ry += charHeight;
 		}
@@ -2093,8 +2098,7 @@ void GAME_EXPORT pfnDrawConsoleStringLen( const char *pText, int *length, int *h
 {
 	cl_font_t *font = Con_GetFont( con_fontsize.value );
 
-	if( height ) *height = font->charHeight;
-	CL_DrawStringLen( font, pText, length, NULL, FONT_DRAW_UTF8 | FONT_DRAW_HUD );
+	CL_DrawStringLen( font, pText, length, height, FONT_DRAW_UTF8 | FONT_DRAW_HUD );
 }
 
 /*

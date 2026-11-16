@@ -133,8 +133,8 @@ void CFreeTypeFont::GetCharRGBA(int ch, Point pt, Size sz, unsigned char *rgba, 
 		yend += sz.h - ( pushDown + yend );
 
 	int xend = slot->bitmap.width;
-	if( pushLeft + xend > sz.w )
-		xend += sz.w - ( pushLeft + xend );
+	if( m_iBlur + m_iOutlineSize + ( xend - xstart ) > sz.w )
+		xend = xstart + sz.w - ( m_iBlur + m_iOutlineSize );
 
 	const uint8_t *buf = &slot->bitmap.buffer[ ystart * bitmap_pitch ];
 	uint8_t *dst = rgba + 4 * sz.w * ( ystart + pushDown );
@@ -168,11 +168,11 @@ void CFreeTypeFont::GetCharRGBA(int ch, Point pt, Size sz, unsigned char *rgba, 
 		}
 	}
 
-	drawSize.w = xend - xstart + m_iBlur * 2 + m_iOutlineSize * 2;
-	drawSize.h = yend - ystart + m_iBlur * 2 + m_iOutlineSize * 2;
+	drawSize.w = Q_min( sz.w, Q_max( 0, xend - xstart ) + m_iBlur * 2 + m_iOutlineSize * 2 );
+	drawSize.h = Q_min( sz.h, Q_max( 0, yend - ystart ) + m_iBlur * 2 + m_iOutlineSize * 2 );
 
 	ApplyBlur( sz, rgba );
-	ApplyOutline( Point( xstart, ystart ), sz, rgba );
+	ApplyOutline( Point( 0, 0 ), sz, rgba );
 	ApplyScanline( sz, rgba );
 	ApplyStrikeout( sz, rgba );
 }

@@ -865,15 +865,18 @@ extern "C" {
 #endif
 	void         TTF_Init( void );
 	void         TTF_Shutdown( void );
-	void *TTF_Create( const char *name, int tall, int weight, int flags, int outlineSize );
+	void        *TTF_Create( const char *name, int tall, int weight, int flags, int outlineSize );
+	void        *TTF_CreateEx( const char *name, int tall, int weight, int flags, int blur, float brighten, int outlineSize, int scanlineOffset, float scanlineScale );
 	void         TTF_Destroy( void *font );
 	int          TTF_DrawChar( void *font, int x, int y, int ch, int r, int g, int b, int a );
+	int          TTF_DrawCharEx( void *font, int x, int y, int ch, int charH, int r, int g, int b, int a );
 	int          TTF_GetHeight( void *font );
 	int          TTF_GetAscent( void *font );
 	int          TTF_GetMaxCharWidth( void *font );
 	int          TTF_GetEllipsisWide( void *font );
 	int          TTF_GetCharWidth( void *font, int ch );
 	void         TTF_GetCharABCWidths( void *font, int ch, int *a, int *b, int *c );
+	int          TTF_HasChar( void *font, int ch );
 	void         TTF_SetRenderMode( int additive );
 	struct ttf_funcs_s *TTF_GetFuncs( void );
 #ifdef __cplusplus
@@ -1161,6 +1164,7 @@ extern convar_t con_fontsize;
 int Con_Visible( void );
 qboolean Con_FixedFont( void );
 void Con_VidInit( void );
+void Con_InvalidateFonts( void );
 void Con_Shutdown( void );
 void Con_ToggleConsole_f( void );
 void Con_ClearNotify( void );

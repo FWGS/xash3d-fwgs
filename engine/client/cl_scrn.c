@@ -751,7 +751,7 @@ void SCR_LoadCreditsFont( void )
 	}
 	else Con_DPrintf( S_ERROR "failed to load HUD font\n" );
 
-	if( success && hud_truetype.value && hud_truetype_size.value > 0 )
+	if( success && !font->ttfont && hud_truetype.value && hud_truetype_size.value > 0 )
 	{
 		float hudScale = 1.0f;
 		int ttfSize;
@@ -779,7 +779,12 @@ void SCR_LoadCreditsFont( void )
 		}
 
 		if( font->ttfont )
+		{
+			font->charHeight = TTF_GetHeight( font->ttfont );
+			for( int i = 0; i < ARRAYSIZE( font->charWidths ); i++ )
+				font->charWidths[i] = TTF_GetCharWidth( font->ttfont, i );
 			Con_DPrintf( "Loaded HUD truetype font '%s' size %i\n", fontName, ttfSize );
+		}
 		else
 			Con_Printf( S_ERROR "Failed to load HUD truetype font '%s'\n", fontName );
 	}
@@ -983,7 +988,6 @@ void SCR_Init( void )
 	}
 
 	SCR_VidInit();
-	SCR_LoadCreditsFont ();
 	SCR_RegisterTextures ();
 	SCR_InstallParticlePalette ();
 	SCR_InitCinematic();

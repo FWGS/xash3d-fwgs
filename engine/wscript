@@ -191,7 +191,7 @@ def configure(conf):
 
 	# Engine truetype font backend selection
 	if conf.env.CLIENT:
-		force_stb = conf.env.DEST_OS in ['android', 'nswitch', 'psvita', 'emscripten']
+		force_stb = conf.env.DEST_OS in ['android', 'nswitch', 'psvita', 'ps4', 'emscripten'] or conf.env.SAILFISH
 		use_stb   = conf.options.ENGINE_FONT_STB or force_stb
 
 		if not use_stb and conf.env.DEST_OS not in ['win32', 'dos']:

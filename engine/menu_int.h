@@ -36,15 +36,17 @@ typedef int		HIMAGE;		// handle to a graphic
 // font engine function table
 typedef struct ttf_funcs_s
 {
-	void *( *Create )( const char *name, int tall, int weight, int flags, int outlineSize );
+	int   size;
+	void *( *Create )( const char *name, int tall, int weight, int flags, int blur, float brighten, int outlineSize, int scanlineOffset, float scanlineScale );
 	void  ( *Destroy )( void *font );
-	int   ( *DrawChar )( void *font, int x, int y, int ch, int r, int g, int b, int a );
+	int   ( *DrawChar )( void *font, int x, int y, int ch, int charH, int r, int g, int b, int a );
 	int   ( *GetHeight )( void *font );
 	int   ( *GetAscent )( void *font );
 	int   ( *GetMaxCharWidth )( void *font );
 	int   ( *GetEllipsisWide )( void *font );
 	int   ( *GetCharWidth )( void *font, int ch );
 	void  ( *GetABCWidths )( void *font, int ch, int *a, int *b, int *c );
+	int   ( *HasChar )( void *font, int ch );
 	void  ( *SetRenderMode )( int additive );
 } ttf_funcs_t;
 

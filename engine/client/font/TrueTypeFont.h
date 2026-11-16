@@ -181,7 +181,7 @@ public:
 	void DeleteAllFonts();
 	void DeleteFont( CTrueTypeFont *font );
 
-	CTrueTypeFont *CreateFont( const char *name, int tall, int weight, int flags, int outlineSize = 0 );
+	CTrueTypeFont *CreateFont( const char *name, int tall, int weight, int flags, int blur = 0, float brighten = 1.0f, int outlineSize = 0, int scanlineOffset = 0, float scanlineScale = 1.0f );
 	void UploadTextureForFont( CTrueTypeFont *font );
 
 	bool FindFontDataFile( const char *name, int tall, int weight, int flags, char *dataFile, size_t dataFileChars );

@@ -94,6 +94,33 @@ static int pfnDrawScaledCharacter( int x, int y, int number, int r, int g, int b
 	if( hud_utf8.value )
 		SetBits( flags, FONT_DRAW_UTF8 );
 
+	if( cls.creditsFont.ttfont )
+	{
+		float fx = (float)x, fy = (float)y, fw = 0.0f, fh = 0.0f;
+		int charH, adv;
+
+		if( UI_IsVisible() || !cls.creditsFont.valid )
+			return 0;
+
+		if( number <= 32 )
+		{
+			if( number == ' ' )
+			{
+				int w = (int)( TTF_GetCharWidth( cls.creditsFont.ttfont, ' ' ) * scale + 0.5f );
+				return (int)( w * clgame.scrInfo.iWidth / (float)refState.width + 0.5f );
+			}
+			return 0;
+		}
+
+		if( cls.creditsFont.rendermode )
+			CL_SetFontRendermode( &cls.creditsFont );
+
+		SPR_AdjustSize( &fx, &fy, &fw, &fh );
+		charH = (int)( TTF_GetHeight( cls.creditsFont.ttfont ) * scale + 0.5f );
+		adv = TTF_DrawCharEx( cls.creditsFont.ttfont, (int)( fx + 0.5f ), (int)( fy + 0.5f ), number, charH, r, g, b, 255 );
+		return (int)( adv * clgame.scrInfo.iWidth / (float)refState.width + 0.5f );
+	}
+
 	if( fabs( g_font_scale - scale ) > 0.1f ||
 		g_scaled_font.hFontTexture != cls.creditsFont.hFontTexture )
 	{

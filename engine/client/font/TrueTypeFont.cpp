@@ -438,16 +438,16 @@ void CTrueTypeFont::ApplyOutline(Point pt, Size rgbaSz, byte *rgba)
 			if( *dst == 0 )
 				continue;
 
-			uint val = *dst / (double)total;
-
-			val *= ( m_iOutlineSize + 1 ); // make it darker
+			uint val = (uint)( ( (double)*dst / (double)total ) * ( m_iOutlineSize + 1 ) ); // make it darker
 
 			// is this pixel painted by font renderer
 			if( src[3] > 0 )
 			{
-				// blend it with outline
-				src[0] = src[1] = src[2] = src[3];
-				src[3] = Q_min( src[3] + val, 255 );
+				// blend white glyph over black outline
+				int outA = Q_min( (int)src[3] + (int)val, 255 );
+				byte rgb = (byte)Q_min( (int)src[3] * 255 / outA, 255 );
+				src[0] = src[1] = src[2] = rgb;
+				src[3] = (byte)outA;
 			}
 			else
 			{
@@ -500,28 +500,14 @@ int CTrueTypeFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int
 {
 	Size charSize;
 	int a, b, c, width;
-
-#ifdef SCALE_FONTS
-	float factor = (float)charH / (float)GetTall();
-#endif
+	float factor = ( charH > 0 && GetTall() > 0 ) ? (float)charH / (float)GetTall() : 1.0f;
 
 	GetCharABCWidths( ch, a, b, c );
 	width = a + b + c;
 
 	// skip whitespace
 	if( ch == ' ' )
-	{
-#ifdef SCALE_FONTS
-		if( charH > 0 )
-		{
-			return width * factor + 0.5f;
-		}
-		else
-#endif
-		{
-			return width;
-		}
-	}
+		return ( charH > 0 ) ? (int)( width * factor + 0.5f ) : width;
 
 	CTrueTypeFont::glyph_t *pglyph = GetGlyph( ch );
 
@@ -533,16 +519,14 @@ int CTrueTypeFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int
 
 		TTF_UnpackRGBA(r, g, b, alpha, color );
 
-#ifdef SCALE_FONTS	// Scale font
 		if( charH > 0 )
 		{
 			charSize.w = (glyph.rect.right - glyph.rect.left) * factor + 0.5f;
 			charSize.h = (glyph.rect.bottom - glyph.rect.top) * factor + 0.5f;
-			pt.x += a - (int)(glyph.offX * factor);
-			pt.y -= (int)(glyph.offY * factor);
+			pt.x += (int)( ( a - glyph.offX ) * factor );
+			pt.y -= (int)( glyph.offY * factor );
 		}
 		else
-#endif
 		{
 			charSize.w = glyph.rect.right - glyph.rect.left;
 			charSize.h = glyph.rect.bottom - glyph.rect.top;
@@ -559,18 +543,14 @@ int CTrueTypeFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int
 			float s2 = (float)glyph.rect.right  / texW;
 			float t2 = (float)glyph.rect.bottom / texH;
 
+			if( forceAdditive )
+				ref.dllFuncs.GL_SetRenderMode( kRenderTransAdd );
 			ref.dllFuncs.Color4ub( r, g, b, alpha );
 			ref.dllFuncs.R_DrawStretchPic( pt.x, pt.y, charSize.w, charSize.h, s1, t1, s2, t2, glyph.texture );
 		}
 	}
 
-#ifdef SCALE_FONTS
-	if( charH > 0 )
-	{
-		return width * factor + 0.5f;
-	}
-#endif
-	return width;
+	return ( charH > 0 ) ? (int)( width * factor + 0.5f ) : width;
 }
 
 #define CACHED_FONT_IDENT \
@@ -858,7 +838,7 @@ void CTrueTypeFontManager::DeleteFont( CTrueTypeFont *font )
 	}
 }
 
-CTrueTypeFont *CTrueTypeFontManager::CreateFont( const char *name, int tall, int weight, int flags, int outlineSize )
+CTrueTypeFont *CTrueTypeFontManager::CreateFont( const char *name, int tall, int weight, int flags, int blur, float brighten, int outlineSize, int scanlineOffset, float scanlineScale )
 {
 	if( m_nFonts >= MAX_LOADED_FONTS )
 	{
@@ -876,7 +856,7 @@ CTrueTypeFont *CTrueTypeFontManager::CreateFont( const char *name, int tall, int
 	return NULL;
 #endif
 
-	if( !font->Create( name, tall, weight, 0, 0.0f, outlineSize, 0, 1.0f, flags ))
+	if( !font->Create( name, tall, weight, blur, brighten, outlineSize, scanlineOffset, scanlineScale, flags ))
 	{
 		delete font;
 		return NULL;
@@ -890,7 +870,7 @@ void CTrueTypeFontManager::UploadTextureForFont( CTrueTypeFont *font )
 {
 	static const charRange_t ranges[] = {
 		{ 0x0021, 0x007F, NULL, 0 },
-		{ 0x00C0, 0x0100, NULL, 0 },
+		{ 0x00C0, 0x0180, NULL, 0 },
 		{ 0x0400, 0x0460, NULL, 0 },
 	};
 	font->UploadGlyphsForRanges( (charRange_t *)ranges, ARRAYSIZE( ranges ));
@@ -952,12 +932,12 @@ byte *CTrueTypeFontManager::LoadFontDataFile( const char *vfspath, int *plen )
 extern "C"
 {
 
-void *TTF_Create( const char *name, int tall, int weight, int flags, int outlineSize )
+void *TTF_CreateEx( const char *name, int tall, int weight, int flags, int blur, float brighten, int outlineSize, int scanlineOffset, float scanlineScale )
 {
 	if( !g_TTFontMgr )
 		return NULL;
 
-	CTrueTypeFont *font = g_TTFontMgr->CreateFont( name, tall, weight, flags, outlineSize );
+	CTrueTypeFont *font = g_TTFontMgr->CreateFont( name, tall, weight, flags, blur, brighten, outlineSize, scanlineOffset, scanlineScale );
 
 	if( font )
 	{
@@ -968,6 +948,11 @@ void *TTF_Create( const char *name, int tall, int weight, int flags, int outline
 	return (void *)font;
 }
 
+void *TTF_Create( const char *name, int tall, int weight, int flags, int outlineSize )
+{
+	return TTF_CreateEx( name, tall, weight, flags, 0, 1.0f, outlineSize, 0, 1.0f );
+}
+
 void TTF_Destroy( void *font )
 {
 	if( !g_TTFontMgr || !font )
@@ -975,12 +960,17 @@ void TTF_Destroy( void *font )
 	g_TTFontMgr->DeleteFont( (CTrueTypeFont *)font );
 }
 
-int TTF_DrawChar( void *font, int x, int y, int ch, int r, int g, int b, int a )
+int TTF_DrawCharEx( void *font, int x, int y, int ch, int charH, int r, int g, int b, int a )
 {
 	if( !font ) return 0;
 	Point pt( x, y );
 	unsigned int color = TTF_PackRGBA( r, g, b, a );
-	return ((CTrueTypeFont *)font)->DrawCharacter( ch, pt, 0, color );
+	return ((CTrueTypeFont *)font)->DrawCharacter( ch, pt, charH, color );
+}
+
+int TTF_DrawChar( void *font, int x, int y, int ch, int r, int g, int b, int a )
+{
+	return TTF_DrawCharEx( font, x, y, ch, 0, r, g, b, a );
 }
 
 int TTF_GetHeight( void *font )
@@ -1027,6 +1017,12 @@ void TTF_GetCharABCWidths( void *font, int ch, int *a, int *b, int *c )
 	( (CTrueTypeFont *)font )->GetCharABCWidths( ch, *a, *b, *c );
 }
 
+int TTF_HasChar( void *font, int ch )
+{
+	if( !font ) return 0;
+	return ( (CTrueTypeFont *)font )->HasChar( ch ) ? 1 : 0;
+}
+
 void TTF_SetRenderMode( int additive )
 {
 	ref.dllFuncs.GL_SetRenderMode( additive ? kRenderTransAdd : kRenderTransTexture );
@@ -1045,15 +1041,17 @@ void TTF_Shutdown( void )
 
 static ttf_funcs_t g_ttf_funcs =
 {
-	TTF_Create,
+	sizeof( ttf_funcs_t ),
+	TTF_CreateEx,
 	TTF_Destroy,
-	TTF_DrawChar,
+	TTF_DrawCharEx,
 	TTF_GetHeight,
 	TTF_GetAscent,
 	TTF_GetMaxCharWidth,
 	TTF_GetEllipsisWide,
 	TTF_GetCharWidth,
 	TTF_GetCharABCWidths,
+	TTF_HasChar,
 	TTF_SetRenderMode,
 };
 

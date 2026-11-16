@@ -34,9 +34,9 @@ static CVAR_DEFINE_AUTO( con_color, "240 180 24", FCVAR_ARCHIVE, "set a custom c
 static CVAR_DEFINE_AUTO( scr_drawversion, "1", FCVAR_ARCHIVE, "draw version in menu or screenshots, doesn't affect console" );
 static CVAR_DEFINE_AUTO( con_oldfont, "0", 0, "use legacy font from gfx.wad, might be missing or broken" );
 static CVAR_DEFINE_AUTO( con_showcompletion, "1", FCVAR_ARCHIVE, "perform simplified autocompletion while typing" );
-static CVAR_DEFINE_AUTO( con_truetype, "0", FCVAR_ARCHIVE|FCVAR_VIDRESTART, "use truetype font for console text if available" );
-static CVAR_DEFINE_AUTO( con_truetype_size, "18", FCVAR_ARCHIVE|FCVAR_VIDRESTART, "font height for console truetype text" );
-static CVAR_DEFINE_AUTO( con_truetype_name, "", FCVAR_ARCHIVE|FCVAR_VIDRESTART, "truetype font name for console text (empty = default)" );
+static CVAR_DEFINE_AUTO( con_truetype, "0", FCVAR_ARCHIVE, "use truetype font for console text if available" );
+static CVAR_DEFINE_AUTO( con_truetype_size, "12", FCVAR_ARCHIVE, "font height for console truetype text" );
+static CVAR_DEFINE_AUTO( con_truetype_name, "", FCVAR_ARCHIVE, "truetype font name for console text (empty = default)" );
 
 static int g_codepage = 0;
 
@@ -185,7 +185,6 @@ static console_t		con;
 
 static void Con_ClearField( field_t *edit );
 static void Field_CharEvent( field_t *edit, int ch );
-static void Con_InvalidateFonts( void );
 
 static void Con_LoadHistory( con_history_t *self );
 static void Con_SaveHistory( con_history_t *self );
@@ -566,7 +565,7 @@ static void Con_CheckResize( void )
 	int	charWidth = 8;
 
 	if( con.curFont && ( con.curFont->hFontTexture || con.curFont->ttfont ) )
-		charWidth = con.curFont->charWidths['O'] - 1;
+		charWidth = Q_max( 1, con.curFont->charWidths['O'] - 1 );
 
 	wrect_t safe;
 	Con_GetSafeArea( refState.height, &safe );
@@ -2123,7 +2122,7 @@ static void Con_DrawInput( const wrect_t *safe )
 	int y = safe->bottom - ( con.curFont->charHeight * 2 );
 	int start_x = safe->left + con.curFont->charWidths[' '];
 	int prompt_w = CL_DrawCharacter( start_x, y, ']', g_color_table[7], con.curFont, 0 );
-	int input_x = start_x + prompt_w + safe->left + con.curFont->charWidths[' '];
+	int input_x = start_x + prompt_w + con.curFont->charWidths[' '];
 	int x = Field_DrawInputLine( input_x, y, &con.input, 255, true );
 
 	// HACKHACK: avoid rendering issues when scroll != 0
@@ -2141,37 +2140,8 @@ static void Con_DrawInput( const wrect_t *safe )
 		if( Q_strlen(con.input_completion.buffer) > len && !Q_strncmp( con.input.buffer, con.input_completion.buffer, len ))
 		{
 			con.input_completion.scroll = len;
-			Field_DrawInputLine( safe->left + input_x + x, y, &con.input_completion, 128, false );
+			Field_DrawInputLine( input_x + x, y, &con.input_completion, 128, false );
 		}
-	}
-}
-
-/*
-================
-Con_DrawButtons
-
-================
-*/
-static void Con_DrawButtons( const wrect_t *safe )
-{
-	if( cls.key_dest != key_console || !con.curFont )
-		return;
-
-	Con_LayoutButtons( safe );
-
-	for( int i = 0; i < CON_BUTTON_COUNT; i++ )
-	{
-		const wrect_t *rc = &con.buttons[i];
-		rgba_t color;
-
-		memcpy( color, g_color_table[7], sizeof( color ));
-
-		// nothing to copy
-		if( i == CON_BUTTON_COPY && !Con_HasSelection( ))
-			color[3] = 96;
-
-		ref.dllFuncs.FillRGBA( kRenderTransTexture, rc->left, rc->top, rc->right - rc->left, rc->bottom - rc->top, 0, 0, 0, 160 );
-		CL_DrawString( rc->left + con.curFont->charWidths[' '], rc->top, con_buttons[i], color, con.curFont, 0 );
 	}
 }
 
