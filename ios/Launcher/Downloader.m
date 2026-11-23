@@ -174,7 +174,10 @@ loadfromdisk:
 		}
 		
 		if (errormessage)
+		{
 			[Alert displayErrorAlertWithMessage:errormessage];
+			return NO;
+		}
 		
 		return YES;
 	}
