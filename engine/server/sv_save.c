@@ -845,7 +845,9 @@ static qboolean SaveSizesValid( file_t *pFile, int size, int tokenCount, int tok
 	if( size < 0 || tokenSize < 0 || tokenCount < 1 || tokenCount > SAVE_HASHSTRINGS )
 		return false;
 
-	return (int64_t)size + tokenSize <= FS_FileLength( pFile );
+	int64_t total = (int64_t)size + tokenSize;
+
+	return total <= INT_MAX && total <= FS_FileLength( pFile );
 }
 
 /*
@@ -939,7 +941,7 @@ static SAVERESTOREDATA *LoadSaveData( const char *level )
 	FS_Read( pFile, &tokenCount, sizeof( int ));	// num hash tokens to prepare token table
 	FS_Read( pFile, &tokenSize, sizeof( int ));	// total size of hash tokens
 
-	if( tableCount < 0 || tableCount > size || !SaveSizesValid( pFile, size, tokenCount, tokenSize ))
+	if( tableCount < 0 || tableCount > MAX_EDICTS || tableCount > size || !SaveSizesValid( pFile, size, tokenCount, tokenSize ))
 	{
 		Con_Printf( S_ERROR "%s: %s is corrupted\n", __func__, name );
 		FS_Close( pFile );
