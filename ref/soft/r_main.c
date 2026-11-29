@@ -520,7 +520,6 @@ static void R_DrawEntitiesOnList( void )
 		if( !RI.currentmodel && RI.currententity->player && !FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))
 			continue;
 
-		Assert( RI.currententity != NULL );
 		Assert( RI.currentmodel != NULL );
 
 		switch( RI.currentmodel->type )
@@ -550,7 +549,6 @@ static void R_DrawEntitiesOnList( void )
 		if( !RI.currentmodel && RI.currententity->player && !FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))
 			continue;
 
-		Assert( RI.currententity != NULL );
 		Assert( RI.currentmodel != NULL );
 
 		switch( RI.currentmodel->type )
@@ -588,7 +586,6 @@ static void R_DrawEntitiesOnList( void )
 		if( !RI.currentmodel && RI.currententity->player && !FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))
 			continue;
 
-		Assert( RI.currententity != NULL );
 		Assert( RI.currentmodel != NULL );
 
 		switch( RI.currentmodel->type )

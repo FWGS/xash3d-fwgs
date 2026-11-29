@@ -498,8 +498,6 @@ static void R_BuildBlendMaps( void )
 				if( b > MASK( 5 ))
 					b = MASK( 5 );
 
-
-				ASSERT( b < 32 );
 				major = ((( r >> 2 ) & MASK( 3 )) << 5 ) | (((( g >> 3 ) & MASK( 3 )) << 2 )) | ((( b >> 3 ) & MASK( 2 )));
 
 				// save minor GBRGBRGB

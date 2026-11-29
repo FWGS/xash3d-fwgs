@@ -216,8 +216,6 @@ static void GL_UpdateTextureParams( int iTexture )
 {
 	gl_texture_t *tex = &gl_textures[iTexture];
 
-	Assert( tex != NULL );
-
 	if( !tex->texnum ) return; // free slot
 
 	GL_Bind( XASH_TEXTURE0, iTexture );
@@ -401,8 +399,6 @@ static size_t GL_CalcTextureSize( GLenum format, int width, int height, int dept
 
 static int GL_CalcMipmapCount( gl_texture_t *tex, qboolean haveBuffer )
 {
-	Assert( tex != NULL );
-
 	if( !haveBuffer || tex->target == GL_TEXTURE_3D )
 		return 1;
 
@@ -432,8 +428,6 @@ static void GL_SetTextureDimensions( gl_texture_t *tex, int width, int height, i
 {
 	int	maxTextureSize = 0;
 	int	maxDepthSize = 1;
-
-	Assert( tex != NULL );
 
 	switch( tex->target )
 	{
@@ -585,8 +579,6 @@ static void GL_SetTextureFormat( gl_texture_t *tex, pixformat_t format, int chan
 {
 	qboolean	haveColor = ( channelMask & IMAGE_HAS_COLOR );
 	qboolean	haveAlpha = ( channelMask & IMAGE_HAS_ALPHA );
-
-	Assert( tex != NULL );
 
 	if( ImageCompressed( format ))
 	{
@@ -838,8 +830,6 @@ static void GL_TextureImageRAW( gl_texture_t *tex, GLint side, GLint level, GLin
 	GLenum inFormat = 0;
 	GLint dataType;
 
-	Assert( tex != NULL );
-
 	if( FBitSet( tex->flags, TF_DEPTHMAP ))
 		inFormat = GL_DEPTH_COMPONENT;
 	else switch( rawformat )
@@ -914,8 +904,6 @@ static void GL_TextureImageCompressed( gl_texture_t *tex, GLint side, GLint leve
 	GLuint   cubeTarget MAYBE_UNUSED = GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB;
 	qboolean subImage MAYBE_UNUSED = FBitSet( tex->flags, TF_IMG_UPLOADED );
 
-	Assert( tex != NULL );
-
 #if !XASH_GLES
 	if( tex->target == GL_TEXTURE_1D )
 	{
@@ -949,8 +937,6 @@ show GL-errors on load images
 */
 static void GL_CheckTexImageError( gl_texture_t *tex )
 {
-	Assert( tex != NULL );
-
 	// catch possible errors
 	int err;
 	if( gl_check_errors.value && ( err = pglGetError()) != GL_NO_ERROR )

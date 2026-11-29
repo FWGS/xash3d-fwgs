@@ -94,8 +94,6 @@ static void GL_SetTextureDimensions( image_t *tex, int width, int height, int de
 	int maxTextureSize = 1024;
 	int maxDepthSize = 1;
 
-	Assert( tex != NULL );
-
 	// store original sizes
 	tex->srcWidth = width;
 	tex->srcHeight = height;
@@ -223,9 +221,6 @@ static qboolean GL_UploadTexture( image_t *tex, rgbdata_t *pic )
 	GL_SetTextureDimensions( tex, pic->width, pic->height, pic->depth );
 
 	// gEngfuncs.Con_Printf("%s %d %d\n", tex->name, tex->width, tex->height );
-
-	Assert( pic != NULL );
-	Assert( tex != NULL );
 
 	if( !pic->buffer )
 		return true;

@@ -3338,7 +3338,6 @@ void R_DrawVBO( qboolean drawlightmap, qboolean drawtextures )
 			if( !vbotex->vboarray )
 				continue;
 
-			// Assert( vbotex->vboarray == vbo );
 			if( vbotex->vboarray != vbo )
 				continue;
 
@@ -3397,7 +3396,6 @@ void R_DrawVBO( qboolean drawlightmap, qboolean drawtextures )
 			vbos.decaldata->lm[k] = NULL;
 	}
 
-	// Assert( !vbo->next );
 	R_ClearVBOState( drawlightmap, drawtextures );
 
 	mtst.details_enabled = false;

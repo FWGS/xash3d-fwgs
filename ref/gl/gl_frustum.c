@@ -18,8 +18,6 @@ GNU General Public License for more details.
 
 static void GL_FrustumSetPlane( gl_frustum_t *out, int side, const vec3_t vecNormal, float flDist )
 {
-	Assert( side >= 0 && side < FRUSTUM_PLANES );
-
 	out->planes[side].type = PlaneTypeForNormal( vecNormal );
 	out->planes[side].signbits = SignbitsForPlane( vecNormal );
 	VectorCopy( vecNormal, out->planes[side].normal );
