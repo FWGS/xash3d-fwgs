@@ -2131,6 +2131,160 @@ static void CL_NetRequestComplete( net_request_t *nr, netadr_t from, const char 
 	else memset( nr, 0, sizeof( *nr )); // done
 }
 
+/*
+=================
+CL_SendGoldSrcQuery
+=================
+*/
+static qboolean CL_SendGoldSrcQuery( netadr_t to, int type, int challenge )
+{
+	byte buf[64];
+	sizebuf_t msg;
+
+	MSG_Init( &msg, "GoldSrcQuery", buf, sizeof( buf ));
+
+	switch( type )
+	{
+	case NETAPI_REQUEST_DETAILS:
+		MSG_WriteString( &msg, A2S_GOLDSRC_INFO );
+		break;
+	case NETAPI_REQUEST_PLAYERS:
+		MSG_WriteByte( &msg, A2S_GOLDSRC_PLAYERS );
+		break;
+	case NETAPI_REQUEST_RULES:
+		MSG_WriteByte( &msg, A2S_GOLDSRC_RULES );
+		break;
+	default:
+		return false;
+	}
+
+	MSG_WriteLong( &msg, challenge );
+
+	Netchan_OutOfBand( NS_CLIENT, to, MSG_GetNumBytesWritten( &msg ), MSG_GetData( &msg ));
+
+	return true;
+}
+
+/*
+=================
+CL_ServerQueryHash
+=================
+*/
+static uint CL_ServerQueryHash( netadr_t adr )
+{
+	return COM_HashKey( NET_AdrToString( adr ), SERVER_QUERY_BUCKETS );
+}
+
+/*
+=================
+CL_ServerQueryPrune
+
+drop expired queries, at most once per second
+=================
+*/
+static void CL_ServerQueryPrune( void )
+{
+	if( host.realtime < cls.server_queries_cleanup_time )
+		return;
+
+	cls.server_queries_cleanup_time = host.realtime + 1.0;
+
+	for( int i = 0; i < SERVER_QUERY_BUCKETS; i++ )
+	{
+		server_query_t **link = &cls.server_queries[i];
+
+		while( *link )
+		{
+			server_query_t *query = *link;
+
+			if( query->expire_time > host.realtime )
+			{
+				link = &query->next;
+				continue;
+			}
+
+			*link = query->next;
+			Mem_Free( query );
+		}
+	}
+}
+
+/*
+=================
+CL_ServerQueryTrack
+=================
+*/
+void CL_ServerQueryTrack( netadr_t adr )
+{
+	CL_ServerQueryPrune();
+
+	uint bucket = CL_ServerQueryHash( adr );
+	server_query_t *query;
+
+	for( query = cls.server_queries[bucket]; query; query = query->next )
+	{
+		if( NET_CompareAdr( query->adr, adr ))
+			break;
+	}
+
+	if( !query )
+	{
+		query = Mem_Calloc( host.mempool, sizeof( *query ));
+		query->adr = adr;
+		query->next = cls.server_queries[bucket];
+		cls.server_queries[bucket] = query;
+	}
+
+	query->expire_time = host.realtime + SERVER_QUERY_TIMEOUT;
+	query->challenged = false;
+}
+
+/*
+=================
+CL_ServerQueryChallenge
+=================
+*/
+static void CL_ServerQueryChallenge( netadr_t from, int challenge )
+{
+	CL_ServerQueryPrune();
+
+	for( server_query_t *query = cls.server_queries[CL_ServerQueryHash( from )]; query; query = query->next )
+	{
+		if( !NET_CompareAdr( query->adr, from ))
+			continue;
+
+		// already answered, ignore duplicates
+		if( query->challenged )
+			return;
+
+		query->challenged = true;
+		CL_SendGoldSrcQuery( from, NETAPI_REQUEST_DETAILS, challenge );
+		return;
+	}
+}
+
+/*
+=================
+CL_ServerQueryComplete
+=================
+*/
+static void CL_ServerQueryComplete( netadr_t from )
+{
+	server_query_t **link = &cls.server_queries[CL_ServerQueryHash( from )];
+
+	for( ; *link; link = &( *link )->next )
+	{
+		server_query_t *query = *link;
+
+		if( !NET_CompareAdr( query->adr, from ))
+			continue;
+
+		*link = query->next;
+		Mem_Free( query );
+		return;
+	}
+}
+
 static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolean legacy_format )
 {
 	static char	s[512+8];
@@ -2236,6 +2390,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 
 	// tell mainui about server
 	UI_AddServerToList( from, s );
+	CL_ServerQueryComplete( from );
 
 	// now process NetAPI requst
 	net_request_t *nr = CL_NetRequestFind( from, NETAPI_REQUEST_DETAILS );
@@ -2260,37 +2415,13 @@ CL_NetRequestSend
 */
 qboolean CL_NetRequestSend( net_request_t *nr )
 {
-	byte buf[64];
-	sizebuf_t msg;
-
 	if( nr->resp.type == NETAPI_REQUEST_PING )
 	{
 		Netchan_OutOfBandPrint( NS_CLIENT, nr->resp.remote_address, A2A_GOLDSRC_PING );
 		return true;
 	}
 
-	MSG_Init( &msg, "NetRequest", buf, sizeof( buf ));
-
-	switch( nr->resp.type )
-	{
-	case NETAPI_REQUEST_DETAILS:
-		MSG_WriteString( &msg, A2S_GOLDSRC_INFO );
-		break;
-	case NETAPI_REQUEST_PLAYERS:
-		MSG_WriteByte( &msg, A2S_GOLDSRC_PLAYERS );
-		break;
-	case NETAPI_REQUEST_RULES:
-		MSG_WriteByte( &msg, A2S_GOLDSRC_RULES );
-		break;
-	default:
-		return false;
-	}
-
-	MSG_WriteLong( &msg, nr->challenge );
-
-	Netchan_OutOfBand( NS_CLIENT, nr->resp.remote_address, MSG_GetNumBytesWritten( &msg ), MSG_GetData( &msg ));
-
-	return true;
+	return CL_SendGoldSrcQuery( nr->resp.remote_address, nr->resp.type, nr->challenge );
 }
 
 /*
@@ -2327,8 +2458,12 @@ static void CL_NetRequestChallenge( netadr_t from, sizebuf_t *msg )
 	MSG_SeekToBit( msg, ( sizeof( uint32_t ) + sizeof( uint8_t )) << 3, SEEK_SET );
 	int challenge = MSG_ReadLong( msg );
 
+	if( MSG_CheckOverflow( msg ))
+		return;
+
 	// give the challenge to the first request without one,
-	// the server sends a challenge per received query
+	// the server sends a challenge per received query;
+	// NetAPI goes first as challenge doesn't say who it's for
 	for( int i = 0; i < ARRAYSIZE( clgame.net_requests ); i++ )
 	{
 		net_request_t *nr = &clgame.net_requests[i];
@@ -2344,8 +2479,10 @@ static void CL_NetRequestChallenge( netadr_t from, sizebuf_t *msg )
 
 		nr->challenge = challenge;
 		CL_NetRequestSend( nr );
-		break;
+		return;
 	}
+
+	CL_ServerQueryChallenge( from, challenge );
 }
 
 /*
