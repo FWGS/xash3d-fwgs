@@ -51,7 +51,7 @@ SETUP BACKENDS DEFINITIONS
 		#define XASH_NO_ZIP    1
 	#elif XASH_OGC
 		#define XASH_VIDEO     VIDEO_OGC
-		//#define XASH_REDUCE_FD 1
+		#define XASH_REDUCE_FD 1
 		#define XASH_NO_ZIP    1
 		#define XASH_NO_TOUCH  1
 	#endif
