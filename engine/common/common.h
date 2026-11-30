@@ -431,7 +431,7 @@ byte *FS_LoadFile( const char *path, fs_offset_t *filesizeptr, qboolean gamediro
 byte *FS_LoadDirectFile( const char *path, fs_offset_t *filesizeptr )
 	MALLOC_LIKE( _Mem_Free, 1 ) WARN_UNUSED_RESULT;
 void FS_Rescan_f( void );
-void COM_FS_LoadGameInfo( void );
+void COM_LoadGameInfo( void );
 void FS_SaveVFSConfig( void );
 
 //

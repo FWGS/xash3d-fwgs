@@ -1137,7 +1137,7 @@ static void Host_InitCommon( int argc, char **argv, const char *progname, qboole
 		Host_RunTests( 1 );
 #endif
 
-	COM_FS_LoadGameInfo();
+	COM_LoadGameInfo();
 	Host_CheckGameLibraries();
 	Cvar_PostFSInit();
 
