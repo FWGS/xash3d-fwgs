@@ -364,7 +364,7 @@ void R_ClearDecals( void );
 //
 // gl_fbo.c
 //
-#if !XASH_GLES || !XASH_GL_STATIC
+#if !XASH_GLES && !XASH_OGC || !XASH_GL_STATIC
 void GL_CheckRenderTargets( void );
 void GL_FreeRenderTargets( void );
 void GL_GetSceneTargetSize( int *width, int *height );
