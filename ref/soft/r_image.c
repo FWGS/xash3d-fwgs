@@ -54,6 +54,11 @@ void GAME_EXPORT GL_Bind( int tmu, unsigned int texnum )
 		r_affinetridesc.pskin = image->pixels[0];
 		d_pdrawspans = R_PolysetFillSpans8;
 	}
+	else if( vid.rendermode == kRenderTransAdd && image->alpha_pixels )
+	{
+		r_affinetridesc.pskin = image->alpha_pixels;
+		d_pdrawspans = R_PolysetDrawSpansTextureAdditive;
+	}
 	else if( vid.rendermode == kRenderTransAdd )
 	{
 		r_affinetridesc.pskin = image->pixels[0];

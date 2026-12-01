@@ -57,8 +57,11 @@ begin triangle sequence
 */
 void GAME_EXPORT TriBegin( int mode1 )
 {
-	if( mode1 == TRI_QUADS )
+	// a quad and a convex polygon are fans, a strip of quads is a strip of triangles
+	if( mode1 == TRI_QUADS || mode1 == TRI_POLYGON )
 		mode1 = TRI_TRIANGLE_FAN;
+	else if( mode1 == TRI_QUAD_STRIP )
+		mode1 = TRI_TRIANGLE_STRIP;
 	mode = mode1;
 	n = vertcount = 0;
 }
@@ -214,44 +217,115 @@ void GAME_EXPORT TriVertex3fv( const float *v )
 
 /*
 =============
+R_SetupFinalVert2D
+
+in 2D mode points are pixels of the screen, there is nothing to project
+=============
+*/
+static void R_SetupFinalVert2D( finalvert_t *fv, float x, float y, float z, int light, int s, int t )
+{
+	fv->xyz[0] = x;
+	fv->xyz[1] = y;
+	fv->xyz[2] = z;
+	fv->u = (int)floorf( x + 0.5f );
+	fv->v = (int)floorf( y + 0.5f );
+	fv->zi = 0x7FFF0000; // HUD, console and menu are in front of everything in the depth buffer
+	fv->l = light;
+	fv->s = s << 16;
+	fv->t = t << 16;
+	fv->flags = 0;
+
+	if( fv->u < 0 )
+		fv->flags |= ALIAS_LEFT_CLIP;
+	if( fv->v < 0 )
+		fv->flags |= ALIAS_TOP_CLIP;
+	if( fv->u > vid.width )
+		fv->flags |= ALIAS_RIGHT_CLIP;
+	if( fv->v > vid.height )
+		fv->flags |= ALIAS_BOTTOM_CLIP;
+}
+
+/*
+=============
+R_RenderTriangle2D
+
+triangles are clipped by the whole screen, not by the 3D view, and have no back side
+=============
+*/
+static void R_RenderTriangle2D( finalvert_t *fv1, finalvert_t *fv2, finalvert_t *fv3 )
+{
+	// the rasterizer draws one winding only
+	int winding = ( fv1->u - fv3->u ) * ( fv1->v - fv2->v ) - ( fv1->u - fv2->u ) * ( fv1->v - fv3->v );
+
+	if( !winding )
+		return;
+
+	const vrect_t aliasvrect = RI.aliasvrect;
+	int aliasvrectright = RI.aliasvrectright, aliasvrectbottom = RI.aliasvrectbottom;
+
+	RI.aliasvrect.x = RI.aliasvrect.y = 0;
+	RI.aliasvrect.width = RI.aliasvrectright = vid.width;
+	RI.aliasvrect.height = RI.aliasvrectbottom = vid.height;
+
+	// set by the 3D view, which may not have been drawn yet
+	d_viewbuffer = (void *)vid.buffer;
+	r_screenwidth = vid.rowbytes;
+
+	if( winding > 0 )
+		R_RenderTriangle( fv1, fv3, fv2 );
+	else
+		R_RenderTriangle( fv1, fv2, fv3 );
+
+	RI.aliasvrect = aliasvrect;
+	RI.aliasvrectright = aliasvrectright;
+	RI.aliasvrectbottom = aliasvrectbottom;
+}
+
+/*
+=============
 TriVertex3f
 
 =============
 */
 void GAME_EXPORT TriVertex3f( float x, float y, float z )
 {
+	void (*setup)( finalvert_t *fv, float x, float y, float z, int light, int s, int t ) = R_SetupFinalVert;
+	void (*render)( finalvert_t *fv1, finalvert_t *fv2, finalvert_t *fv3 ) = R_RenderTriangle;
+
 	if( vid.is2d )
 	{
 		x += vid.offset2d[0];
 		y += vid.offset2d[1];
+		setup = R_SetupFinalVert2D;
+		render = R_RenderTriangle2D;
 	}
 
 	if( mode == TRI_TRIANGLES )
 	{
-		R_SetupFinalVert( &triv[vertcount], x, y, z, light << 8, s, t );
+		setup( &triv[vertcount], x, y, z, light << 8, s, t );
 		vertcount++;
 		if( vertcount == 3 )
 		{
-			R_RenderTriangle( &triv[0], &triv[1], &triv[2] );
-			// R_RenderTriangle( &triv[2], &triv[1], &triv[0] );
+			render( &triv[0], &triv[1], &triv[2] );
+			// render( &triv[2], &triv[1], &triv[0] );
 			vertcount = 0;
 		}
 	}
 	if( mode == TRI_TRIANGLE_FAN )
 	{
-		R_SetupFinalVert( &triv[vertcount], x, y, z, light << 8, s, t );
+		setup( &triv[vertcount], x, y, z, light << 8, s, t );
 		vertcount++;
 		if( vertcount >= 3 )
 		{
-			R_RenderTriangle( &triv[0], &triv[1], &triv[2] );
-			// R_RenderTriangle( &triv[2], &triv[1], &triv[0] );
+			render( &triv[0], &triv[1], &triv[2] );
+			// render( &triv[2], &triv[1], &triv[0] );
 			triv[1] = triv[2];
 			vertcount = 2;
 		}
 	}
 	if( mode == TRI_TRIANGLE_STRIP )
 	{
-		R_SetupFinalVert( &triv[n], x, y, z, light << 8, s, t );
+		setup( &triv[n], x, y, z, light << 8, s, t );
 		n++;
 		vertcount++;
 		if( n == 3 )
@@ -259,9 +333,9 @@ void GAME_EXPORT TriVertex3f( float x, float y, float z )
 		if( vertcount >= 3 )
 		{
 			if( vertcount & 1 )
-				R_RenderTriangle( &triv[0], &triv[1], &triv[2] );
+				render( &triv[0], &triv[1], &triv[2] );
 			else
-				R_RenderTriangle( &triv[2], &triv[1], &triv[0] );
+				render( &triv[2], &triv[1], &triv[0] );
 		}
 	}
 }
