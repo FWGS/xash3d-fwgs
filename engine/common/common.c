@@ -36,6 +36,7 @@ static const char *const file_exts[] =
 
 	// ban common unix code
 	// NOTE: in unix anything can be executed as long it has access flag
+	// NOTE: anything other then 3 characters is ignored in COM_IsSafeFileToDownload, but these are worth keeping as safeguards
 	"so", "sh", "dylib",
 
 	// ban mobile archives
@@ -751,15 +752,13 @@ qboolean COM_IsSafeFileToDownload( const char *filename )
 		return false;
 
 	const char *ext = COM_FileExtension( filename );
-	size_t len = Q_strlen( filename );
+	const size_t len = Q_strlen( filename );
 
 	// only allow extensionless files that start with !MD5
 	if( !Q_strncmp( filename, "!MD5", 4 ))
 	{
 		if( !COM_StringEmpty( ext ))
 			return false;
-
-		len = Q_strlen( filename );
 
 		if( len != 36 )
 			return false;
@@ -778,21 +777,19 @@ qboolean COM_IsSafeFileToDownload( const char *filename )
 
 	for( int i = 0; i < len; i++ )
 	{
+		// FIXME: this is completely oblivious to unicode
+		// fixing would resolve #2740 but I do not know whether it is worth the risk of os-level normalisation
 		if( !isprint( filename[i] ))
 			return false;
 	}
 
-	char lwrfilename[4096];
-	Q_strnlwr( filename, lwrfilename, sizeof( lwrfilename ));
-	ext = COM_FileExtension( lwrfilename );
-
-	if( Q_strpbrk( lwrfilename, "\\:~" ) || Q_strstr( lwrfilename, ".." ))
+	if( Q_strpbrk( filename, "\\:~" ) || Q_strstr( filename, ".." ))
 		return false;
 
-	if( lwrfilename[0] == '/' )
+	if( filename[0] == '/' )
 		return false;
 
-	const char *last = Q_strrchr( lwrfilename, '.' );
+	const char *last = Q_strrchr( filename, '.' );
 
 	if( last == NULL )
 		return false;
