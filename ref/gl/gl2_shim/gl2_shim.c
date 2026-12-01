@@ -726,7 +726,10 @@ void GL2_ShimShutdown( void )
 	{
 		if( gl2wrap.progs[i].flags )
 		{
-			pglDeleteProgram( gl2wrap.progs[i].glprog );
+			if( pglDeleteProgram )
+				pglDeleteProgram( gl2wrap.progs[i].glprog );
+			else
+				pglDeleteObjectARB( gl2wrap.progs[i].glprog );
 			if( gl2wrap.progs[i].vao_begin )
 			{
 				pglDeleteVertexArrays( gl2wrap_config.cycle_buffers, gl2wrap.progs[i].vao_begin );
