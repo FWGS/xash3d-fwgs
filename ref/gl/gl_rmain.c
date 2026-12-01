@@ -43,7 +43,8 @@ void R_AllowFog( qboolean allowed )
 {
 	if( allowed )
 	{
-		if( glState.isFogEnabled && gl_fog.value )
+		// 2D mode keeps fog away from HUD, console and menu
+		if( glState.isFogEnabled && gl_fog.value && !glState.in2DMode )
 			pglEnable( GL_FOG );
 	}
 	else
