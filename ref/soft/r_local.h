@@ -31,8 +31,6 @@ typedef struct mip_s mip_t;
 typedef int fixed8_t;
 typedef int fixed16_t;
 
-#define ASSERT( x ) Assert( x )
-
 #include <stdio.h>
 
 // make mod_ref.h?
