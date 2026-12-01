@@ -697,17 +697,20 @@ void GAME_EXPORT Host_Error( const char *error, ... )
 
 	CL_WriteMessageHistory (); // before Q_error call
 
-	if( host.framecount < 3 )
+	if( host.status == HOST_ERR_FATAL )
+		Sys_Error( "%s: %s", __func__, hosterror1 );
+
+	if( host.shutdown_issued )
 	{
-		Sys_Error( "%sInit: %s", __func__, hosterror1 );
-		return;
+		Con_Printf( S_RED "%s" S_DEFAULT ": %s", __func__, hosterror1 );
+		Sys_QuitImmediately( "an error occurred during shutdown" );
 	}
 
+	if( host.framecount < 3 )
+		Sys_Error( "%sInit: %s", __func__, hosterror1 );
+
 	if( host.framecount == host.errorframe )
-	{
 		Sys_Error( "%sMulti: %s", __func__, hosterror2 );
-		return;
-	}
 
 	Con_Printf( S_RED "%s" S_DEFAULT ": %s", __func__, hosterror1 );
 	if( host_developer.value )
@@ -717,15 +720,10 @@ void GAME_EXPORT Host_Error( const char *error, ... )
 	}
 	else Platform_MessageBox( "Host Error", hosterror1, true );
 
-	// host is shutting down. don't invoke infinite loop
-	if( host.status == HOST_SHUTDOWN || host.status == HOST_ERR_FATAL )
-		return;
-
 	if( recursive )
 	{
 		Con_Printf( S_RED "%sRecursive" S_DEFAULT ": %s", __func__, hosterror2 );
 		Sys_Error( "%s", hosterror1 );
-		return;
 	}
 
 	recursive = true;

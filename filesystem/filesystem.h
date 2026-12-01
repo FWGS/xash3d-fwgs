@@ -259,7 +259,7 @@ typedef struct fs_interface_t
 	void    (*_Con_DPrintf)( const char *fmt, ... ) FORMAT_CHECK( 1 ); // -dev 1
 	void    (*_Con_Reportf)( const char *fmt, ... ) FORMAT_CHECK( 1 ); // -dev 2
 
-	void    (*_Sys_Error)( const char *fmt, ... ) FORMAT_CHECK( 1 );
+	void    (*_Sys_Error)( const char *fmt, ... ) FORMAT_CHECK( 1 ) NORETURN;
 
 	// memory
 	poolhandle_t (*_Mem_AllocPool)( const char *name, unsigned int flags, const char *filename, int fileline );

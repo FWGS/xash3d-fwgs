@@ -75,7 +75,7 @@
   * If it can, because the value comes from a file, a save, the network, a game, client or menu DLL, or the user, check it at runtime in every build and recover: print an error and skip the work, return, or use a safe value.
 * Report errors with `Con_Printf( S_ERROR "%s: ...\n", __func__, ... )`. Keep per-frame and per-entity paths quiet, they would flood the console.
 * Check sizes, counts and offsets read from files and network against the buffer before allocating or indexing, including overflow when adding them up.
-* Use `Host_Error` only when the current game can't continue and `Sys_Error` only when the engine can't. Both can return, during shutdown or after an earlier fatal error, so return right after calling them.
+* Use `Host_Error` only when the current game can't continue and `Sys_Error` only when the engine can't. Neither of them returns: `Host_Error` aborts the frame, `Sys_Error` quits, and an error raised during shutdown or while handling another error quits immediately.
 * End messages with `\n`, neither the print functions nor `Host_Error` and `Sys_Error` add one.
 
 ## LLM-based tools usage.
