@@ -31,7 +31,12 @@ acess to array elem
 */
 image_t *R_GetTexture( unsigned int texnum )
 {
-	ASSERT( texnum >= 0 && texnum < MAX_TEXTURES );
+	if( texnum >= MAX_TEXTURES )
+	{
+		gEngfuncs.Host_Error( "%s: texnum (%u) >= MAX_TEXTURES (%d)\n", __func__, texnum, MAX_TEXTURES );
+		texnum = 0;
+	}
+
 	return &r_images[texnum];
 }
 
@@ -423,8 +428,6 @@ GL_DeleteTexture
 */
 static void GL_DeleteTexture( image_t *tex )
 {
-	ASSERT( tex != NULL );
-
 	// already freed?
 	if( !tex->pixels[0] )
 		return;

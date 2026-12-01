@@ -389,7 +389,6 @@ static int GL_BuildPolygonFromSurface( model_t *mod, msurface_t *fa )
 	{
 		gl_texture_t *glt = R_GetTexture( fa->texinfo->texture->gl_texturenum );
 		texture_t *tex = fa->texinfo->texture;
-		Assert( glt != NULL && tex != NULL );
 
 		// update conveyor widths for keep properly speed of scrolling
 		glt->srcWidth = tex->width;
@@ -2307,8 +2306,6 @@ void R_GenerateVBO( void )
 					pglBindBufferARB( GL_ARRAY_BUFFER_ARB, vbo->glindex );
 					pglBufferDataARB( GL_ARRAY_BUFFER_ARB, vbo->array_len * sizeof( vbovertex_t ), vbo->array, GL_STATIC_DRAW_ARB );
 
-					Assert( len == vbo->array_len );
-
 					vbo = vbo->next;
 					vbotex = vbotex->next;
 					vbotex->indexarray = Mem_Calloc( vbos.mempool, sizeof( *vbotex->indexarray ) * 6 *  vbotex->len );
@@ -2346,7 +2343,6 @@ void R_GenerateVBO( void )
 			}
 		}
 	}
-	Assert( len == vbo->array_len );
 
 	// upload last array
 	pglGenBuffersARB( 1, &vbo->glindex );
@@ -3308,7 +3304,7 @@ void R_DrawVBO( qboolean drawlightmap, qboolean drawtextures )
 
 	R_SetupVBOArrayStatic( vbo, drawlightmap, drawtextures );
 	mtst.skiptexture = !drawtextures;
-	mtst.tmu_dt = glConfig.max_texture_units > 2 && r_vbo_detail.value == 2 ? XASH_TEXTURE2 : -1;
+	mtst.tmu_dt = glConfig.max_texture_units > 2 && glConfig.max_texture_coords > 2 && r_vbo_detail.value == 2 ? XASH_TEXTURE2 : -1;
 
 	// setup limits
 	if( vbos.minlightmap > vbos.minarraysplit_lm )
@@ -3443,7 +3439,7 @@ qboolean R_AddSurfToVBO( msurface_t *surf, qboolean buildlightmap )
 		// mode 1 needs lightmaps; mode 2 needs a third texture unit
 		qboolean vbo_detail_pass = t->dt_texturenum &&
 			(( r_vbo_detail.value == 1 && buildlightmap ) ||
-			( r_vbo_detail.value == 2 && glConfig.max_texture_units > 2 ));
+			( r_vbo_detail.value == 2 && glConfig.max_texture_units > 2 && glConfig.max_texture_coords > 2 ));
 
 		// keep the regular pass when VBO cannot draw the detail texture
 		if( !vbo_detail_pass )

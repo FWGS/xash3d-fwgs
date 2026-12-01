@@ -66,8 +66,6 @@ static void Mod_BrushUnloadTextures( model_t *mod )
 
 static void Mod_UnloadTextures( model_t *mod )
 {
-	Assert( mod != NULL );
-
 	switch( mod->type )
 	{
 	case mod_studio:
@@ -154,7 +152,8 @@ static intptr_t GL_RefGetParm( int parm, int arg )
 		glt = R_GetTexture( arg );
 		return glt->depth;
 	case PARM_TEX_SKYBOX:
-		Assert( arg >= 0 && arg < 6 );
+		if( arg < 0 || arg >= SKYBOX_MAX_SIDES )
+			return 0;
 		return tr.skyboxTextures[arg];
 	case PARM_TEX_SKYTEXNUM:
 		return 0; // tr.skytexturenum;

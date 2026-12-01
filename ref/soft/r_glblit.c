@@ -421,7 +421,6 @@ static void R_BuildBlendMaps( void )
 			g = MASK( 3 );
 		if( b > MASK( 2 ))
 			b = MASK( 2 );
-		ASSERT( !vid.addmap[index2 | index1] );
 
 		vid.addmap[index2 | index1] = r << ( 2 + 3 ) | g << 2 | b;
 		r = r1 * r2 / MASK( 3 );

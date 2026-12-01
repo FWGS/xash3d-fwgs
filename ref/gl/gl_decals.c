@@ -887,7 +887,6 @@ void DrawSurfaceDecals( msurface_t *fa, qboolean single, qboolean reverse )
 	if( !fa->pdecals ) return;
 
 	cl_entity_t *e = RI.currententity;
-	Assert( e != NULL );
 
 	if( single )
 	{
@@ -1020,7 +1019,6 @@ void DrawDecalsBatch( void )
 		return;
 
 	cl_entity_t *e = RI.currententity;
-	Assert( e != NULL );
 
 	if( e->curstate.rendermode != kRenderTransTexture )
 	{

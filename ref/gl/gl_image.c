@@ -101,8 +101,6 @@ void GL_ApplyTextureParams( gl_texture_t *tex )
 	if( !glw_state.initialized )
 		return;
 
-	Assert( tex != NULL );
-
 	// multisample textures does not support any sampling state changing
 	if( FBitSet( tex->flags, TF_MULTISAMPLE ))
 		return;
@@ -450,8 +448,6 @@ static void GL_SetTextureDimensions( gl_texture_t *tex, int width, int height, i
 		maxDepthSize = glConfig.max_3d_texture_size;
 		maxTextureSize = glConfig.max_3d_texture_size;
 		break;
-	default:
-		Assert( false );
 	}
 
 	// store original sizes
@@ -517,9 +513,6 @@ GL_SetTextureTarget
 */
 static void GL_SetTextureTarget( gl_texture_t *tex, rgbdata_t *pic )
 {
-	Assert( pic != NULL );
-	Assert( tex != NULL );
-
 	// correct depth size
 	pic->depth = Q_max( 1, pic->depth );
 	tex->numMips = 0; // begin counting
@@ -847,7 +840,6 @@ static void GL_TextureImageRAW( gl_texture_t *tex, GLint side, GLint level, GLin
 		inFormat = GL_LUMINANCE;
 		break;
 	case RF_COMPRESSED:
-		Assert( 0 );
 		break;
 	}
 
@@ -955,9 +947,6 @@ static qboolean GL_UploadTexture( gl_texture_t *tex, rgbdata_t *pic )
 	// dedicated server
 	if( !glw_state.initialized )
 		return true;
-
-	Assert( pic != NULL );
-	Assert( tex != NULL );
 
 	GL_SetTextureTarget( tex, pic ); // must be first
 
@@ -1268,8 +1257,6 @@ GL_DeleteTexture
 */
 static void GL_DeleteTexture( gl_texture_t *tex )
 {
-	Assert( tex != NULL );
-
 	// already freed?
 	if( !tex->texnum ) return;
 
@@ -1334,6 +1321,10 @@ void GL_UpdateTexSize( int texnum, int width, int height, int depth )
 		return;
 
 	gl_texture_t *tex = &gl_textures[texnum];
+
+	if( !tex->texnum )
+		return; // free slot
+
 	int numSides = FBitSet( tex->flags, TF_CUBEMAP ) ? 6 : 1;
 	GL_SetTextureDimensions( tex, width, height, depth );
 	tex->size = 0; // recompute now
