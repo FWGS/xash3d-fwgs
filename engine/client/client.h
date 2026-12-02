@@ -356,7 +356,7 @@ typedef struct
 	int      type;            // fixed width font or variable
 	convar_t *rendermode;     // user-defined default rendermode
 	qboolean	valid;           // all rectangles are valid
-	void    *ttfont;         // CTrueTypeFont* when truetype is active, NULL otherwise
+	void    *ttfont;         // ttfont_t* when truetype is active, NULL otherwise
 } cl_font_t;
 
 typedef struct scissor_state_s
@@ -846,42 +846,20 @@ word CL_EventIndex( const char *name );
 void CL_FireEvents( void );
 
 //
-// font/TrueTypeFont.cpp
+// ttf_main.c
 //
-
-// default font names and weights
 #define DEFAULT_MENUFONT "Trebuchet MS"
 #define DEFAULT_CONFONT  "Tahoma"
 #define DEFAULT_WEIGHT   500
 
-// default font sizes
-#define TTF_CONSOLE_CHAR_HEIGHT 18
-#define TTF_SMALL_CHAR_HEIGHT   20
-#define TTF_MED_CHAR_HEIGHT     26
-#define TTF_BIG_CHAR_HEIGHT     40
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-	void         TTF_Init( void );
-	void         TTF_Shutdown( void );
-	void        *TTF_Create( const char *name, int tall, int weight, int flags, int outlineSize );
-	void        *TTF_CreateEx( const char *name, int tall, int weight, int flags, int blur, float brighten, int outlineSize, int scanlineOffset, float scanlineScale );
-	void         TTF_Destroy( void *font );
-	int          TTF_DrawChar( void *font, int x, int y, int ch, int r, int g, int b, int a );
-	int          TTF_DrawCharEx( void *font, int x, int y, int ch, int charH, int r, int g, int b, int a );
-	int          TTF_GetHeight( void *font );
-	int          TTF_GetAscent( void *font );
-	int          TTF_GetMaxCharWidth( void *font );
-	int          TTF_GetEllipsisWide( void *font );
-	int          TTF_GetCharWidth( void *font, int ch );
-	void         TTF_GetCharABCWidths( void *font, int ch, int *a, int *b, int *c );
-	int          TTF_HasChar( void *font, int ch );
-	void         TTF_SetRenderMode( int additive );
-	struct ttf_funcs_s *TTF_GetFuncs( void );
-#ifdef __cplusplus
-}
-#endif
+void TTF_Init( void );
+void TTF_Shutdown( void );
+void *TTF_Create( const char *name, int tall, int weight, int flags, int outlineSize );
+void TTF_Destroy( void *font );
+int TTF_DrawChar( void *font, int x, int y, int ch, int r, int g, int b, int a );
+int TTF_DrawCharEx( void *font, int x, int y, int ch, int charH, int r, int g, int b, int a );
+int TTF_GetHeight( void *font );
+int TTF_GetCharWidth( void *font, int ch );
 
 //
 // cl_font.c
@@ -889,6 +867,7 @@ extern "C" {
 qboolean CL_FixedFont( cl_font_t *font );
 qboolean Con_LoadFixedWidthFont( const char *fontname, cl_font_t *font, float scale, convar_t *rendermode, uint texFlags );
 qboolean Con_LoadVariableWidthFont( const char *fontname, cl_font_t *font, float scale, convar_t *rendermode, uint texFlags );
+qboolean CL_LoadTrueTypeFont( cl_font_t *font, const char *name, const char *fallback, int size, int flags, int outlineSize, convar_t *rendermode, float scale, qboolean updateMetrics );
 void CL_FreeFont( cl_font_t *font );
 void CL_SetFontRendermode( cl_font_t *font );
 void CL_SetFontColor( cl_font_t *font, const rgba_t color );

@@ -32,6 +32,7 @@ typedef int		HIMAGE;		// handle to a graphic
 #define TTF_UNDERLINE ( 1 << 1 )
 #define TTF_STRIKEOUT ( 1 << 2 )
 #define TTF_NEAREST   ( 1 << 3 )
+#define TTF_MONO      ( 1 << 4 )
 
 // font engine function table
 typedef struct ttf_funcs_s

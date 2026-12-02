@@ -751,7 +751,7 @@ void SCR_LoadCreditsFont( void )
 	}
 	else Con_DPrintf( S_ERROR "failed to load HUD font\n" );
 
-	if( success && !font->ttfont && hud_truetype.value && hud_truetype_size.value > 0 )
+	if( !font->ttfont && hud_truetype.value && hud_truetype_size.value > 0 )
 	{
 		float hudScale = 1.0f;
 		int ttfSize;
@@ -769,24 +769,7 @@ void SCR_LoadCreditsFont( void )
 		}
 
 		ttfSize = (int)( hud_truetype_size.value * hudScale + 0.5f );
-		const char *fontName = COM_StringEmptyOrNULL( hud_truetype_name.string ) ? DEFAULT_MENUFONT : hud_truetype_name.string;
-		font->ttfont = TTF_Create( fontName, ttfSize, DEFAULT_WEIGHT, 0, 0 );
-
-		if( !font->ttfont && fontName != DEFAULT_MENUFONT )
-		{
-			Con_Printf( S_WARN "Failed to load hud_truetype font '%s', falling back to '%s'\n", fontName, DEFAULT_MENUFONT );
-			font->ttfont = TTF_Create( DEFAULT_MENUFONT, ttfSize, DEFAULT_WEIGHT, 0, 0 );
-		}
-
-		if( font->ttfont )
-		{
-			font->charHeight = TTF_GetHeight( font->ttfont );
-			for( int i = 0; i < ARRAYSIZE( font->charWidths ); i++ )
-				font->charWidths[i] = TTF_GetCharWidth( font->ttfont, i );
-			Con_DPrintf( "Loaded HUD truetype font '%s' size %i\n", fontName, ttfSize );
-		}
-		else
-			Con_Printf( S_ERROR "Failed to load HUD truetype font '%s'\n", fontName );
+		CL_LoadTrueTypeFont( font, hud_truetype_name.string, DEFAULT_MENUFONT, ttfSize, 0, 0, &hud_fontrender, scale, false );
 	}
 }
 

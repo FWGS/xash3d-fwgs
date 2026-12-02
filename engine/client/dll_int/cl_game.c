@@ -305,7 +305,7 @@ void CL_CenterPrint( const char *text, float y )
 		// measure layout in scrInfo space so CL_AdjustYPos works correctly
 		const char *p;
 		int lines = 1;
-		float yscale = refState.height / (float)clgame.scrInfo.iHeight;
+		float yscale = ( clgame.scrInfo.iHeight > 0 && refState.height > 0 ) ? refState.height / (float)clgame.scrInfo.iHeight : 1.0f;
 
 		charHeight = (int)( hudFontHeightReal / yscale + 0.5f );
 
@@ -476,15 +476,17 @@ void CL_DrawCenterPrint( void )
 	if( cls.creditsFont.ttfont )
 	{
 		// truetype - operate in real screen pixels
-		CL_SetFontRendermode( &cls.creditsFont );
-		CL_SetFontColor( &cls.creditsFont, colorDefault );
-
-		uint32_t utfLine[MAX_LINELENGTH];
-		utfstate_t utfstate = { 0 };
+		char lineBuf[MAX_LINELENGTH];
+		rgba_t lineColor;
 		int ry, lineWidthPx, rx;
 		float elapsedTime = cl.time - clgame.centerPrint.time;
 		float fadeTime = Q_max( scr_centertime.value * 0.25f, 0.5f ); // fade for last 25% of display time up to 0.5s
 		int alpha = 255;
+
+		if((int)hud_fontrender.value == 1 )
+			ref.dllFuncs.GL_SetRenderMode( kRenderTransTexture );
+		else
+			CL_SetFontRendermode( &cls.creditsFont );
 
 		if( elapsedTime > scr_centertime.value - fadeTime )
 		{
@@ -493,34 +495,28 @@ void CL_DrawCenterPrint( void )
 			alpha = bound( 0, alpha, 255 );
 		}
 
-		ry = (int)( y * refState.height / (float)clgame.scrInfo.iHeight + 0.5f );
+		MakeRGBA( lineColor, colorDefault[0], colorDefault[1], colorDefault[2], alpha );
+		ry = ( clgame.scrInfo.iHeight > 0 && refState.height > 0 ) ? (int)( y * refState.height / (float)clgame.scrInfo.iHeight + 0.5f ) : y;
 		charHeight = TTF_GetHeight( cls.creditsFont.ttfont );
 
 		for( int i = 0; i < clgame.centerPrint.lines; i++ )
 		{
 			int lineLength = 0;
-			lineWidthPx = 0;
-			memset( &utfstate, 0, sizeof( utfstate ));
 
 			while( *pText && *pText != '\n' )
 			{
-				uint32_t number = Q_DecodeUTF8( &utfstate, (byte)*pText );
+				if( lineLength < MAX_LINELENGTH - 1 )
+					lineBuf[lineLength++] = *pText;
 				pText++;
-				if( number == 0 )
-					continue;
-				if( lineLength < MAX_LINELENGTH )
-				{
-					utfLine[lineLength++] = number;
-					lineWidthPx += TTF_GetCharWidth( cls.creditsFont.ttfont, number );
-				}
 			}
+			lineBuf[lineLength] = '\0';
 
 			if( *pText == '\n' )
 				pText++;
 
+			CL_DrawStringLen( &cls.creditsFont, lineBuf, &lineWidthPx, NULL, FONT_DRAW_UTF8 );
 			rx = ( refState.width - lineWidthPx ) / 2;
-			for( int j = 0; j < lineLength; j++ )
-				rx += TTF_DrawChar( cls.creditsFont.ttfont, rx, ry, utfLine[j], colorDefault[0], colorDefault[1], colorDefault[2], alpha );
+			CL_DrawString( rx, ry, lineBuf, lineColor, &cls.creditsFont, FONT_DRAW_UTF8 | FONT_DRAW_NORENDERMODE );
 
 			ry += charHeight;
 		}
@@ -1775,7 +1771,7 @@ int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
 	// copy screeninfo out
 	memcpy( pscrinfo, &clgame.scrInfo, clgame.scrInfo.iSize );
 
-	if( cls.creditsFont.ttfont )
+	if( cls.creditsFont.ttfont && refState.width > 0 )
 	{
 		// override font metrics with truetype values for correct widths
 		int i;
@@ -2034,12 +2030,15 @@ static int GAME_EXPORT pfnDrawCharacter( int x, int y, int number, int r, int g,
 
 	if( cls.creditsFont.ttfont )
 	{
-		// convert scrInfo coords to real pixels, draw, then convert advance back
-		CL_SetFontRendermode( &cls.creditsFont );
-		float fx = x, fy = y, fw = 1.0f, fh = 1.0f;
-		SPR_AdjustSize( &fx, &fy, &fw, &fh );
-		int advance = TTF_DrawChar( cls.creditsFont.ttfont, (int)fx, (int)fy, number, r, g, b, 255 );
-		return (int)( advance * clgame.scrInfo.iWidth / (float)refState.width + 0.5f );
+		rgba_t color = { r, g, b, 255 };
+		if( hud_utf8.value )
+		{
+			static utfstate_t utfstate;
+			number = (int)Q_DecodeUTF8( &utfstate, (byte)number );
+			if( !number )
+				return 0;
+		}
+		return CL_DrawCharacter( x, y, number, color, &cls.creditsFont, FONT_DRAW_HUD );
 	}
 
 	rgba_t color = { r, g, b, 255 };
@@ -3704,7 +3703,7 @@ static cvar_t* GAME_EXPORT CL_CvarGetPointer( const char *szVarName )
 
 	if( !result )
 		Con_DPrintf( S_WARN "%s: client tried to get non-existent cvar \"%s\"\n", __func__, szVarName );
-
+	
 	return result;
 }
 

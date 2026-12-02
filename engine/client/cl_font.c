@@ -169,6 +169,59 @@ qboolean Con_LoadVariableWidthFont( const char *fontname, cl_font_t *font, float
 	return true;
 }
 
+static int CL_TTFWidthToHud( int px )
+{
+	return ( refState.width > 0 ) ? (int)( px * clgame.scrInfo.iWidth / (float)refState.width + 0.5f ) : px;
+}
+
+static int CL_TTFHeightToHud( int px )
+{
+	return ( refState.height > 0 ) ? (int)( px * clgame.scrInfo.iHeight / (float)refState.height + 0.5f ) : px;
+}
+
+qboolean CL_LoadTrueTypeFont( cl_font_t *font, const char *name, const char *fallback, int size, int flags, int outlineSize, convar_t *rendermode, float scale, qboolean updateMetrics )
+{
+	const char *fontName = COM_StringEmptyOrNULL( name ) ? fallback : name;
+	int i;
+
+	if( font->ttfont )
+	{
+		TTF_Destroy( font->ttfont );
+		font->ttfont = NULL;
+	}
+
+	font->ttfont = TTF_Create( fontName, size, DEFAULT_WEIGHT, flags, outlineSize );
+
+	if( !font->ttfont && Q_stricmp( fontName, fallback ))
+	{
+		Con_Printf( S_WARN "Failed to load truetype font '%s', falling back to '%s'\n", fontName, fallback );
+		font->ttfont = TTF_Create( fallback, size, DEFAULT_WEIGHT, flags, outlineSize );
+	}
+
+	if( !font->ttfont )
+	{
+		Con_Printf( S_ERROR "Failed to load truetype font '%s'\n", fontName );
+		return false;
+	}
+
+	if( updateMetrics || !font->valid )
+	{
+		font->charHeight = TTF_GetHeight( font->ttfont );
+		for( i = 0; i < ARRAYSIZE( font->charWidths ); i++ )
+			font->charWidths[i] = (byte)Q_min( TTF_GetCharWidth( font->ttfont, i ), 255 );
+
+		if( !font->valid )
+		{
+			font->valid = true;
+			font->scale = scale ? scale : 1.0f;
+			font->rendermode = rendermode;
+			font->type = FONT_VARIABLE;
+		}
+	}
+
+	return true;
+}
+
 void CL_FreeFont( cl_font_t *font )
 {
 	if( !font || !font->valid )
@@ -200,7 +253,13 @@ static int CL_CalcTabStop( const cl_font_t *font, int x )
 
 int CL_DrawCharacter( float x, float y, int number, const rgba_t color, cl_font_t *font, int flags )
 {
-	if( !font || !font->valid || y < -font->charHeight )
+	int cullH;
+
+	if( !font || !font->valid )
+		return 0;
+
+	cullH = font->ttfont ? TTF_GetHeight( font->ttfont ) : font->charHeight;
+	if( y < -cullH )
 		return 0;
 
 	if( UI_IsVisible() && FBitSet( flags, FONT_DRAW_HUD ) )
@@ -231,9 +290,17 @@ int CL_DrawCharacter( float x, float y, int number, const rgba_t color, cl_font_
 		if( number <= 32 )
 		{
 			if( number == ' ' )
-				return FBitSet( flags, FONT_DRAW_HUD ) ? (int)( TTF_GetCharWidth( font->ttfont, ' ' ) * clgame.scrInfo.iWidth / (float)refState.width + 0.5f ) : TTF_GetCharWidth( font->ttfont, ' ' );
+				return FBitSet( flags, FONT_DRAW_HUD ) ? CL_TTFWidthToHud( TTF_GetCharWidth( font->ttfont, ' ' ) ) : TTF_GetCharWidth( font->ttfont, ' ' );
 			else if( number == '\t' )
-				return CL_CalcTabStop( font, x );
+			{
+				if( FBitSet( flags, FONT_DRAW_HUD ))
+				{
+					float fx = x, fy = 0, fw = 0, fh = 0;
+					SPR_AdjustSize( &fx, &fy, &fw, &fh );
+					return CL_TTFWidthToHud( CL_CalcTabStop( font, (int)( fx + 0.5f )) );
+				}
+				return CL_CalcTabStop( font, (int)x );
+			}
 			return 0;
 		}
 
@@ -245,9 +312,9 @@ int CL_DrawCharacter( float x, float y, int number, const rgba_t color, cl_font_
 			float fx = x, fy = y, fw = (float)TTF_GetCharWidth( font->ttfont, number ), fh = (float)TTF_GetHeight( font->ttfont );
 			SPR_AdjustSize( &fx, &fy, &fw, &fh );
 			TTF_DrawChar( font->ttfont, (int)( fx + 0.5f ), (int)( fy + 0.5f ), number, r, g, b, a );
-			return (int)( TTF_GetCharWidth( font->ttfont, number ) * clgame.scrInfo.iWidth / (float)refState.width + 0.5f );
+			return CL_TTFWidthToHud( TTF_GetCharWidth( font->ttfont, number ) );
 		}
-		return TTF_DrawChar( font->ttfont, (int)x, (int)y, number, r, g, b, a );
+		return TTF_DrawChar( font->ttfont, (int)( x + 0.5f ), (int)( y + 0.5f ), number, r, g, b, a );
 	}
 
 	// check if printable
@@ -350,7 +417,7 @@ int CL_DrawString( float x, float y, const char *s, const rgba_t color, cl_font_
 			{
 				draw_len = 0;
 				if( font->ttfont )
-					y += FBitSet( flags, FONT_DRAW_HUD ) ? (int)( TTF_GetHeight( font->ttfont ) * clgame.scrInfo.iHeight / (float)refState.height + 0.5f ) : TTF_GetHeight( font->ttfont );
+					y += TTF_GetHeight( font->ttfont );
 				else
 					y += font->charHeight;
 			}
@@ -395,7 +462,7 @@ int CL_DrawString( float x, float y, const char *s, const rgba_t color, cl_font_
 		draw_len += CL_DrawCharacter( x + draw_len, y, ch, font->ttfont ? curColor : NULL, font, flags );
 	}
 
-	return ttf_hud ? (int)( draw_len * clgame.scrInfo.iWidth / (float)refState.width + 0.5f ) : draw_len;
+	return ttf_hud ? CL_TTFWidthToHud( draw_len ) : draw_len;
 }
 
 int CL_DrawStringf( cl_font_t *font, float x, float y, const rgba_t color, int flags, const char *fmt, ... )
@@ -450,66 +517,66 @@ void CL_DrawStringLen( cl_font_t *font, const char *s, int *width, int *height, 
 	if( width )
 		*width = 0;
 
-	if( COM_StringEmptyOrNULL( s ))
-		return;
-
-	if( FBitSet( flags, FONT_DRAW_UTF8 ))
-		Con_UtfProcessChar( 0 ); // reset utf state
-
-	while( *s )
+	if( !COM_StringEmptyOrNULL( s ))
 	{
-		uint32_t number;
-
-		if( *s == '\n' )
-		{
-			// BUG: no check for end string here
-			// but high chances somebody's relying on this
-			memset( &utfstate, 0, sizeof( utfstate ));
-			s++;
-			draw_len = 0;
-			if( !FBitSet( flags, FONT_DRAW_NOLF ))
-			{
-				if( height )
-					*height += font->ttfont ? TTF_GetHeight( font->ttfont ) : font->charHeight;
-			}
-			continue;
-		}
-		else if( *s == '\t' )
-		{
-			draw_len += CL_CalcTabStop( font, 0 ); // at least return max tabstop
-			s++;
-			continue;
-		}
-
-		if( IsColorString( s ))
-		{
-			s += 2;
-			continue;
-		}
-
 		if( FBitSet( flags, FONT_DRAW_UTF8 ))
-			number = font->ttfont ? Q_DecodeUTF8( &utfstate, (byte)*s ) : (uint32_t)Con_UtfProcessChar( (byte)*s );
-		else number = (byte)*s;
+			Con_UtfProcessChar( 0 ); // reset utf state
 
-		if( number )
+		while( *s )
 		{
-			draw_len += font->ttfont ? TTF_GetCharWidth( font->ttfont, number ) : font->charWidths[number];
+			uint32_t number;
 
-			if( width )
+			if( *s == '\n' )
 			{
-				if( draw_len > *width )
-					*width = draw_len;
+				// BUG: no check for end string here
+				// but high chances somebody's relying on this
+				memset( &utfstate, 0, sizeof( utfstate ));
+				s++;
+				draw_len = 0;
+				if( !FBitSet( flags, FONT_DRAW_NOLF ))
+				{
+					if( height )
+						*height += font->ttfont ? TTF_GetHeight( font->ttfont ) : font->charHeight;
+				}
+				continue;
 			}
-		}
+			else if( *s == '\t' )
+			{
+				draw_len += CL_CalcTabStop( font, 0 ); // at least return max tabstop
+				s++;
+				continue;
+			}
 
-		s++;
+			if( IsColorString( s ))
+			{
+				s += 2;
+				continue;
+			}
+
+			if( FBitSet( flags, FONT_DRAW_UTF8 ))
+				number = font->ttfont ? Q_DecodeUTF8( &utfstate, (byte)*s ) : (uint32_t)Con_UtfProcessChar( (byte)*s );
+			else number = (byte)*s;
+
+			if( number )
+			{
+				draw_len += font->ttfont ? TTF_GetCharWidth( font->ttfont, number ) : font->charWidths[number];
+
+				if( width )
+				{
+					if( draw_len > *width )
+						*width = draw_len;
+				}
+			}
+
+			s++;
+		}
 	}
 
 	if( font->ttfont && FBitSet( flags, FONT_DRAW_HUD ))
 	{
 		if( width )
-			*width = (int)( *width * clgame.scrInfo.iWidth / (float)refState.width + 0.5f );
+			*width = CL_TTFWidthToHud( *width );
 		if( height )
-			*height = (int)( *height * clgame.scrInfo.iHeight / (float)refState.height + 0.5f );
+			*height = CL_TTFHeightToHud( *height );
 	}
 }

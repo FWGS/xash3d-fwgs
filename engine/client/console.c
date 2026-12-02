@@ -723,35 +723,8 @@ static void Con_LoadConsoleFont( int fontNumber, cl_font_t *font, qboolean creat
 
 	if( createTTF && con_truetype.value && con_truetype_size.value > 0 )
 	{
-		const char *fontName = COM_StringEmptyOrNULL( con_truetype_name.string ) ? DEFAULT_CONFONT : con_truetype_name.string;
 		int ttfSize = (int)( con_truetype_size.value * scale + 0.5f );
-		font->ttfont = TTF_Create( fontName, ttfSize, DEFAULT_WEIGHT, TTF_NEAREST, 1 );
-
-		if( !font->ttfont && fontName != DEFAULT_CONFONT )
-		{
-			Con_Printf( S_WARN "Failed to load console truetype font '%s', falling back to '%s'\n", fontName, DEFAULT_CONFONT );
-			font->ttfont = TTF_Create( DEFAULT_CONFONT, ttfSize, DEFAULT_WEIGHT, TTF_NEAREST, 1 );
-		}
-
-		if( font->ttfont )
-		{
-			int i;
-			Con_DPrintf( "Loaded console truetype font '%s' size %i\n", fontName, ttfSize );
-			font->charHeight = TTF_GetHeight( font->ttfont );
-			for( i = 0; i < ARRAYSIZE( font->charWidths ); i++ )
-				font->charWidths[i] = TTF_GetCharWidth( font->ttfont, i );
-			if( !success )
-			{
-				font->valid = true;
-				font->scale = scale ? scale : 1.0f;
-				font->rendermode = &con_fontrender;
-				font->type = FONT_VARIABLE;
-			}
-		}
-		else
-		{
-			Con_Printf( S_ERROR "Failed to load console truetype font '%s'\n", fontName );
-		}
+		CL_LoadTrueTypeFont( font, con_truetype_name.string, DEFAULT_CONFONT, ttfSize, TTF_NEAREST | TTF_MONO, 1, &con_fontrender, scale, true );
 	}
 
 	if( !success && !font->ttfont )
@@ -2439,7 +2412,7 @@ static void Con_DrawSolidConsole( int lines )
 			// draw red arrows to show the buffer is backscrolled
 			CL_SetFontColor( con.curFont, g_color_table[1] );
 			for( x = 0; x < con.linewidth; x += 4 )
-				CL_DrawCharacter( safe.left + ( x + 1 ) * start, y, '^', NULL, con.curFont, FONT_DRAW_NOCOLOR );
+				CL_DrawCharacter( safe.left + ( x + 1 ) * start, y, '^', g_color_table[1], con.curFont, con.curFont->ttfont ? 0 : FONT_DRAW_NOCOLOR );
 			y -= con.curFont->charHeight;
 		}
 

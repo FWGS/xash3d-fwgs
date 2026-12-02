@@ -18,6 +18,7 @@ GNU General Public License for more details.
 #include "mobility_int.h"
 #include "library.h"
 #include "input.h"
+#include "utflib.h"
 #include "platform/platform.h"
 
 static CVAR_DEFINE_AUTO( vibration_length, "1.0", FCVAR_ARCHIVE | FCVAR_PRIVILEGED, "vibration length" );
@@ -102,12 +103,20 @@ static int pfnDrawScaledCharacter( int x, int y, int number, int r, int g, int b
 		if( UI_IsVisible() || !cls.creditsFont.valid )
 			return 0;
 
+		if( hud_utf8.value )
+		{
+			static utfstate_t utfstate;
+			number = (int)Q_DecodeUTF8( &utfstate, (byte)number );
+			if( !number )
+				return 0;
+		}
+
 		if( number <= 32 )
 		{
 			if( number == ' ' )
 			{
 				int w = (int)( TTF_GetCharWidth( cls.creditsFont.ttfont, ' ' ) * scale + 0.5f );
-				return (int)( w * clgame.scrInfo.iWidth / (float)refState.width + 0.5f );
+				return ( refState.width > 0 ) ? (int)( w * clgame.scrInfo.iWidth / (float)refState.width + 0.5f ) : w;
 			}
 			return 0;
 		}
@@ -118,7 +127,7 @@ static int pfnDrawScaledCharacter( int x, int y, int number, int r, int g, int b
 		SPR_AdjustSize( &fx, &fy, &fw, &fh );
 		charH = (int)( TTF_GetHeight( cls.creditsFont.ttfont ) * scale + 0.5f );
 		adv = TTF_DrawCharEx( cls.creditsFont.ttfont, (int)( fx + 0.5f ), (int)( fy + 0.5f ), number, charH, r, g, b, 255 );
-		return (int)( adv * clgame.scrInfo.iWidth / (float)refState.width + 0.5f );
+		return ( refState.width > 0 ) ? (int)( adv * clgame.scrInfo.iWidth / (float)refState.width + 0.5f ) : adv;
 	}
 
 	if( fabs( g_font_scale - scale ) > 0.1f ||
