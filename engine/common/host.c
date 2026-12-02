@@ -697,17 +697,20 @@ void GAME_EXPORT Host_Error( const char *error, ... )
 
 	CL_WriteMessageHistory (); // before Q_error call
 
-	if( host.framecount < 3 )
+	if( host.status == HOST_ERR_FATAL )
+		Sys_Error( "%s: %s", __func__, hosterror1 );
+
+	if( host.shutdown_issued )
 	{
-		Sys_Error( "%sInit: %s", __func__, hosterror1 );
-		return;
+		Con_Printf( S_RED "%s" S_DEFAULT ": %s", __func__, hosterror1 );
+		Sys_QuitImmediately( "an error occurred during shutdown" );
 	}
 
+	if( host.framecount < 3 )
+		Sys_Error( "%sInit: %s", __func__, hosterror1 );
+
 	if( host.framecount == host.errorframe )
-	{
 		Sys_Error( "%sMulti: %s", __func__, hosterror2 );
-		return;
-	}
 
 	Con_Printf( S_RED "%s" S_DEFAULT ": %s", __func__, hosterror1 );
 	if( host_developer.value )
@@ -717,15 +720,10 @@ void GAME_EXPORT Host_Error( const char *error, ... )
 	}
 	else Platform_MessageBox( "Host Error", hosterror1, true );
 
-	// host is shutting down. don't invoke infinite loop
-	if( host.status == HOST_SHUTDOWN || host.status == HOST_ERR_FATAL )
-		return;
-
 	if( recursive )
 	{
 		Con_Printf( S_RED "%sRecursive" S_DEFAULT ": %s", __func__, hosterror2 );
 		Sys_Error( "%s", hosterror1 );
-		return;
 	}
 
 	recursive = true;
@@ -983,6 +981,13 @@ static void Host_CheckGameLibraries( void )
 	if( COM_StringEmpty( details ))
 		return;
 
+#if XASH_AMD64 && ( XASH_WIN32 || ( XASH_LINUX && !XASH_ANDROID ) || XASH_OSX )
+	char i386_hint[64];
+	Q_snprintf( i386_hint, sizeof( i386_hint ), "\nOr install 32-bit (%s-i386) engine.", Q_buildos( ));
+#else
+	const char i386_hint[] = "";
+#endif
+
 	Sys_Warn( "Xash3D: missing game library\n"
 		"\n"
 		"Required : %s-%s\n"
@@ -991,7 +996,7 @@ static void Host_CheckGameLibraries( void )
 		"Found %s libraries for these operating systems:\n"
 		"%s"
 		"\n"
-		"Install \"%s\" game build for %s-%s.",
+		"Install \"%s\" game build for %s-%s.%s",
 		Q_buildos(), Q_buildarch(),
 		missing,
 #if XASH_AMD64
@@ -1000,7 +1005,8 @@ static void Host_CheckGameLibraries( void )
 		"32-bit x86",
 #endif
 		details,
-		GI->gamefolder, Q_buildos(), Q_buildarch() );
+		GI->gamefolder, Q_buildos(), Q_buildarch(),
+		i386_hint );
 #endif // XASH_INTERNAL_GAMELIBS
 }
 
@@ -1188,6 +1194,9 @@ int EXPORT Host_Main( int argc, char **argv, const char *progname, int bChangeGa
 
 #if XASH_ANDROID
 	pChangeGame = NULL;
+#endif
+#if XASH_IOS
+	IOS_PrepareView();
 #endif
 
 	if( setjmp( return_from_main_buf ))

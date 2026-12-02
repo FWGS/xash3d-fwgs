@@ -1073,8 +1073,6 @@ void CL_ClearWorld( void )
 
 void CL_InitEdicts( int maxclients )
 {
-	Assert( clgame.entities == NULL );
-
 	if( !clgame.mempool ) return; // Host_Error without client
 #if XASH_LOW_MEMORY != 2
 	CL_UPDATE_BACKUP = ( maxclients <= 1 ) ? SINGLEPLAYER_BACKUP : MULTIPLAYER_BACKUP;
@@ -1274,8 +1272,6 @@ upload sprite frames
 static qboolean CL_LoadHudSprite( const char *szSpriteName, model_t *m_pSprite, uint type, uint texFlags )
 {
 	qboolean	loaded;
-
-	Assert( m_pSprite != NULL );
 
 	Q_strncpy( m_pSprite->name, szSpriteName, sizeof( m_pSprite->name ));
 
@@ -3451,7 +3447,8 @@ static void GAME_EXPORT NetAPI_Status( net_status_t *status )
 	qboolean	connected = false;
 	int	packet_loss = 0;
 
-	Assert( status != NULL );
+	if( !status )
+		return;
 
 	if( cls.state > ca_disconnected && cls.state != ca_cinematic )
 		connected = true;

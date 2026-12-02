@@ -31,7 +31,8 @@ def build(bld):
 		bld.env.LDFLAGS += ['-Wl,--no-as-needed', '-lm']
 
 	bld.program(source = source,
-		target   = 'xash3d', # hl.exe
+		target   = 'xash3d' if bld.env.CLIENT else 'xash', # hl.exe, dedicated-only builds keep the old server binary name
+		defines  = [] if bld.env.CLIENT else ['XASH_DEDICATED=1'],
 		use      = 'sdk_includes DL USER32 SHELL32 werror yy_thunks',
 		rpath    = bld.env.DEFAULT_RPATH,
 		install_path = bld.env.BINDIR,

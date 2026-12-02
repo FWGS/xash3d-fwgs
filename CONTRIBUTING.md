@@ -27,16 +27,35 @@
 
 ### Code style
 
-* This project uses a mix of Quake's and HLSDK's C/C++ code style convention. 
-* In short:
-  * Use spaces in parenthesis, but not when two parentheses are consecutive.
-  * Use only tabs for indentation.
-  * Any brace must have it's own line.
-  * Use short blocks, if statements and loops on single line are allowed.
+* This project uses a mix of Quake's and HLSDK's C/C++ code style convention. If you are unsure, mimic the code around your change.
+* Formatting:
+  * Tabs for indentation. Spaces for alignment after the first token.
+  * Spaces inside parentheses, but not between consecutive ones: `if( !Q_strcmp( a, b ))`.
+  * Every brace on its own line.
+  * A single statement body may go without braces, but on its own line, never `if( x ) return;`.
+  * Don't wrap long lines to fit 80 columns, keep a `Con_Printf( ... )` call on one line.
+* Code:
+  * The code is C99: declare variables at first use, `for( int i = 0; ... )` is fine. Don't open a `{ }` block just to hold a declaration.
+  * Order static functions so they are defined before use, instead of adding a forward declaration.
+  * Index arrays explicitly (`d[i*4+0]`) instead of advancing a pointer in the `for()` header.
+  * Test `XASH_*` macros from `build.h` with `#if`, not `#ifdef`.
+  * Mark helpers that only some configurations use with `MAYBE_UNUSED` instead of wrapping them in `#if`.
   * Prefer generic utilities from libpublic over rolling your own.
   * Avoid magic numbers.
   * While macros are powerful, it's better to avoid overusing them.
-  * If you are unsure, try to mimic the code style from anywhere else in the engine source code.
+* Comments:
+  * Don't restate what the code already says, comment only a non-obvious reason.
+  * The explanation of a bug fix goes into the commit message, not into a comment.
+  * Function banners have the name, a blank line, and, rarely, a description of a non-obvious contract:
+    ```c
+    /*
+    ====================
+    Mod_LoadAliasFrames
+
+    stores the poses only once pposeverts is allocated, so run it to count them first
+    ====================
+    */
+    ```
 * **ANY** commit message should start from declaring  tags, in the format:
   
   `tag: added some bugs`
@@ -47,6 +66,17 @@
   * subsystem
   * simple feature name or even just a filename, without the extension.
   Just always keep them the same because it helps keep the commit history clean and messages short.
+
+### Error handling
+
+* Don't use `assert()` or similar macros. They make the same input behave differently depending on the build type.
+* For every check, ask what happens when the condition is false:
+  * If it can't be false, because the caller guarantees it or the pointer was already dereferenced a line above, don't check.
+  * If it can, because the value comes from a file, a save, the network, a game, client or menu DLL, or the user, check it at runtime in every build and recover: print an error and skip the work, return, or use a safe value.
+* Report errors with `Con_Printf( S_ERROR "%s: ...\n", __func__, ... )`. Keep per-frame and per-entity paths quiet, they would flood the console.
+* Check sizes, counts and offsets read from files and network against the buffer before allocating or indexing, including overflow when adding them up.
+* Use `Host_Error` only when the current game can't continue and `Sys_Error` only when the engine can't. Neither of them returns: `Host_Error` aborts the frame, `Sys_Error` quits, and an error raised during shutdown or while handling another error quits immediately.
+* End messages with `\n`, neither the print functions nor `Host_Error` and `Sys_Error` add one.
 
 ## LLM-based tools usage.
 

@@ -983,8 +983,6 @@ static void R_StudioBuildNormalTable( void )
 {
 	cl_entity_t	*e = RI.currententity;
 
-	Assert( m_pSubModel != NULL );
-
 	// reset chrome cache
 	for( int i = 0; i < m_pStudioHeader->numbones; i++ )
 		g_studio.chromeage[i] = 0;
@@ -1029,8 +1027,6 @@ g_studio.verts must be computed
 */
 static void R_StudioGenerateNormals( void )
 {
-	Assert( m_pSubModel != NULL );
-
 	for( int i = 0; i < m_pSubModel->numverts; i++ )
 		VectorClear( g_studio.norms[i] );
 

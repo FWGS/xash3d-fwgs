@@ -13,7 +13,6 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
 
-#include "port.h"
 #include "build.h"
 
 #include <stdio.h>
@@ -22,39 +21,53 @@ GNU General Public License for more details.
 #include <stdarg.h>
 
 #if XASH_POSIX
-#include <dlfcn.h>
-#define XASHLIB OS_LIB_PREFIX "xash." OS_LIB_EXT
-#define FreeLibrary( x ) dlclose( x )
+	#include <dlfcn.h>
+	#include <strings.h>
+	#if XASH_APPLE
+		#define XASHLIB     "libxash.dylib"
+		#define XASHLIB_DED "libxash_ded.dylib"
+	#else // !XASH_APPLE
+		#define XASHLIB     "libxash.so"
+		#define XASHLIB_DED "libxash_ded.so"
+	#endif // !XASH_APPLE
+
+	typedef char libchar_t;
+	typedef void *HINSTANCE;
 #elif XASH_WIN32
-#include <shellapi.h> // CommandLineToArgvW
-#define XASHLIB L"xash.dll"
-#define SDL2LIB L"SDL2.dll"
+	#define WIN32_LEAN_AND_MEAN
+	#include <windows.h>
+	#include <shellapi.h> // CommandLineToArgvW
+	#define XASHLIB L"xash.dll"
+	#define XASHLIB_DED L"xash_ded.dll"
+	#define SDL2LIB L"SDL2.dll"
+	#define strcasecmp _stricmp
+	typedef wchar_t libchar_t;
+	extern "C"
+	{
+	// Enable NVIDIA High Performance Graphics while using Integrated Graphics.
+	__declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
 
-extern "C"
-{
-// Enable NVIDIA High Performance Graphics while using Integrated Graphics.
-__declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
-
-// Enable AMD High Performance Graphics while using Integrated Graphics.
-__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
-}
+	// Enable AMD High Performance Graphics while using Integrated Graphics.
+	__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+	}
 #else
-#error // port me!
+	#error // port me!
 #endif
 
 #ifndef XASH_GAMEDIR
-#define XASH_GAMEDIR "valve" // !!! Replace with your default (base) game directory !!!
+	#define XASH_GAMEDIR "valve" // !!! Replace with your default (base) game directory !!!
 #endif
 
 typedef void (*pfnChangeGame)( const char *progname );
 typedef int  (*pfnInit)( int argc, char **argv, const char *progname, int bChangeGame, pfnChangeGame func );
 typedef void (*pfnShutdown)( void );
 
-static pfnInit     Host_Main;
-static pfnShutdown Host_Shutdown = NULL;
-static int         szArgc;
-static char        **szArgv;
-static HINSTANCE   hEngine;
+typedef struct engine_s
+{
+	HINSTANCE hInstance;
+	pfnInit Host_Main;
+	pfnShutdown Host_Shutdown;
+} engine_t;
 
 static void Launch_Error( const char *szFmt, ... )
 {
@@ -87,69 +100,118 @@ static const char *GetStringLastError()
 }
 #endif
 
-static void Sys_LoadEngine( void )
+static bool Sys_TryLoadEngine( engine_t *engine, const libchar_t *name, char *error, size_t size )
 {
 #if XASH_WIN32
-	HMODULE hSDL = LoadLibraryExW( SDL2LIB, NULL, LOAD_LIBRARY_AS_DATAFILE );
-
-	if( !hSDL )
+	// only the client engine depends on SDL2
+	if( !wcscmp( name, XASHLIB ))
 	{
-		Launch_Error("Unable to load %ls: %s", SDL2LIB, GetStringLastError( ));
-		return;
+		HMODULE hSDL = LoadLibraryExW( SDL2LIB, NULL, LOAD_LIBRARY_AS_DATAFILE );
+
+		if( !hSDL )
+		{
+			snprintf( error, size, "Unable to load %ls: %s", SDL2LIB, GetStringLastError( ));
+			return false;
+		}
+
+		FreeLibrary( hSDL );
 	}
 
-	FreeLibrary( hSDL );
-
-	hEngine = LoadLibraryW( XASHLIB );
-	if( !hEngine )
+	engine->hInstance = LoadLibraryW( name );
+	if( !engine->hInstance )
 	{
-		Launch_Error( "Unable to load %ls: %s", XASHLIB, GetStringLastError( ));
-		return;
+		snprintf( error, size, "Unable to load %ls: %s", name, GetStringLastError( ));
+		return false;
 	}
 
-	Host_Main = (pfnInit)GetProcAddress( hEngine, "Host_Main" );
+	engine->Host_Main = (pfnInit)GetProcAddress( engine->hInstance, "Host_Main" );
 
-	if( !Host_Main )
+	if( !engine->Host_Main )
 	{
-		Launch_Error( "%ls missed 'Host_Main' export: %s", XASHLIB, GetStringLastError( ));
-		return;
+		snprintf( error, size, "%ls missed 'Host_Main' export: %s", name, GetStringLastError( ));
+		FreeLibrary( engine->hInstance );
+		engine->hInstance = NULL;
+		return false;
 	}
 
-	Host_Shutdown = (pfnShutdown)GetProcAddress( hEngine, "Host_Shutdown" );
+	engine->Host_Shutdown = (pfnShutdown)GetProcAddress( engine->hInstance, "Host_Shutdown" );
 #elif XASH_POSIX
 	// keep engine dependencies (SDL, etc.) out of the global scope so they never leak into game libraries
-	hEngine = dlopen( XASHLIB, RTLD_NOW | RTLD_LOCAL );
-	if( !hEngine )
+	engine->hInstance = dlopen( name, RTLD_NOW | RTLD_LOCAL );
+	if( !engine->hInstance )
 	{
-		Launch_Error( "Unable to load %s: %s", XASHLIB, dlerror( ));
-		return;
+		snprintf( error, size, "Unable to load %s: %s", name, dlerror( ));
+		return false;
 	}
 
-	Host_Main = (pfnInit)dlsym( hEngine, "Host_Main" );
+	engine->Host_Main = (pfnInit)dlsym( engine->hInstance, "Host_Main" );
 
-	if( !Host_Main )
+	if( !engine->Host_Main )
 	{
-		Launch_Error( "%s missed 'Host_Main' export: %s", XASHLIB, dlerror( ));
-		return;
+		snprintf( error, size, "%s missed 'Host_Main' export: %s", name, dlerror( ));
+		dlclose( engine->hInstance );
+		engine->hInstance = NULL;
+		return false;
 	}
 
-	Host_Shutdown = (pfnShutdown)dlsym( hEngine, "Host_Shutdown" );
+	engine->Host_Shutdown = (pfnShutdown)dlsym( engine->hInstance, "Host_Shutdown" );
 #else
 #error "port me!"
 #endif
+	return true;
 }
 
-static void Sys_UnloadEngine( void )
+static bool Sys_CheckParm( int argc, char **argv, const char *parm )
 {
-	if( Host_Shutdown )
-		Host_Shutdown( );
+	for( int i = 1; i < argc; i++ )
+	{
+		if( !strcasecmp( argv[i], parm ))
+			return true;
+	}
 
-	if( hEngine )
-		FreeLibrary( hEngine );
+	return false;
+}
 
-	hEngine = NULL;
-	Host_Main = NULL;
-	Host_Shutdown = NULL;
+static void Sys_LoadEngine( engine_t *engine, int argc, char **argv )
+{
+	// -dedicated prefers the dedicated engine, either one is a fallback for the other
+	const libchar_t *first = XASHLIB, *second = XASHLIB_DED;
+	char error1[1024], error2[1024];
+
+	error1[0] = error2[0] = 0;
+
+#if !XASH_DEDICATED
+	if( Sys_CheckParm( argc, argv, "-dedicated" ))
+	{
+		first  = XASHLIB_DED;
+		second = XASHLIB;
+	}
+#else // !XASH_DEDICATED
+	first = XASHLIB_DED;
+	second = NULL;
+#endif // !XASH_DEDICATED
+
+	if( Sys_TryLoadEngine( engine, first, error1, sizeof( error1 )))
+		return;
+
+	if( second && Sys_TryLoadEngine( engine, second, error2, sizeof( error2 )))
+		return;
+
+	Launch_Error( "%s\n%s", error1, error2 );
+}
+
+static void Sys_UnloadEngine( engine_t *engine )
+{
+	if( engine->Host_Shutdown )
+		engine->Host_Shutdown( );
+
+#if XASH_POSIX
+	if( engine->hInstance )
+		dlclose( engine->hInstance );
+#else
+	if( engine->hInstance )
+		FreeLibrary( engine->hInstance );
+#endif
 }
 
 static void Sys_ChangeGame( const char *progname )
@@ -159,13 +221,14 @@ static void Sys_ChangeGame( const char *progname )
 	return;
 }
 
-static int Sys_Start( void )
+static int Sys_Start( int argc, char **argv )
 {
+	engine_t engine = { 0 };
 	int ret;
 
-	Sys_LoadEngine();
-	ret = Host_Main( szArgc, szArgv, XASH_GAMEDIR, 0, XASH_DISABLE_MENU_CHANGEGAME ? NULL : Sys_ChangeGame );
-	Sys_UnloadEngine();
+	Sys_LoadEngine( &engine, argc, argv );
+	ret = engine.Host_Main( argc, argv, XASH_GAMEDIR, 0, XASH_DISABLE_MENU_CHANGEGAME ? NULL : Sys_ChangeGame );
+	Sys_UnloadEngine( &engine );
 
 	return ret;
 }
@@ -173,37 +236,35 @@ static int Sys_Start( void )
 #if !XASH_WIN32
 int main( int argc, char **argv )
 {
-	szArgc = argc;
-	szArgv = argv;
-
-	return Sys_Start();
+	return Sys_Start( argc, argv );
 }
 #else
 int __stdcall WinMain( HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR cmdLine, int nShow )
 {
 	LPWSTR* lpArgv;
-	int ret, i;
+	int argc, ret, i;
+	char **argv;
 
-	lpArgv = CommandLineToArgvW( GetCommandLineW(), &szArgc );
-	szArgv = ( char** )malloc( (szArgc + 1) * sizeof( char* ));
+	lpArgv = CommandLineToArgvW( GetCommandLineW(), &argc );
+	argv = ( char** )malloc( (argc + 1) * sizeof( char* ));
 
-	for( i = 0; i < szArgc; ++i )
+	for( i = 0; i < argc; ++i )
 	{
 		size_t size = wcslen(lpArgv[i]) + 1;
 
 		// just in case, allocate some more memory
-		szArgv[i] = ( char * )malloc( size * sizeof( wchar_t ));
-		wcstombs( szArgv[i], lpArgv[i], size );
+		argv[i] = ( char * )malloc( size * sizeof( wchar_t ));
+		wcstombs( argv[i], lpArgv[i], size );
 	}
-	szArgv[szArgc] = 0;
+	argv[argc] = 0;
 
 	LocalFree( lpArgv );
 
-	ret = Sys_Start();
+	ret = Sys_Start( argc, argv );
 
-	for( ; i < szArgc; ++i )
-		free( szArgv[i] );
-	free( szArgv );
+	for( i = 0; i < argc; ++i )
+		free( argv[i] );
+	free( argv );
 
 	return ret;
 }

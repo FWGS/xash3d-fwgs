@@ -979,7 +979,7 @@ char **GAME_EXPORT CL_GetFilesList( const char *pattern, int *numFiles, int game
 
 	if( t ) Mem_Free( t ); // release prev search
 
-	t = FS_Search( pattern, true, gamedironly );
+	t = FS_Search( pattern, true, gamedironly ? FS_SEARCH_GAMEDIRONLY : 0 );
 	if( !t )
 	{
 		if( numFiles ) *numFiles = 0;
@@ -1298,6 +1298,15 @@ static int pfnIsCvarReadOnly( const char *name )
 	return FBitSet( cv->flags, FCVAR_READ_ONLY ) ? 1 : 0;
 }
 
+static int GAME_EXPORT pfnPIC_Bind( HIMAGE hPic )
+{
+	if( hPic <= 0 )
+		return 0;
+
+	ref.dllFuncs.GL_Bind( XASH_TEXTURE0, hPic );
+	return 1;
+}
+
 static ui_extendedfuncs_t gExtendedfuncs =
 {
 	pfnEnableTextInput,
@@ -1316,6 +1325,8 @@ static ui_extendedfuncs_t gExtendedfuncs =
 	pfnIsCvarReadOnly,
 	pfnSetTextInputRect,
 	pfnSetTextInputBuffer,
+	pfnPIC_Bind,
+	&gTriApi,
 };
 
 void UI_UnloadProgs( void )

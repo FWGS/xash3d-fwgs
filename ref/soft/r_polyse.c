@@ -804,10 +804,10 @@ void R_PolysetDrawSpansBlended( spanpackage_t *pspanpackage )
 
 /*
 ================
-R_PolysetDrawSpans8
+R_PolysetDrawSpansAdditiveGeneric
 ================
 */
-void R_PolysetDrawSpansAdditive( spanpackage_t *pspanpackage )
+static inline void R_PolysetDrawSpansAdditiveGeneric( spanpackage_t *pspanpackage, qboolean alphatexture )
 {
 	int     lcount;
 	pixel_t *lpdest;
@@ -857,7 +857,18 @@ void R_PolysetDrawSpansAdditive( spanpackage_t *pspanpackage )
 #endif
 
 					pixel_t temp = *lptex; // vid.colormap[*lptex + ( llight & 0xFF00 )];
-					if( temp != TRANSPARENT_COLOR )
+					qboolean visible;
+
+					// a texture with alpha keeps it in the top bits, its pixels with none are left out
+					// as R_DrawStretchPic does it
+					if( alphatexture )
+					{
+						visible = ( temp >> 13 ) != 0;
+						temp = temp << 3;
+					}
+					else visible = temp != TRANSPARENT_COLOR;
+
+					if( visible )
 					{
 						temp = BLEND_COLOR( temp, vid.color );
 
@@ -886,6 +897,26 @@ void R_PolysetDrawSpansAdditive( spanpackage_t *pspanpackage )
 			pspanpackage++;
 	}
 	while( pspanpackage->count != -999999 );
+}
+
+/*
+================
+R_PolysetDrawSpansAdditive
+================
+*/
+void R_PolysetDrawSpansAdditive( spanpackage_t *pspanpackage )
+{
+	R_PolysetDrawSpansAdditiveGeneric( pspanpackage, false );
+}
+
+/*
+================
+R_PolysetDrawSpansTextureAdditive
+================
+*/
+void R_PolysetDrawSpansTextureAdditive( spanpackage_t *pspanpackage )
+{
+	R_PolysetDrawSpansAdditiveGeneric( pspanpackage, true );
 }
 
 
@@ -988,6 +1019,8 @@ void R_PolysetDrawSpansTextureBlended( spanpackage_t *pspanpackage )
 	int     llight;
 	int     lzi;
 	short   *lpz;
+	// in 2D, as R_DrawStretchPic does it: the colour's alpha too
+	int     coloralpha = vid.is2d ? vid.alpha : 7;
 
 	do
 	{
@@ -1029,7 +1062,7 @@ void R_PolysetDrawSpansTextureBlended( spanpackage_t *pspanpackage )
 #endif
 					pixel_t temp = *lptex; // vid.colormap[*lptex + ( llight & 0xFF00 )];
 
-					int     alpha = temp >> 13;
+					int     alpha = ( temp >> 13 ) & coloralpha;
 					temp = temp << 3;
 					temp = BLEND_COLOR( temp, vid.color );
 					if( alpha == 7 )

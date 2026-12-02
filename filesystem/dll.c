@@ -62,7 +62,7 @@ static void Con_PrintfStub( const char *fmt, ... )
 	va_end( ap );
 }
 
-static void Sys_ErrorStub( const char *fmt, ... )
+NORETURN static void Sys_ErrorStub( const char *fmt, ... )
 {
 	va_list ap;
 

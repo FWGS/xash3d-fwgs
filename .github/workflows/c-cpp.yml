@@ -96,6 +96,13 @@ jobs:
       with:
         path: ${{ runner.temp }}/sailfish-sdk
         key: sailfish-sdk-${{ env.SAILFISH_SDK_VERSION }}-${{ env.SAILFISH_TARGET_VERSION }}-${{ matrix.targetarch }}
+    - name: Cache Gradle dependencies
+      if: matrix.targetos == 'android'
+      uses: actions/cache@v6
+      with:
+        path: ~/.gradle/caches/modules-2
+        key: android-gradle-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+        restore-keys: android-gradle-
     - name: Install dependencies
       run: bash scripts/gha/deps_${{ matrix.targetos }}.sh
     - name: Build engine
@@ -130,7 +137,7 @@ jobs:
         git config --global --add safe.directory "$GITHUB_WORKSPACE"
         git submodule update --init --checkout 3rdparty/nanogl 3rdparty/gl-wes-v2 3rdparty/gl4es/gl4es
     - name: Build flatpak (Compat.i386)
-      uses: FWGS/flatpak-github-actions/flatpak-builder@v6.5
+      uses: flatpak/flatpak-github-actions/flatpak-builder@v6
       with:
         bundle: ${{ matrix.app }}.flatpak
         manifest-path: scripts/flatpak/${{ matrix.app }}.yml

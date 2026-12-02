@@ -42,17 +42,6 @@ static const char *const file_exts[] =
 	"apk", "ipa",
 };
 
-#ifdef _DEBUG
-void DBG_AssertFunction( qboolean fExpr, const char* szExpr, const char* szFile, int szLine, const char* szMessage )
-{
-	if( fExpr ) return;
-
-	if( szMessage != NULL )
-		Con_DPrintf( S_ERROR "ASSERT FAILED:\n %s \n(%s@%d)\n%s\n", szExpr, szFile, szLine, szMessage );
-	else Con_DPrintf( S_ERROR "ASSERT FAILED:\n %s \n(%s@%d)\n", szExpr, szFile, szLine );
-}
-#endif	// DEBUG
-
 static int idum = 0;
 
 #define MAX_RANDOM_RANGE	0x7FFFFFFFUL
@@ -368,7 +357,6 @@ static byte *LZSS_CompressNoAlloc( lzss_state_t *state, byte *pInput, int input_
 	if( input_length != 0 )
 	{
 		// unexpected failure
-		Assert( 0 );
 		state->hash_table = NULL;
 		state->hash_node = NULL;
 		return NULL;
@@ -475,10 +463,8 @@ uint LZSS_Decompress( const byte *pInput, byte *pOutput, size_t input_len, size_
 	}
 
 	if( totalBytes != actualSize )
-	{
-		Assert( 0 );
 		return 0;
-	}
+
 	return totalBytes;
 }
 

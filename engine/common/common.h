@@ -139,13 +139,6 @@ typedef enum instance_e
 
 #define FORCE_DRAW_VERSION_TIME 5.0 // draw version for 5 seconds
 
-#ifdef _DEBUG
-void DBG_AssertFunction( qboolean fExpr, const char* szExpr, const char* szFile, int szLine, const char* szMessage );
-#define Assert( f )		DBG_AssertFunction( f, #f, __FILE__, __LINE__, NULL )
-#else
-#define Assert( f )
-#endif
-
 extern convar_t	gl_vsync;
 extern convar_t	scr_loading;
 extern convar_t	scr_download;
@@ -416,7 +409,7 @@ void FS_Init( void );
 void FS_Shutdown( void );
 void *FS_GetNativeObject( const char *obj );
 int FS_Close( file_t *file );
-search_t *FS_Search( const char *pattern, int caseinsensitive, int gamedironly )
+search_t *FS_Search( const char *pattern, int caseinsensitive, int search_flags )
 	MALLOC_LIKE( _Mem_Free, 1 ) WARN_UNUSED_RESULT;
 file_t *FS_Open( const char *filepath, const char *mode, qboolean gamedironly )
 	MALLOC_LIKE( FS_Close, 1 ) WARN_UNUSED_RESULT;
@@ -592,7 +585,7 @@ void Host_WriteServerConfig( const char *name );
 void Host_WriteOpenGLConfig( void );
 void Host_WriteVideoConfig( void );
 void Host_WriteConfig( void );
-void Host_Error( const char *error, ... ) FORMAT_CHECK( 1 );
+void Host_Error( const char *error, ... ) FORMAT_CHECK( 1 ) NORETURN;
 void Host_ValidateEngineFeatures( uint32_t mask, uint32_t features );
 void Host_Frame( double time );
 void Host_Credits( void );
@@ -713,6 +706,7 @@ int CSCR_LoadDefaultCVars( const char *scriptfilename );
 // hpak.c
 //
 const char *COM_ResourceTypeFromIndex( int index );
+qboolean COM_ResourceTypeSupported( int type );
 const char *COM_DownloadCachePath( char *buf, size_t size, const char *path, qboolean incomplete );
 void HPAK_Init( void );
 qboolean HPAK_GetDataPointer( const char *filename, struct resource_s *pRes, byte **buffer, int *size );

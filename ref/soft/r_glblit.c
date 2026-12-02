@@ -421,7 +421,6 @@ static void R_BuildBlendMaps( void )
 			g = MASK( 3 );
 		if( b > MASK( 2 ))
 			b = MASK( 2 );
-		ASSERT( !vid.addmap[index2 | index1] );
 
 		vid.addmap[index2 | index1] = r << ( 2 + 3 ) | g << 2 | b;
 		r = r1 * r2 / MASK( 3 );
@@ -498,8 +497,6 @@ static void R_BuildBlendMaps( void )
 				if( b > MASK( 5 ))
 					b = MASK( 5 );
 
-
-				ASSERT( b < 32 );
 				major = ((( r >> 2 ) & MASK( 3 )) << 5 ) | (((( g >> 3 ) & MASK( 3 )) << 2 )) | ((( b >> 3 ) & MASK( 2 )));
 
 				// save minor GBRGBRGB

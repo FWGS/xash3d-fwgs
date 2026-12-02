@@ -17,6 +17,7 @@ GNU General Public License for more details.
 #include "platform/platform.h"
 
 static jmp_buf g_abortframe;
+static qboolean g_inframe;
 
 void COM_InitHostState( void )
 {
@@ -40,7 +41,6 @@ static void Host_SetState( host_state_t newState, qboolean clearNext )
 
 static void Host_SetNextState( host_state_t nextState )
 {
-	ASSERT( GameState->curstate == STATE_RUNFRAME );
 	GameState->nextstate = nextState;
 }
 
@@ -189,13 +189,24 @@ aborts the current host frame and goes on with the next one
 */
 void Host_AbortCurrentFrame( void )
 {
+	if( host.shutdown_issued )
+		Sys_QuitImmediately( "an error occurred during shutdown" );
+
+	if( !g_inframe )
+		Sys_Error( "%s: called outside of a frame\n", __func__ );
+
 	longjmp( g_abortframe, 1 );
 }
 
 void COM_Frame( double time )
 {
 	if( setjmp( g_abortframe ))
+	{
+		g_inframe = false;
 		return;
+	}
+
+	g_inframe = true;
 
 	int loopCount = 0;
 	while( 1 )
@@ -231,4 +242,6 @@ void COM_Frame( double time )
 		if(( GameState->curstate == oldState ) || ( ++loopCount > 8 ))
 			Sys_Error( "state infinity loop!\n" );
 	}
+
+	g_inframe = false;
 }

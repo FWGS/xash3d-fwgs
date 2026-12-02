@@ -120,7 +120,8 @@ build_dedicated_tarball()
 	# FIXME: make an option for Waf to only install dedicated
 	mkdir -p "$DSDIR"
 	cp -v "$APPDIR"/filesystem_stdio.so "$DSDIR"
-	mv -v "$APPDIR"/xash "$DSDIR"
+	cp -v "$APPDIR"/xash3d "$DSDIR"/xash
+	mv -v "$APPDIR"/libxash_ded.so "$DSDIR"
 	tar -czvf "artifacts/$DSTARGZ" "$DSDIR"
 }
 

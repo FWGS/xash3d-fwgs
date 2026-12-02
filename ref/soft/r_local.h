@@ -31,8 +31,6 @@ typedef struct mip_s mip_t;
 typedef int fixed8_t;
 typedef int fixed16_t;
 
-#define ASSERT( x ) Assert( x )
-
 #include <stdio.h>
 
 // make mod_ref.h?
@@ -429,6 +427,7 @@ void R_PolysetDrawSpansConstant8_33( spanpackage_t *pspanpackage );
 void R_PolysetDrawSpansTextureBlended( spanpackage_t *pspanpackage );
 void R_PolysetDrawSpansBlended( spanpackage_t *pspanpackage );
 void R_PolysetDrawSpansAdditive( spanpackage_t *pspanpackage );
+void R_PolysetDrawSpansTextureAdditive( spanpackage_t *pspanpackage );
 void R_PolysetDrawSpansGlow( spanpackage_t *pspanpackage );
 
 // #include "vid_common.h"

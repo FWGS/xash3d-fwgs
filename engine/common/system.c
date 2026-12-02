@@ -417,6 +417,7 @@ before call this
 */
 void Sys_Error( const char *error, ... )
 {
+	static char s_fatal_error[MAX_PRINT_MSG];
 	va_list	argptr;
 	char	text[MAX_PRINT_MSG];
 
@@ -424,17 +425,32 @@ void Sys_Error( const char *error, ... )
 	if( !Host_IsDedicated( ))
 		Platform_SetCursorType( dc_arrow );
 
+	va_start( argptr, error );
+	Q_vsnprintf( text, MAX_PRINT_MSG, error, argptr );
+	va_end( argptr );
+
+	error_on_exit = 1;
+
+	// the first error may not be printed yet, e.g. when the game dll fails in SV_SysError
 	if( host.status == HOST_ERR_FATAL )
-		return; // don't multiple executes
+	{
+		Sys_Print( s_fatal_error );
+		Sys_Print( "During handling of the error above, another error occurred:\n" );
+		Sys_Print( text );
+		Sys_QuitImmediately( "another error occurred while handling an error" );
+	}
+
+	if( host.shutdown_issued )
+	{
+		Sys_Print( text );
+		Sys_QuitImmediately( "an error occurred during shutdown" );
+	}
 
 	// make sure that console received last message
 	if( host.change_game ) Platform_Sleep( 200 );
 
-	error_on_exit = 1;
 	host.status = HOST_ERR_FATAL;
-	va_start( argptr, error );
-	Q_vsnprintf( text, MAX_PRINT_MSG, error, argptr );
-	va_end( argptr );
+	Q_strncpy( s_fatal_error, text, sizeof( s_fatal_error ));
 
 	Sys_DebugBreak();
 
@@ -473,6 +489,35 @@ void Sys_Quit( const char *reason )
 {
 	Host_ShutdownWithReason( reason );
 	Host_ExitInMain();
+}
+
+/*
+================
+Sys_QuitImmediately
+
+for errors raised while the engine goes down, skips the rest of the shutdown
+================
+*/
+void Sys_QuitImmediately( const char *reason )
+{
+	static qboolean s_quitting;
+
+	error_on_exit = 1;
+
+	if( !s_quitting )
+	{
+		s_quitting = true;
+		Con_Printf( S_NOTE "Quitting immediately due to reason \"%s\"\n", reason );
+		Sys_CloseLog( reason );
+	}
+
+#if XASH_ENABLE_MAIN
+	Host_ExitInMain();
+#else
+	// external launcher like game_launch unloads the engine once Host_Main returns,
+	// while threads and libraries that weren't shut down still run its code
+	_exit( error_on_exit );
+#endif
 }
 
 /*

@@ -31,7 +31,12 @@ acess to array elem
 */
 image_t *R_GetTexture( unsigned int texnum )
 {
-	ASSERT( texnum >= 0 && texnum < MAX_TEXTURES );
+	if( texnum >= MAX_TEXTURES )
+	{
+		gEngfuncs.Host_Error( "%s: texnum (%u) >= MAX_TEXTURES (%d)\n", __func__, texnum, MAX_TEXTURES );
+		texnum = 0;
+	}
+
 	return &r_images[texnum];
 }
 
@@ -48,6 +53,11 @@ void GAME_EXPORT GL_Bind( int tmu, unsigned int texnum )
 	{
 		r_affinetridesc.pskin = image->pixels[0];
 		d_pdrawspans = R_PolysetFillSpans8;
+	}
+	else if( vid.rendermode == kRenderTransAdd && image->alpha_pixels )
+	{
+		r_affinetridesc.pskin = image->alpha_pixels;
+		d_pdrawspans = R_PolysetDrawSpansTextureAdditive;
 	}
 	else if( vid.rendermode == kRenderTransAdd )
 	{
@@ -93,8 +103,6 @@ static void GL_SetTextureDimensions( image_t *tex, int width, int height, int de
 {
 	int maxTextureSize = 1024;
 	int maxDepthSize = 1;
-
-	Assert( tex != NULL );
 
 	// store original sizes
 	tex->srcWidth = width;
@@ -223,9 +231,6 @@ static qboolean GL_UploadTexture( image_t *tex, rgbdata_t *pic )
 	GL_SetTextureDimensions( tex, pic->width, pic->height, pic->depth );
 
 	// gEngfuncs.Con_Printf("%s %d %d\n", tex->name, tex->width, tex->height );
-
-	Assert( pic != NULL );
-	Assert( tex != NULL );
 
 	if( !pic->buffer )
 		return true;
@@ -428,8 +433,6 @@ GL_DeleteTexture
 */
 static void GL_DeleteTexture( image_t *tex )
 {
-	ASSERT( tex != NULL );
-
 	// already freed?
 	if( !tex->pixels[0] )
 		return;

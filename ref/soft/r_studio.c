@@ -1022,8 +1022,6 @@ static void R_StudioBuildNormalTable( void )
 	mstudiomesh_t *pmesh;
 	int           i, j;
 
-	Assert( m_pSubModel != NULL );
-
 	// reset chrome cache
 	for( i = 0; i < m_pStudioHeader->numbones; i++ )
 		g_studio.chromeage[i] = 0;
@@ -1075,8 +1073,6 @@ static void R_StudioGenerateNormals( void )
 	vec3_t        e0, e1, norm;
 	mstudiomesh_t *pmesh;
 	int           i, j;
-
-	Assert( m_pSubModel != NULL );
 
 	for( i = 0; i < m_pSubModel->numverts; i++ )
 		VectorClear( g_studio.norms[i] );

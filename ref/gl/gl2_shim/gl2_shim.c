@@ -50,6 +50,8 @@ enum gl2wrap_attrib_e
 	GL2_ATTR_MAX
 };
 
+#define GL2_MAX_TEXCOORDS ( GL2_ATTR_MAX - GL2_ATTR_TEXCOORD0 )
+
 // continuation of previous enum
 enum gl2wrap_flag_e
 {
@@ -629,6 +631,7 @@ int GL2_ShimInit( void )
 
 	memset( &gl2wrap, 0, sizeof( gl2wrap ));
 	GL2_ShimInstall();
+	glConfig.max_texture_coords = Q_min( glConfig.max_texture_coords, GL2_MAX_TEXCOORDS );
 	GL2_InitTriQuads();
 
 	gl2wrap.color[0] = 1.f;
@@ -723,7 +726,10 @@ void GL2_ShimShutdown( void )
 	{
 		if( gl2wrap.progs[i].flags )
 		{
-			pglDeleteProgram( gl2wrap.progs[i].glprog );
+			if( pglDeleteProgram )
+				pglDeleteProgram( gl2wrap.progs[i].glprog );
+			else
+				pglDeleteObjectARB( gl2wrap.progs[i].glprog );
 			if( gl2wrap.progs[i].vao_begin )
 			{
 				pglDeleteVertexArrays( gl2wrap_config.cycle_buffers, gl2wrap.progs[i].vao_begin );
@@ -1451,7 +1457,6 @@ static unsigned int GL2_GetArrIdx( GLenum array )
 	case GL_COLOR_ARRAY:
 		return GL2_ATTR_COLOR;
 	case GL_TEXTURE_COORD_ARRAY:
-		Assert( gl2wrap_state.tmu < 2 );
 		return GL2_ATTR_TEXCOORD0 + gl2wrap_state.tmu;
 	}
 	return 0;
@@ -1741,7 +1746,15 @@ static void APIENTRY GL2_ActiveTextureARB( GLenum tex )
 
 static void APIENTRY GL2_ClientActiveTextureARB( GLenum tex )
 {
-	gl2wrap_state.tmu = tex - GL_TEXTURE0_ARB;
+	GLuint tmu = tex - GL_TEXTURE0_ARB;
+
+	if( tmu >= GL2_MAX_TEXCOORDS )
+	{
+		gEngfuncs.Con_Printf( S_ERROR "%s: no texture coordinate array for unit %u\n", __func__, tmu );
+		return;
+	}
+
+	gl2wrap_state.tmu = tmu;
 
 	//pglActiveTextureARB( tex );
 }
