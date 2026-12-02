@@ -334,6 +334,13 @@ static inline qboolean Platform_LibraryExists( const char *name, qboolean gamedi
 
 ==============================================================================
 */
+// phone vibrator via SDL haptic (VIBRATOR_SERVICE), Android only, see platform/sdl*/haptic_sdl*.c
+#if XASH_SDL >= 2 && XASH_ANDROID
+#define XASH_DEVICE_HAPTIC 1
+#else
+#define XASH_DEVICE_HAPTIC 0
+#endif
+
 #if XASH_SDL >= 2 || XASH_PS4
 void Platform_Vibrate( float life, char flags ); // left for compatibility
 void Platform_Vibrate2( float time, int low_freq, int high_freq, uint flags );

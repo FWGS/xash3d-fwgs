@@ -38,6 +38,19 @@ void SDLash_HandleGamepadEvent( const SDL_Event *ev );
 qboolean SDLash_GamepadVibrate( float time, int low_freq, int high_freq );
 
 //
+// haptic_sdl3.c
+//
+#if XASH_DEVICE_HAPTIC
+void SDLash_InitHaptic( void );
+void SDLash_ShutdownHaptic( void );
+qboolean SDLash_DeviceVibrate( float time, int low_freq, int high_freq );
+#else
+static inline void SDLash_InitHaptic( void ) { }
+static inline void SDLash_ShutdownHaptic( void ) { }
+static inline qboolean SDLash_DeviceVibrate( float time, int low_freq, int high_freq ) { return false; }
+#endif
+
+//
 // sensor_sdl3.c
 //
 void SDLash_InitSensors( void );
