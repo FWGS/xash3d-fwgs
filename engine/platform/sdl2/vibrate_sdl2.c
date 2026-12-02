@@ -24,7 +24,11 @@ Platform_Vibrate2
 */
 void Platform_Vibrate2( float time, int val1, int val2, uint flags )
 {
-	SDLash_GamepadVibrate( time, val1, val2 );
+	// gamepad has priority, otherwise try the device itself
+	if( SDLash_GamepadVibrate( time, val1, val2 ))
+		return;
+
+	SDLash_DeviceVibrate( time, val1, val2 );
 }
 
 /*

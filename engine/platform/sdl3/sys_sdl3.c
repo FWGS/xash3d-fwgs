@@ -146,10 +146,12 @@ void SDLash_Init( void )
 
 	SDLash_InitCursors();
 	SDLash_InitSensors();
+	SDLash_InitHaptic();
 }
 
 void SDLash_Shutdown( void )
 {
+	SDLash_ShutdownHaptic();
 	SDLash_ShutdownSensors();
 	SDLash_FreeCursors();
 
