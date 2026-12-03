@@ -37,6 +37,7 @@ target_include_directories(public PUBLIC ${DEPS_INCLUDE_DIRS} 3rdparty/library_s
 add_subdirectory(3rdparty/mpg123/mpg123/ports/cmake)
 
 add_subdirectory(3rdparty/opus/opus)
+add_subdirectory(3rdparty/libogg/libogg)
 
 add_subdirectory(3rdparty/library_suffix)
 
@@ -135,13 +136,6 @@ target_include_directories(ref_gl PUBLIC
      engine/platform/misc/lib_static.c
      )
 
-# Exclude opus
-list(REMOVE_ITEM ENGINE_SOURCES
-"${CMAKE_CURRENT_SOURCE_DIR}/engine/client/soundlib/snd_ogg_vorbis.c"
-"${CMAKE_CURRENT_SOURCE_DIR}/engine/client/soundlib/snd_ogg_opus.c"
-"${CMAKE_CURRENT_SOURCE_DIR}/engine/client/soundlib/ogg_filestream.c"
-)
-
 add_executable(xash ${ENGINE_SOURCES}
 engine/platform/posix/sys_posix.c
 engine/common/http/net_http_xash.c
@@ -149,11 +143,11 @@ engine/common/http/net_http_xash.c
 target_compile_definitions(xash PUBLIC
 #	-DXASH_DEDICATED=1
 	-DXASH_GAMEDIR="valve"
-	-DXASH_NO_OGG_CONTAINER=1
-	-DHAVE_OGG=0
-	-DHAVE_OPUSFILE=0
-	-DHAVE_VORBIS=0
-	-DHAVE_VORBISFILE=0
+	-DHAVE_LARGEFILE=1
+	-DHAVE_OGG=1
+	-DHAVE_OPUSFILE=1
+	-DHAVE_VORBIS=1
+	-DHAVE_VORBISFILE=1
 	-DHAVE_OPUS=1
 	-DXASH_LOW_MEMORY=2
 	-DXASH_SDL=2
@@ -174,7 +168,7 @@ target_compile_definitions(xash PUBLIC
 	#-D_EXI_DEBUG=1
 	)
 
-pkg_check_modules(DEPS REQUIRED sdl2 zlib opengl) # bzip2 #freetype2 #zlib
+pkg_check_modules(DEPS REQUIRED sdl2 zlib opengl opusfile vorbis vorbisfile) #bzip2 #freetype2
 
 target_include_directories(xash PUBLIC
 	${DEPS_INCLUDE_DIRS}
@@ -232,5 +226,4 @@ target_link_options(xash PUBLIC
 	-Wl,--gc-sections
 	-fwhole-program
 	-Wl,--build-id=none
-	-Wl,--wrap=KEYBOARD_GetEvent
 )

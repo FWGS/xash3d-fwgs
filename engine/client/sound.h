@@ -41,7 +41,7 @@ extern poolhandle_t sndpool;
 
 //====================================================================
 
-#if XASH_OGC
+#if XASH_LOW_MEMORY == 2
 #define MAX_DYNAMIC_CHANNELS	(20 + NUM_AMBIENTS)
 #define MAX_CHANNELS	(128 + MAX_DYNAMIC_CHANNELS)
 #else

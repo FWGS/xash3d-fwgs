@@ -21,7 +21,7 @@ GNU General Public License for more details.
 // than could actually be referenced during gameplay,
 // because we don't want to free anything until we are
 // sure we won't need it.
-#if XASH_OGC
+#if XASH_LOW_MEMORY == 2
 #define MAX_SFX      2048
 #else
 #define MAX_SFX      8192
