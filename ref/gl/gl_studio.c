@@ -1890,7 +1890,7 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 
 static void R_StudioDrawArrays( uint startverts, uint startelems )
 {
-	#if !XASH_OGC
+#if !XASH_OGC
 	if( g_studio.numelems == startelems )
 		return;
 
@@ -1911,7 +1911,7 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	pglDisableClientState( GL_TEXTURE_COORD_ARRAY );
 	if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ) )
 		pglDisableClientState( GL_COLOR_ARRAY );
-	#endif
+#endif // !XASH_OGC
 }
 
 /*

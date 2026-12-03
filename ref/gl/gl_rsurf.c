@@ -1959,11 +1959,11 @@ void R_DrawBrushModel( cl_entity_t *e )
 	pglDisable( GL_BLEND );
 	pglDepthMask( GL_TRUE );
 
-	#if XASH_STATIC
+#if XASH_STATIC
 	if( ref_r_showhull->value > 0.0f )
-	#else
+#else
 	if( r_showhull->value > 0.0f )
-	#endif
+#endif
 	{
 		GL_PushPolygonOffset( 1.0f, 2.0f );
 		gEngfuncs.R_DrawModelHull( clmodel );	// draw before restore
@@ -2160,7 +2160,7 @@ Allocate memory for arrays, fill it with vertex attribs and upload to GPU
 */
 void R_GenerateVBO( void )
 {
-	#if !XASH_OGC
+#if !XASH_OGC
 	model_t *world = WORLDMODEL;
 	const int numlightmaps = gl_lms.current_lightmap_texture;
 	int len = 0;
@@ -2366,7 +2366,7 @@ void R_GenerateVBO( void )
 	double t3 = gEngfuncs.pfnTime();
 
 	gEngfuncs.Con_Reportf( S_NOTE "%s: uploaded VBOs in %.3g seconds, %.3g seconds total\n", __func__, t3 - t2, t3 - t1 );
-	#endif
+#endif // !XASH_OGC
 }
 
 /*
@@ -2378,7 +2378,7 @@ generate decal mesh and put it to array
 */
 void R_AddDecalVBO( decal_t *pdecal, msurface_t *surf )
 {
-	#if !XASH_OGC
+#if !XASH_OGC
 	int numVerts;
 	int decalindex = pdecal - &gDecalPool[0];
 
@@ -2402,7 +2402,7 @@ void R_AddDecalVBO( decal_t *pdecal, msurface_t *surf )
 	pglBindBufferARB( GL_ARRAY_BUFFER_ARB, 0 );
 
 	vbos.decaldata->decals[decalindex].numVerts = numVerts;
-	#endif
+#endif // !XASH_OGC
 }
 
 /*
@@ -2414,7 +2414,7 @@ free all vbo data
 */
 void R_ClearVBO( void )
 {
-	#if !XASH_OGC
+#if !XASH_OGC
 
 	for( vboarray_t *vbo = vbos.arraylist; vbo; vbo = vbo->next )
 		pglDeleteBuffersARB( 1, &vbo->glindex );
@@ -2433,7 +2433,7 @@ void R_ClearVBO( void )
 
 	vbos.decaldata = NULL;
 	Mem_FreePool( &vbos.mempool );
-	#endif
+#endif // !XASH_OGC
 }
 
 
@@ -2633,7 +2633,7 @@ static void R_SetupVBOArrayStatic( vboarray_t *vbo, qboolean drawlightmap, qbool
 		vboarray.astate = VBO_ARRAY_STATIC;
 		R_SetDecalMode( false );
 	}
-#endif
+#endif // !XASH_OGC
 }
 
 static void R_SetupVBOArrayDlight( vboarray_t *vbo, texture_t *texture )
@@ -2666,7 +2666,7 @@ static void R_SetupVBOArrayDlight( vboarray_t *vbo, texture_t *texture )
 
 		vboarray.astate = VBO_ARRAY_DLIGHT;
 	}
-#endif
+#endif // !XASH_OGC
 }
 
 #define SPARSE_DECALS_UPLOAD 0
@@ -2767,7 +2767,7 @@ static void R_AdditionalPasses( vboarray_t *vbo, int indexlen, void *indexarray,
 		else
 			R_SetupVBOArrayStatic( vbo, true, true );
 	}
-	#endif
+#endif // !XASH_OGC
 }
 
 #define MINIMIZE_UPLOAD
@@ -2928,7 +2928,7 @@ static void R_AddSurfaceDecalsDlight( msurface_t *surf, int *pdecalcount )
 
 static void R_DrawVBODlights( vboarray_t *vbo, vbotexture_t *vbotex, texture_t *texture, int lightmap )
 {
-	#if !XASH_OGC
+#if !XASH_OGC
 	// draw dlights and dlighted decals
 	if( vbotex->dlightchain )
 	{
@@ -3101,7 +3101,7 @@ Draw array for given vbotexture_t. build and draw dynamic lightmaps if present
 */
 static void R_DrawLightmappedVBO( vboarray_t *vbo, vbotexture_t *vbotex, texture_t *texture, int lightmap, qboolean skiplighting )
 {
-	#if !XASH_OGC
+#if !XASH_OGC
 	if( vbotex->curindex )
 	{
 		GL_DrawRangeElements( GL_TRIANGLES, vbotex->firstindex, vbotex->firstindex + vbotex->len - 1, vbotex->curindex, GL_VBOINDEX_TYPE, vbotex->indexarray );
@@ -3137,12 +3137,12 @@ static void R_DrawLightmappedVBO( vboarray_t *vbo, vbotexture_t *vbotex, texture
 
 	// prepare to next frame
 	vbotex->curindex = 0;
-	#endif
+#endif // !XASH_OGC
 }
 
 static void R_SetupVBOArrayDecal( qboolean drawlightmap )
 {
-	#if !XASH_OGC
+#if !XASH_OGC
 	// prepare for decal draw
 	pglBindBufferARB( GL_ARRAY_BUFFER_ARB, vbos.decaldata->decalvbo );
 	// Set pointers to vbodecaldata->decalvbo
@@ -3162,7 +3162,7 @@ static void R_SetupVBOArrayDecal( qboolean drawlightmap )
 	vboarray.astate = VBO_ARRAY_DECAL;
 	vboarray.tstate = VBO_TEXTURE_DECAL;
 
-#endif
+#endif // !XASH_OGC
 }
 
 static void R_SetupVBOArrayDecalDyn( qboolean drawlightmap, float *v )
@@ -3180,7 +3180,7 @@ static void R_SetupVBOArrayDecalDyn( qboolean drawlightmap, float *v )
 	vboarray.astate = VBO_ARRAY_DECAL;
 	vboarray.tstate = VBO_TEXTURE_DECAL;
 
-#endif
+#endif // !XASH_OGC
 }
 
 static void R_DrawStaticDecals( vboarray_t *vbo, qboolean drawlightmap, int ilightmap )
@@ -3282,9 +3282,9 @@ static void R_ClearVBOState( qboolean drawlightmap, qboolean drawtextures )
 
 
 	pglDisableClientState( GL_VERTEX_ARRAY );
-	#if !XASH_OGC
+#if !XASH_OGC
 	pglBindBufferARB( GL_ARRAY_BUFFER_ARB, 0 );
-	#endif
+#endif
 
 	vboarray.astate = VBO_ARRAY_NONE;
 	vboarray.tstate = VBO_TEXTURE_NONE;

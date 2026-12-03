@@ -432,7 +432,6 @@ static void R_NewMap( void )
 
 	if( gEngfuncs.drawFuncs->R_NewMap != NULL )
 		gEngfuncs.drawFuncs->R_NewMap();
-
 }
 
 static void R_FillRenderAPI( render_api_t *api )
@@ -472,13 +471,13 @@ static void R_FillTriAPI( triangleapi_t *api )
 
 const ref_interface_t gReffuncs =
 {
-	#if XASH_STATIC
+#if XASH_STATIC
 	REF_R_Init,
 	REF_R_Shutdown,
-	#else
+#else
 	R_Init,
 	R_Shutdown,
-	#endif
+#endif
 	R_GetConfigName,
 	R_SetDisplayTransform,
 

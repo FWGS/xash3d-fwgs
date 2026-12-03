@@ -652,33 +652,33 @@ static void GL_SetTextureFormat( gl_texture_t *tex, pixformat_t format, int chan
 		switch( GL_CalcTextureSamples( channelMask ))
 		{
 		case 1:
-			#if XASH_OGC
+#if XASH_OGC
 			if( !FBitSet( tex->flags, TF_ALPHACONTRAST ))
 				tex->format = GL_RGB;
 			else
-			#endif
+#endif
 			if( FBitSet( tex->flags, TF_ALPHACONTRAST ))
 				tex->format = GL_INTENSITY8;
 			else tex->format = GL_LUMINANCE8;
 			break;
 		case 2:
-			#if XASH_OGC
+#if XASH_OGC
 			tex->format = GL_RGBA8;
-			#else
+#else
 			tex->format = GL_LUMINANCE8_ALPHA8;
-			#endif
+#endif
 			break;
 		case 3:
-			#if XASH_OGC
+#if XASH_OGC
 			tex->format = GL_RGB;
-			#else
+#else
 			switch( bits )
 			{
 			case 16: tex->format = GL_RGB5; break;
 			case 32: tex->format = GL_RGB8; break;
 			default: tex->format = GL_RGB; break;
 			}
-			#endif
+#endif
 			break;
 		case 4:
 		default:
@@ -965,13 +965,13 @@ static void GL_TextureImageRAW( gl_texture_t *tex, GLint side, GLint level, GLin
 		GL_ConvertRGBAToRGB565( &inFormat, width, height, depth, &data);
 #endif
 
-	#if XASH_OGC
+#if XASH_OGC
 	if( tex->target == GL_TEXTURE_CUBE_MAP_ARB )
 	{
 		if( subImage ) pglTexSubImage2D( cubeTarget + side, level, 0, 0, width, height, inFormat, dataType, data );
 		else pglTexImage2D( cubeTarget + side, level, tex->format, width, height, 0, inFormat, dataType, data );
 	}
-	#else
+#else
 	if( tex->target == GL_TEXTURE_CUBE_MAP_ARB )
 	{
 		if( subImage ) pglTexSubImage2D( cubeTarget + side, level, 0, 0, width, height, inFormat, dataType, data );
@@ -987,7 +987,7 @@ static void GL_TextureImageRAW( gl_texture_t *tex, GLint side, GLint level, GLin
 		if( subImage ) pglTexSubImage3D( tex->target, level, 0, 0, 0, width, height, depth, inFormat, dataType, data );
 		else pglTexImage3D( tex->target, level, tex->format, width, height, depth, 0, inFormat, dataType, data );
 	}
-	#endif
+#endif
 	else if( tex->target == GL_TEXTURE_2D_MULTISAMPLE )
 	{
 #if !defined( XASH_GL_STATIC ) || (!defined( XASH_GLES ) && !defined( XASH_GL4ES )) && !defined( XASH_OGC )
@@ -1069,7 +1069,6 @@ GL_UploadTexture
 upload texture into video memory
 ===============
 */
-
 static qboolean GL_UploadTexture( gl_texture_t *tex, rgbdata_t *pic )
 {
 	// dedicated server
@@ -2215,13 +2214,13 @@ void R_ShutdownImages( void )
 
 void R_TextureReplacementReport( const char *modelname, int gl_texturenum, const char *foundpath )
 {
-	#if XASH_STATIC
+#if XASH_STATIC
 	if( ref_host_allow_materials->value != 2.0f )
 		return;
-	#else
+#else
 	if( host_allow_materials->value != 2.0f )
 		return;
-	#endif
+#endif
 
 	if( gl_texturenum > 0 )
 		gEngfuncs.Con_Printf( "Looking for %s tex replacement..." S_GREEN "OK (%s)\n", modelname, foundpath );
@@ -2263,13 +2262,13 @@ void R_ShowTextures( void )
 {
 	static qboolean showHelp = true;
 
-	#if XASH_STATIC
+#if XASH_STATIC
 	if( !ref_r_showtextures->value )
 		return;
-	#else
+#else
 	if( !r_showtextures->value )
 		return;
-	#endif
+#endif
 
 	if( showHelp )
 	{
@@ -2291,11 +2290,11 @@ void R_ShowTextures( void )
 	gEngfuncs.Con_DrawStringLen( NULL, NULL, &charHeight );
 
 	// keep a tile square and fitting on screen
-	#if XASH_STATIC
+#if XASH_STATIC
 	float zoom = bound( SHOWTEXTURES_ZOOM_MIN, ref_r_showtextures_zoom->value, SHOWTEXTURES_ZOOM_MAX );
 	#else
 	float zoom = bound( SHOWTEXTURES_ZOOM_MIN, r_showtextures_zoom->value, SHOWTEXTURES_ZOOM_MAX );
-	#endif
+#endif
 	float w = Q_min( 200.0f * zoom, gpGlobals->width );
 	float h = Q_min( 200.0f * zoom, Q_max( 1.0f, gpGlobals->height - charHeight * 2.0f ));
 
@@ -2305,11 +2304,11 @@ void R_ShowTextures( void )
 	int base_w = Q_max( 1, (int)( gpGlobals->width / w ));
 	int base_h = Q_max( 1, (int)( gpGlobals->height / ( h + charHeight * 2 )));
 	int per_page = base_w * base_h;
-	#if XASH_STATIC
+#if XASH_STATIC
 	int start = per_page * ( ref_r_showtextures->value - 1 ) + 1; // skip empty null texture
-	#else
+#else
 	int start = per_page * ( r_showtextures->value - 1 ) + 1; // skip empty null texture
-	#endif
+#endif
 
 	GL_SetRenderMode( kRenderTransTexture );	// nc changed from normal to trans, Con_DrawString does this anyway
 
@@ -2325,14 +2324,14 @@ void R_ShowTextures( void )
 				empty_page = false;
 				break;
 			}
-		#if !XASH_OGC
+#if !XASH_OGC
 			const gl_texture_t *image = R_GetTexture( i );
 			if( pglIsTexture( image->texnum ))
 			{
 				empty_page = false;
 				break;
 			}
-		#endif
+#endif
 		}
 
 		if( empty_page )
@@ -2357,10 +2356,10 @@ void R_ShowTextures( void )
 			break;
 
 		const gl_texture_t *image = R_GetTexture( i );
-		#if !XASH_OGC
+#if !XASH_OGC
 		if( !pglIsTexture( image->texnum ))
 			continue;
-		#endif
+#endif
 
 		float x = k % base_w * gpGlobals->width / base_w;
 		float y = k / base_w * gpGlobals->height / base_h;

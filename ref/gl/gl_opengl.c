@@ -632,13 +632,7 @@ GL_GetProcAddress
 defined just for nanogl/glwes, so it don't link to SDL2 directly, nor use dlsym
 ==============
 */
-#if XASH_OGC
-static void GAME_EXPORT *OGC_GL_GetProcAddress( const char *name ); // keep defined for nanogl/wes
-static void GAME_EXPORT *OGC_GL_GetProcAddress( const char *name )
-#else
-static void GAME_EXPORT *GL_GetProcAddress( const char *name ); // keep defined for nanogl/wes
 static void GAME_EXPORT *GL_GetProcAddress( const char *name )
-#endif
 {
 	return gEngfuncs.GL_GetProcAddress( name );
 }
@@ -776,13 +770,13 @@ static void R_RenderInfo( qboolean startup )
 	gEngfuncs.Con_Printf( "\n" );
 	gEngfuncs.Con_Printf( "MODE: %ix%i\n", gpGlobals->width, gpGlobals->height );
 	gEngfuncs.Con_Printf( "\n" );
-	#if XASH_STATIC
+#if XASH_STATIC
 	if( !startup )
 		gEngfuncs.Con_Printf( "VERTICAL SYNC: %s\n", ref_gl_vsync->value ? "enabled" : "disabled" );
-	#else
+#else
 	if( !startup )
 		gEngfuncs.Con_Printf( "VERTICAL SYNC: %s\n", gl_vsync->value ? "enabled" : "disabled" );
-	#endif
+#endif
 	gEngfuncs.Con_Printf( "Color %d bits, Alpha %d bits, Depth %d bits, Stencil %d bits\n", glConfig.color_bits,
 		glConfig.alpha_bits, glConfig.depth_bits, glConfig.stencil_bits );
 }
@@ -1281,11 +1275,11 @@ static void GL_InitCommands( void )
 	gEngfuncs.Cvar_RegisterVariable( &gl_polyoffset_bmodels );
 
 	// make sure gl_vsync is checked after vid_restart
-	#if XASH_STATIC
+#if XASH_STATIC
 	SetBits( ref_gl_vsync->flags, FCVAR_CHANGED );
-	#else
+#else
 	SetBits( gl_vsync->flags, FCVAR_CHANGED );
-	#endif
+#endif
 
 	gEngfuncs.Cmd_AddCommand( "r_info", R_RenderInfo_f, "display renderer info" );
 	gEngfuncs.Cmd_AddCommand( "timerefresh", SCR_TimeRefresh_f, "turn quickly and print rendering statistcs" );

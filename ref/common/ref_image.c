@@ -30,7 +30,6 @@ byte *GL_ResampleTexture( const byte *source, int inWidth, int inHeight, int out
 
 	if( !source ) return NULL;
 
-
 	scaledImage = Mem_Realloc( r_temppool, scaledImage, outWidth * outHeight * 4 );
 	const uint fracStep = inWidth * 0x10000 / outWidth;
 	uint *in = (uint *)source;
