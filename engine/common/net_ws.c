@@ -1629,13 +1629,11 @@ static int NET_IPSocket( const char *net_iface, int port, int family )
 		setsockopt( net_socket, SOL_SOCKET, SO_RCVTIMEO, (char *)&timeout, sizeof(timeout));
 	}
 
-	#if !XASH_OGC
 	// make it broadcast capable
 	if( NET_IsSocketError( setsockopt( net_socket, SOL_SOCKET, SO_BROADCAST, (char *)&_true, sizeof( _true ))))
 	{
 		Con_DPrintf( S_WARN "%s: port: %d setsockopt SO_BROADCAST: %s\n", __func__, port, NET_ErrorString( ));
 	}
-	#endif //not supported
 
 	if( !NET_MakeSocketReuseAddr( net_socket ))
 	{
@@ -2031,17 +2029,12 @@ void NET_Init( void )
 #endif
 
 #if XASH_OGC
-	char localip[16] = {0};
-	char gateway[16] = {0};
-	char netmask[16] = {0};
-
-	int32_t ret = if_config( localip, netmask, gateway, true, 20);
+	int32_t ret = if_config( NULL, NULL, NULL, true, 20 );
     if (ret < 0)
 	{
 		Con_Printf( S_ERROR "Wii network configuration failed: %i.\n", ret );
 		return;
 	}
-	Con_Printf("wii network configured, ip: %s, gw: %s, mask %s\n", localip, gateway, netmask);
 #endif
 
 	NET_InitializeCriticalSections();

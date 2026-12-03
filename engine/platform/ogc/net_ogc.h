@@ -1,5 +1,5 @@
 /*
-net_ogc.h - Network stub for libogc
+net_ogc.h - Network wrapper for libogc
 
 Copyright (C) 2026 mintferret
 
@@ -52,8 +52,6 @@ static inline int ogc_net_socket( int d, int t, int p )
 }
 
 
- //Note: below here is stuff adapted from the quake3 port
-
 //build 8-byte POSIX addr for IOS (no sin_len prefix, tolen=8)
 static inline int ogc_net_sendto( int s, const void *b, int l, int f, const struct sockaddr *a, int al )
 {
@@ -69,7 +67,7 @@ static inline int ogc_net_sendto( int s, const void *b, int l, int f, const stru
 		send_a  = ( const struct sockaddr * )ios_addr;
 	}
 
-    return net_sendto( s, (void *)b, l, f, ( struct sockaddr * )send_a, 8 );
+    return net_sendto( s, ( void * )b, l, f, ( struct sockaddr * )send_a, 8 );
 }
 
 //recvfrom: normalize IOS error codes to -1

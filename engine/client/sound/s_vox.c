@@ -459,14 +459,14 @@ void VOX_LoadSound( channel_t *ch, const char *pszin )
 
 	psz = VOX_LookupString( pszin );
 
-	#if XASH_OGC // ignore the #
+#if XASH_OGC // ignore the #
 		if( pszin[0] == '#' )
 			psz = VOX_LookupString( pszin + 1);
 		else
 			psz = VOX_LookupString( pszin);
-	#else
+#else
 		psz = VOX_LookupString( pszin);
-	#endif
+#endif
 
 	if( !psz )
 	{

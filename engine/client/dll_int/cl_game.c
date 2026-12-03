@@ -3609,7 +3609,6 @@ static cvar_t* GAME_EXPORT CL_CvarGetPointer( const char *szVarName )
 
 	if( !result )
 		Con_DPrintf( S_WARN "%s: client tried to get non-existent cvar \"%s\"\n", __func__, szVarName );
-
 	return result;
 }
 

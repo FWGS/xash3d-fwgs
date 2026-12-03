@@ -1,5 +1,5 @@
 /*
-sys_ogc.c - misc wii stubs
+sys_ogc.c - wii/gc backend
 Copyright (C) 2026 mintferret
 
 This program is free software: you can redistribute it and/or modify

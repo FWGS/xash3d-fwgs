@@ -654,9 +654,6 @@ qboolean Sys_NewInstance( const char *gamedir, const char *finalmsg )
 	// under normal circumstances it's always going to be the same path
 	exe = strdup( "app0:/eboot.bin" );
 	sceAppMgrLoadExec( exe, newargs, NULL );
-
-#elif XASH_OGC
-	Host_ShutdownWithReason( finalmsg );
 #else
 	int exelen = wai_getExecutablePath( NULL, 0, NULL );
 	if( exelen >= 0 )
