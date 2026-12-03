@@ -2170,7 +2170,7 @@ void R_InitImages( void )
 {
 	if( !gl_textures )
 	{
-		gl_textures = calloc( MAX_TEXTURES, sizeof( *gl_textures ));
+		gl_textures = Mem_Calloc( r_temppool, sizeof( *gl_textures ) * MAX_TEXTURES );
 		if( !gl_textures )
 			gEngfuncs.Host_Error( "%s: failed to allocate %d textures\n", __func__, MAX_TEXTURES );
 	}
