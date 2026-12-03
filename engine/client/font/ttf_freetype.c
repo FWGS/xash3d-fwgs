@@ -122,7 +122,7 @@ qboolean TTF_Backend_GetCharRGBA( ttfont_t *f, int ch, int w, int h, byte *rgba,
 
 	TTF_BlitBitmap( f, slot->bitmap.buffer, bitmapPitch,
 		(int)slot->bitmap.width, (int)slot->bitmap.rows,
-		slot->bitmap_left, f->ascent - slot->bitmap_top,
+		0, f->ascent - slot->bitmap_top,
 		w, h, mode, rgba, drawW );
 	return true;
 }

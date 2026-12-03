@@ -739,38 +739,25 @@ void SCR_LoadCreditsFont( void )
 		success = Con_LoadFixedWidthFont( "gfx/conchars", font, scale, &hud_fontrender, TF_FONT|TF_NEAREST|TF_KEEP_SOURCE );
 
 	if( success )
+	{
 		Con_DPrintf( "Loaded HUD bitmap font (scale %.1f)\n", scale );
 
-	// copy font size for client.dll
-	if( success )
-	{
+		// copy font size for client.dll
 		clgame.scrInfo.iCharHeight = cls.creditsFont.charHeight;
 
 		for( int i = 0; i < ARRAYSIZE( cls.creditsFont.charWidths ); i++ )
 			clgame.scrInfo.charWidths[i] = cls.creditsFont.charWidths[i];
 	}
-	else Con_DPrintf( S_ERROR "failed to load HUD font\n" );
 
 	if( !font->ttfont && hud_truetype.value && hud_truetype_size.value > 0 )
 	{
-		float hudScale = 1.0f;
-		int ttfSize;
-
-		if( hud_scale.value >= 320.0f && hud_scale.value >= hud_scale_minimal_width.value )
-		{
-			hudScale = refState.width / hud_scale.value;
-			if( hudScale < 1.0f ) hudScale = 1.0f;
-		}
-		else if( hud_scale.value && hud_scale.value != 1.0f )
-		{
-			float scaled_width = refState.width / hud_scale.value;
-			if( scaled_width >= hud_scale_minimal_width.value )
-				hudScale = hud_scale.value;
-		}
-
-		ttfSize = (int)( hud_truetype_size.value * hudScale + 0.5f );
+		float hudScale = ( clgame.scrInfo.iWidth > 0 && refState.width > 0 ) ? refState.width / (float)clgame.scrInfo.iWidth : 1.0f;
+		int ttfSize = (int)( hud_truetype_size.value * hudScale + 0.5f );
 		CL_LoadTrueTypeFont( font, hud_truetype_name.string, DEFAULT_MENUFONT, ttfSize, 0, 0, &hud_fontrender, scale, false );
 	}
+
+	if( !success && !font->ttfont )
+		Con_DPrintf( S_ERROR "failed to load HUD font\n" );
 }
 
 /*

@@ -13,6 +13,7 @@ GNU General Public License for more details.
 */
 #include "ttf.h"
 #include "filesystem.h"
+#include "utflib.h"
 #include <math.h>
 
 #define PAGE_IDX( ch ) ( ( ch ) >> 8 )
@@ -148,44 +149,52 @@ void TTF_GetCharABC( ttfont_t *f, int ch, int *a, int *b, int *c )
 
 static void TTF_ApplyBlur( const ttfont_t *f, int w, int h, byte *rgba )
 {
-	int     size, x, y, sx, sy;
-	byte   *src;
+	int     x, y, sx, sy;
 	double  sigma2;
-	double *dist;
+	double *dist, *tmp;
 
 	if( f->blur <= 0 )
 		return;
 
-	size   = w * h * 4;
-	src    = (byte *)Mem_Malloc( g_ttf_mempool, size );
-	memcpy( src, rgba, size );
-
+	tmp    = (double *)Mem_Malloc( g_ttf_mempool, sizeof( double ) * w * h );
 	sigma2 = 0.5 * f->blur;
 	sigma2 *= sigma2;
 	dist   = (double *)Mem_Malloc( g_ttf_mempool, sizeof( double ) * ( f->blur * 2 + 1 ) );
 	for( x = 0; x <= f->blur * 2; x++ )
 	{
 		int val = x - f->blur;
-		dist[x] = ( 1.0 / sqrt( 2.0 * 3.14 * sigma2 ) ) * pow( 2.7, -1.0 * ( val * val ) / ( 2.0 * sigma2 ) ) * f->brighten;
+		// apply brighten in each 1D pass so separable result matches 2D brighten^2
+		dist[x] = ( 1.0 / sqrt( 2.0 * M_PI * sigma2 ) ) * exp( -0.5 * ( val * val ) / sigma2 ) * f->brighten;
 	}
 
+	// separable horizontal pass
 	for( y = 0; y < h; y++ )
 	{
-		int minY = Q_max( y - f->blur, 0 );
-		int maxY = Q_min( y + f->blur, h );
-
-		for( x = 0; x < w; x++, rgba += 4 )
+		for( x = 0; x < w; x++ )
 		{
 			int    minX  = Q_max( x - f->blur, 0 );
-			int    maxX  = Q_min( x + f->blur, w );
+			int    maxX  = Q_min( x + f->blur + 1, w );
 			double accum = 0.0;
 
 			for( sx = minX; sx < maxX; sx++ )
-			{
-				double wx = dist[sx - x + f->blur];
-				for( sy = minY; sy < maxY; sy++ )
-					accum += src[( sx + sy * w ) * 4 + 3] * ( wx * dist[sy - y + f->blur] );
-			}
+				accum += rgba[( sx + y * w ) * 4 + 3] * dist[sx - x + f->blur];
+
+			tmp[x + y * w] = accum;
+		}
+	}
+
+	// separable vertical pass
+	for( y = 0; y < h; y++ )
+	{
+		int minY = Q_max( y - f->blur, 0 );
+		int maxY = Q_min( y + f->blur + 1, h );
+
+		for( x = 0; x < w; x++, rgba += 4 )
+		{
+			double accum = 0.0;
+
+			for( sy = minY; sy < maxY; sy++ )
+				accum += tmp[x + sy * w] * dist[sy - y + f->blur];
 
 			rgba[0] = rgba[1] = rgba[2] = 255;
 			rgba[3] = (byte)Q_min( (int)( accum + 0.5 ), 255 );
@@ -193,7 +202,7 @@ static void TTF_ApplyBlur( const ttfont_t *f, int w, int h, byte *rgba )
 	}
 
 	Mem_Free( dist );
-	Mem_Free( src );
+	Mem_Free( tmp );
 }
 
 static void TTF_ApplyOutline( const ttfont_t *f, int w, int h, byte *rgba )
@@ -252,6 +261,7 @@ static void TTF_ApplyOutline( const ttfont_t *f, int w, int h, byte *rgba )
 			val = (uint)( ( (double)acc / (double)total ) * ( f->outlineSize + 1 ) );
 			if( dst[3] > 0 )
 			{
+				// unpremultiply glyph color over black outline so alpha blend stays crisp
 				int  outA = Q_min( (int)dst[3] + (int)val, 255 );
 				byte rgb  = (byte)Q_min( (int)dst[3] * 255 / outA, 255 );
 				dst[0] = dst[1] = dst[2] = rgb;
@@ -266,6 +276,48 @@ static void TTF_ApplyOutline( const ttfont_t *f, int w, int h, byte *rgba )
 	}
 
 	Mem_Free( tmp );
+}
+
+static void TTF_ApplyScanline( const ttfont_t *f, int w, int h, byte *rgba )
+{
+	int x, y;
+
+	if( f->scanlineOffset < 2 )
+		return;
+
+	for( y = 0; y < h; y++ )
+	{
+		byte *src;
+		if( y % f->scanlineOffset == 0 )
+			continue;
+
+		src = &rgba[( y * w ) * 4];
+		for( x = 0; x < w; x++, src += 4 )
+		{
+			src[0] = (byte)( src[0] * f->scanlineScale );
+			src[1] = (byte)( src[1] * f->scanlineScale );
+			src[2] = (byte)( src[2] * f->scanlineScale );
+		}
+	}
+}
+
+static void TTF_ApplyStrikeout( const ttfont_t *f, int w, int drawW, int h, byte *rgba )
+{
+	int   y, x, cols;
+	byte *src;
+
+	if( !( f->flags & TTF_STRIKEOUT ))
+		return;
+
+	y    = (int)( h * 0.5f );
+	cols = Q_min( drawW, w );
+	src  = &rgba[( y * w ) * 4];
+
+	for( x = 0; x < cols; x++, src += 4 )
+	{
+		src[0] = src[1] = src[2] = 127;
+		src[3] = 255;
+	}
 }
 
 static byte *TTF_GrowAtlas( byte *atlas, int *curW, int *curH, int newW, int newH )
@@ -309,18 +361,33 @@ static void TTF_UploadGlyphsForRanges( ttfont_t *f, const ttf_range_t *range, si
 	temp  = (byte *)Mem_Malloc( g_ttf_mempool, tempSize );
 	memset( lines, 0, sizeof( lines ) );
 
-	for( iRange = 0; iRange < rangeSize; iRange++ )
+	// extra pass packs CP1251 0x80..0xBF symbols and extended Cyrillic
+	for( iRange = 0; iRange <= rangeSize; iRange++ )
 	{
-		for( ch = range[iRange].chMin; ch < range[iRange].chMax; ch++ )
+		int chMin = ( iRange < rangeSize ) ? range[iRange].chMin : 0x80;
+		int chMax = ( iRange < rangeSize ) ? range[iRange].chMax : 0xC0;
+		int idx;
+
+		for( idx = chMin; idx < chMax; idx++ )
 		{
 			int          drawW = 0, y;
 			ttf_glyph_t *slot;
+
+			ch = ( iRange < rangeSize ) ? idx : (int)Q_CP1251ToUnicode( (uint32_t)idx );
+			if( ch < 0x20 || ch == 0x7F ) // skip control codes
+				continue;
+
+			slot = TTF_GetSlot( f, ch, true );
+			if( !slot || slot->hasGlyph )
+				continue;
 
 			memset( temp, 0, tempSize );
 			if( TTF_Backend_GetCharRGBA( f, ch, maxWidth, height, temp, &drawW ) )
 			{
 				TTF_ApplyBlur( f, maxWidth, height, temp );
 				TTF_ApplyOutline( f, maxWidth, height, temp );
+				TTF_ApplyScanline( f, maxWidth, height, temp );
+				TTF_ApplyStrikeout( f, maxWidth, drawW, height, temp );
 			}
 
 			if( xstart + drawW > atlasW )
@@ -361,23 +428,19 @@ static void TTF_UploadGlyphsForRanges( ttfont_t *f, const ttf_range_t *range, si
 					memcpy( &atlas[( ( ystart + y ) * atlasW + xstart ) * 4], &temp[y * maxWidth * 4], (size_t)drawW * 4 );
 			}
 
-			slot = TTF_GetSlot( f, ch, true );
-			if( slot )
-			{
-				slot->rect.top    = ystart;
-				slot->rect.bottom = ystart + height;
-				slot->rect.left   = xstart;
-				slot->rect.right  = xstart + drawW;
-				slot->hasGlyph    = true;
-			}
+			slot->rect.top    = ystart;
+			slot->rect.bottom = ystart + height;
+			slot->rect.left   = xstart;
+			slot->rect.right  = xstart + drawW;
+			slot->hasGlyph    = true;
 
 			xstart += drawW + 1;
 		}
 	}
 
-	Q_snprintf( texName, sizeof( texName ), "#%s_%i_%i_%x_%i_%i_%.2f_%s",
-		f->name, f->tall, f->weight, f->flags & ( TTF_NEAREST | TTF_MONO ),
-		f->outlineSize, f->blur, f->brighten, TTF_Backend_Name() );
+	Q_snprintf( texName, sizeof( texName ), "#%s_%i_%i_%x_%i_%i_%.2f_%i_%.2f_%s",
+		f->name, f->tall, f->weight, f->flags & ( TTF_ITALIC | TTF_UNDERLINE | TTF_STRIKEOUT | TTF_NEAREST | TTF_MONO ),
+		f->outlineSize, f->blur, f->brighten, f->scanlineOffset, f->scanlineScale, TTF_Backend_Name() );
 
 	texFlags    = TF_FONT | TF_HAS_ALPHA | ( ( f->flags & TTF_NEAREST ) ? TF_NEAREST : 0 );
 	f->hTexture = ref.dllFuncs.GL_CreateTexture( texName, atlasW, atlasH, atlas, texFlags );
@@ -487,12 +550,30 @@ static void *TTF_CreateEx( const char *name, int tall, int weight, int flags, in
 		{ 0x0400, 0x0460 },
 	};
 	ttfont_t *f;
-
-	(void)scanlineOffset;
-	(void)scanlineScale;
+	int i;
 
 	if( !g_ttf_mgr.initialized || COM_StringEmptyOrNULL( name ) )
 		return NULL;
+
+	for( i = 0; i < g_ttf_mgr.numFonts; i++ )
+	{
+		f = g_ttf_mgr.fonts[i];
+		if( f
+			&& !Q_stricmp( f->name, name )
+			&& f->tall == tall
+			&& f->weight == weight
+			&& f->flags == flags
+			&& f->blur == blur
+			&& f->brighten == brighten
+			&& f->outlineSize == outlineSize
+			&& f->scanlineOffset == scanlineOffset
+			&& f->scanlineScale == scanlineScale )
+		{
+			// reuse identical font atlas across engine and UI callers
+			f->refcount++;
+			return f;
+		}
+	}
 
 	if( g_ttf_mgr.numFonts >= MAX_LOADED_FONTS )
 	{
@@ -502,12 +583,15 @@ static void *TTF_CreateEx( const char *name, int tall, int weight, int flags, in
 
 	f = (ttfont_t *)Mem_Calloc( g_ttf_mempool, sizeof( ttfont_t ) );
 	Q_strncpy( f->name, name, sizeof( f->name ) );
-	f->tall        = tall;
-	f->weight      = weight;
-	f->flags       = flags;
-	f->blur        = blur;
-	f->brighten    = brighten;
-	f->outlineSize = outlineSize;
+	f->tall           = tall;
+	f->weight         = weight;
+	f->flags          = flags;
+	f->blur           = blur;
+	f->brighten       = brighten;
+	f->outlineSize    = outlineSize;
+	f->scanlineOffset = scanlineOffset;
+	f->scanlineScale  = scanlineScale;
+	f->refcount       = 1;
 
 	if( !TTF_Backend_Create( f, name ) )
 	{
@@ -539,6 +623,8 @@ void TTF_Destroy( void *font )
 		if( g_ttf_mgr.fonts[i] == (ttfont_t *)font )
 		{
 			ttfont_t *f = g_ttf_mgr.fonts[i];
+			if( --f->refcount > 0 )
+				return;
 			g_ttf_mgr.fonts[i] = g_ttf_mgr.fonts[--g_ttf_mgr.numFonts];
 			TTF_FreeFont( f );
 			return;
@@ -546,57 +632,85 @@ void TTF_Destroy( void *font )
 	}
 }
 
-int TTF_DrawCharEx( void *font, int x, int y, int ch, int charH, int r, int g, int b, int a )
+static int TTF_DrawCharScaledInternal( ttfont_t *f, int x, int y, int ch, float factor, int r, int g, int b, int a, const scissor_state_t *scissor, qboolean applyColor )
 {
-	ttfont_t    *f = (ttfont_t *)font;
-	int          ca, cb, cc, width, charW, drawH;
-	float        factor;
+	int          ca, cb, cc, width;
 	ttf_glyph_t *slot;
 
 	if( !f )
 		return 0;
 
-	factor = ( charH > 0 && f->tall > 0 ) ? (float)charH / (float)f->tall : 1.0f;
 	TTF_GetCharABC( f, ch, &ca, &cb, &cc );
 	width = ca + cb + cc;
 
 	if( ch == ' ' )
-		return ( charH > 0 ) ? (int)( width * factor + 0.5f ) : width;
+		return ( factor == 1.0f ) ? width : (int)( width * factor + 0.5f );
 
 	slot = TTF_GetSlot( f, ch, false );
 	if( slot && slot->hasGlyph && f->hTexture && f->texW > 0 && f->texH > 0 )
 	{
-		int   efx = f->blur + f->outlineSize;
-		float s1  = (float)slot->rect.left / f->texW;
-		float t1  = (float)slot->rect.top / f->texH;
-		float s2  = (float)slot->rect.right / f->texW;
-		float t2  = (float)slot->rect.bottom / f->texH;
+		float s1 = (float)slot->rect.left / f->texW;
+		float t1 = (float)slot->rect.top / f->texH;
+		float s2 = (float)slot->rect.right / f->texW;
+		float t2 = (float)slot->rect.bottom / f->texH;
+		float fx, fy = (float)y, fw, fh;
 
-		if( charH > 0 )
+		if( factor != 1.0f )
 		{
-			charW = (int)( ( slot->rect.right - slot->rect.left ) * factor + 0.5f );
-			drawH = (int)( ( slot->rect.bottom - slot->rect.top ) * factor + 0.5f );
-			x += (int)( ( ca - efx ) * factor );
-			y -= (int)( efx * factor );
+			fw = (int)( ( slot->rect.right - slot->rect.left ) * factor + 0.5f );
+			fh = (int)( ( slot->rect.bottom - slot->rect.top ) * factor + 0.5f );
+			fx = (float)( x + (int)floorf( ca * factor + 0.5f ) );
 		}
 		else
 		{
-			charW = slot->rect.right - slot->rect.left;
-			drawH = slot->rect.bottom - slot->rect.top;
-			x += ca - efx;
-			y -= efx;
+			fw = (float)( slot->rect.right - slot->rect.left );
+			fh = (float)( slot->rect.bottom - slot->rect.top );
+			fx = (float)( x + ca );
 		}
 
-		ref.dllFuncs.Color4ub( (byte)r, (byte)g, (byte)b, (byte)a );
-		ref.dllFuncs.R_DrawStretchPic( (float)x, (float)y, (float)charW, (float)drawH, s1, t1, s2, t2, f->hTexture );
+		if( fw > 0 && fh > 0 && ( !scissor || CL_Scissor( scissor, &fx, &fy, &fw, &fh, &s1, &t1, &s2, &t2 )))
+		{
+			if( applyColor )
+				ref.dllFuncs.Color4ub( (byte)r, (byte)g, (byte)b, (byte)a );
+			ref.dllFuncs.R_DrawStretchPic( fx, fy, fw, fh, s1, t1, s2, t2, f->hTexture );
+			if( applyColor )
+				ref.dllFuncs.Color4ub( 255, 255, 255, 255 );
+		}
 	}
 
-	return ( charH > 0 ) ? (int)( width * factor + 0.5f ) : width;
+	return ( factor == 1.0f ) ? width : (int)( width * factor + 0.5f );
+}
+
+int TTF_DrawCharScissored( void *font, int x, int y, int ch, int charH, int r, int g, int b, int a, const scissor_state_t *scissor )
+{
+	ttfont_t *f = (ttfont_t *)font;
+	float     factor;
+
+	if( !f )
+		return 0;
+
+	factor = ( charH > 0 && f->tall > 0 ) ? (float)charH / (float)f->tall : 1.0f;
+	return TTF_DrawCharScaledInternal( f, x, y, ch, factor, r, g, b, a, scissor, true );
+}
+
+int TTF_DrawCharScaled( void *font, int x, int y, int ch, float scale, int r, int g, int b, int a )
+{
+	return TTF_DrawCharScaledInternal( (ttfont_t *)font, x, y, ch, scale > 0.0f ? scale : 1.0f, r, g, b, a, NULL, true );
+}
+
+int TTF_DrawCharScaledNoColor( void *font, int x, int y, int ch, float scale )
+{
+	return TTF_DrawCharScaledInternal( (ttfont_t *)font, x, y, ch, scale > 0.0f ? scale : 1.0f, 255, 255, 255, 255, NULL, false );
+}
+
+int TTF_DrawCharEx( void *font, int x, int y, int ch, int charH, int r, int g, int b, int a )
+{
+	return TTF_DrawCharScissored( font, x, y, ch, charH, r, g, b, a, NULL );
 }
 
 int TTF_DrawChar( void *font, int x, int y, int ch, int r, int g, int b, int a )
 {
-	return TTF_DrawCharEx( font, x, y, ch, 0, r, g, b, a );
+	return TTF_DrawCharScaledInternal( (ttfont_t *)font, x, y, ch, 1.0f, r, g, b, a, NULL, true );
 }
 
 int TTF_GetHeight( void *font )

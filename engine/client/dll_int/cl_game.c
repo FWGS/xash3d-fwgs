@@ -28,7 +28,6 @@ GNU General Public License for more details.
 #include "r_efx.h"
 #include "demo_api.h"
 #include "ivoicetweak.h"
-#include "utflib.h"
 #include "pm_local.h"
 #include "cl_tent.h"
 #include "input.h"
@@ -1717,18 +1716,17 @@ pfnGetScreenInfo
 get actual screen info
 =============
 */
+/*
+=============
+pfnGetScreenInfo
+
+get actual screen info
+=============
+*/
 int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
 {
 	qboolean apply_scale_factor = false; // we don't want floating point inaccuracies
 	float scale_factor = hud_scale.value;
-
-	if( FBitSet( hud_fontscale.flags, FCVAR_CHANGED ))
-	{
-		CL_FreeFont( &cls.creditsFont );
-		SCR_LoadCreditsFont();
-
-		ClearBits( hud_fontscale.flags, FCVAR_CHANGED );
-	}
 
 	// setup screen info
 	clgame.scrInfo.iSize = sizeof( clgame.scrInfo );
@@ -1757,6 +1755,14 @@ int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
 		clgame.scrInfo.iWidth = refState.width;
 		clgame.scrInfo.iHeight = refState.height;
 		ClearBits( clgame.scrInfo.iFlags, SCRINFO_STRETCHED );
+	}
+
+	if( FBitSet( hud_fontscale.flags, FCVAR_CHANGED ))
+	{
+		CL_FreeFont( &cls.creditsFont );
+		SCR_LoadCreditsFont();
+
+		ClearBits( hud_fontscale.flags, FCVAR_CHANGED );
 	}
 
 	if( !pscrinfo ) return 0;
@@ -2021,22 +2027,6 @@ returns drawed chachter width (in real screen pixels)
 */
 static int GAME_EXPORT pfnDrawCharacter( int x, int y, int number, int r, int g, int b )
 {
-	if( UI_IsVisible() )
-		return 0;
-
-	if( cls.creditsFont.ttfont )
-	{
-		rgba_t color = { r, g, b, 255 };
-		if( hud_utf8.value )
-		{
-			static utfstate_t utfstate;
-			number = (int)Q_DecodeUTF8( &utfstate, (byte)number );
-			if( !number )
-				return 0;
-		}
-		return CL_DrawCharacter( x, y, number, color, &cls.creditsFont, FONT_DRAW_HUD );
-	}
-
 	rgba_t color = { r, g, b, 255 };
 	int flags = FONT_DRAW_HUD;
 

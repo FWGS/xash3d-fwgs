@@ -55,6 +55,9 @@ typedef struct ttfont_s
 	int  blur;
 	float brighten;
 	int  outlineSize;
+	int  scanlineOffset;
+	float scanlineScale;
+	int  refcount;
 
 	ttf_glyph_t   *glyphPages[256];
 	ttf_backend_t *backend;

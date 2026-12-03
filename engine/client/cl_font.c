@@ -192,7 +192,7 @@ qboolean CL_LoadTrueTypeFont( cl_font_t *font, const char *name, const char *fal
 
 	font->ttfont = TTF_Create( fontName, size, DEFAULT_WEIGHT, flags, outlineSize );
 
-	if( !font->ttfont && Q_stricmp( fontName, fallback ))
+	if( !font->ttfont && fallback && Q_stricmp( fontName, fallback ))
 	{
 		Con_Printf( S_WARN "Failed to load truetype font '%s', falling back to '%s'\n", fontName, fallback );
 		font->ttfont = TTF_Create( fallback, size, DEFAULT_WEIGHT, flags, outlineSize );
@@ -208,7 +208,7 @@ qboolean CL_LoadTrueTypeFont( cl_font_t *font, const char *name, const char *fal
 	{
 		font->charHeight = TTF_GetHeight( font->ttfont );
 		for( i = 0; i < ARRAYSIZE( font->charWidths ); i++ )
-			font->charWidths[i] = (byte)Q_min( TTF_GetCharWidth( font->ttfont, i ), 255 );
+			font->charWidths[i] = (byte)bound( 0, TTF_GetCharWidth( font->ttfont, i ), 255 );
 
 		if( !font->valid )
 		{
@@ -233,7 +233,8 @@ void CL_FreeFont( cl_font_t *font )
 		font->ttfont = NULL;
 	}
 
-	ref.dllFuncs.GL_FreeTexture( font->hFontTexture );
+	if( font->hFontTexture )
+		ref.dllFuncs.GL_FreeTexture( font->hFontTexture );
 	memset( font, 0, sizeof( *font ));
 }
 
@@ -251,7 +252,59 @@ static int CL_CalcTabStop( const cl_font_t *font, int x )
 	return stop;
 }
 
-int CL_DrawCharacter( float x, float y, int number, const rgba_t color, cl_font_t *font, int flags )
+static int CL_DrawTTFGlyph( float x, float y, int ch, const rgba_t color, cl_font_t *font, int flags, float scale )
+{
+	qboolean applyColor = !FBitSet( flags, FONT_DRAW_NOCOLOR );
+	int r = color ? color[0] : 255;
+	int g = color ? color[1] : 255;
+	int b = color ? color[2] : 255;
+	int a = color ? color[3] : 255;
+
+	if( ch <= 32 )
+	{
+		if( ch == ' ' )
+		{
+			int w = TTF_GetCharWidth( font->ttfont, ' ' );
+			if( scale != 1.0f )
+				w = (int)( w * scale + 0.5f );
+			return FBitSet( flags, FONT_DRAW_HUD ) ? CL_TTFWidthToHud( w ) : w;
+		}
+		else if( ch == '\t' )
+		{
+			if( FBitSet( flags, FONT_DRAW_HUD ))
+			{
+				float fx = x, fy = 0, fw = 0, fh = 0;
+				SPR_AdjustSize( &fx, &fy, &fw, &fh );
+				return CL_TTFWidthToHud( CL_CalcTabStop( font, (int)( fx + 0.5f )) );
+			}
+			return CL_CalcTabStop( font, (int)x );
+		}
+		return 0;
+	}
+
+	if( !FBitSet( flags, FONT_DRAW_NORENDERMODE ) && font->rendermode )
+		CL_SetFontRendermode( font );
+
+	if( FBitSet( flags, FONT_DRAW_HUD ))
+	{
+		float fx = x, fy = y, fw = 0.0f, fh = 0.0f;
+		int adv;
+		// cls.creditsFont is pre-baked at hudScale, other TTF fonts (console) scale at draw time
+		if( font != &cls.creditsFont && clgame.scrInfo.iWidth > 0 && refState.width > 0 )
+			scale *= refState.width / (float)clgame.scrInfo.iWidth;
+		SPR_AdjustSize( &fx, &fy, &fw, &fh );
+		if( applyColor )
+			adv = TTF_DrawCharScaled( font->ttfont, (int)( fx + 0.5f ), (int)( fy + 0.5f ), ch, scale, r, g, b, a );
+		else
+			adv = TTF_DrawCharScaledNoColor( font->ttfont, (int)( fx + 0.5f ), (int)( fy + 0.5f ), ch, scale );
+		return CL_TTFWidthToHud( adv );
+	}
+	if( applyColor )
+		return TTF_DrawCharScaled( font->ttfont, (int)( x + 0.5f ), (int)( y + 0.5f ), ch, scale, r, g, b, a );
+	return TTF_DrawCharScaledNoColor( font->ttfont, (int)( x + 0.5f ), (int)( y + 0.5f ), ch, scale );
+}
+
+int CL_DrawCharacterScaled( float x, float y, int number, const rgba_t color, cl_font_t *font, int flags, float scale )
 {
 	int cullH;
 
@@ -268,53 +321,28 @@ int CL_DrawCharacter( float x, float y, int number, const rgba_t color, cl_font_
 	// truetype dispatch
 	if( font->ttfont )
 	{
-		int r = 255, g = 255, b = 255, a = 255;
-		// adjust console font color to be more similar to bitmap
-		if( color )
+		if( FBitSet( flags, FONT_DRAW_UTF8 ))
 		{
-			if( font == Con_GetCurFont() )
+			if( cls.accept_utf8 )
 			{
-				r = (int)( color[0] * 0.80f );
-				g = (int)( color[1] * 0.75f );
-				b = (int)( color[2] * 0.95f );
-			}
-			else
-			{
-				r = color[0];
-				g = color[1];
-				b = color[2];
-			}
-			a = color[3];
-		}
-
-		if( number <= 32 )
-		{
-			if( number == ' ' )
-				return FBitSet( flags, FONT_DRAW_HUD ) ? CL_TTFWidthToHud( TTF_GetCharWidth( font->ttfont, ' ' ) ) : TTF_GetCharWidth( font->ttfont, ' ' );
-			else if( number == '\t' )
-			{
-				if( FBitSet( flags, FONT_DRAW_HUD ))
+				static utfstate_t utfstate;
+				if( number <= 0 || number == '\n' )
 				{
-					float fx = x, fy = 0, fw = 0, fh = 0;
-					SPR_AdjustSize( &fx, &fy, &fw, &fh );
-					return CL_TTFWidthToHud( CL_CalcTabStop( font, (int)( fx + 0.5f )) );
+					memset( &utfstate, 0, sizeof( utfstate ));
+					return 0;
 				}
-				return CL_CalcTabStop( font, (int)x );
+				number = (int)Q_DecodeUTF8( &utfstate, (byte)number );
+				if( !number )
+					return 0;
 			}
-			return 0;
+			else number = Con_ByteToUnicode( (byte)number );
 		}
-
-		if( !FBitSet( flags, FONT_DRAW_NORENDERMODE ) && font->rendermode )
-			CL_SetFontRendermode( font );
-
-		if( FBitSet( flags, FONT_DRAW_HUD ))
+		else if( number >= 0x80 && number <= 0xFF )
 		{
-			float fx = x, fy = y, fw = (float)TTF_GetCharWidth( font->ttfont, number ), fh = (float)TTF_GetHeight( font->ttfont );
-			SPR_AdjustSize( &fx, &fy, &fw, &fh );
-			TTF_DrawChar( font->ttfont, (int)( fx + 0.5f ), (int)( fy + 0.5f ), number, r, g, b, a );
-			return CL_TTFWidthToHud( TTF_GetCharWidth( font->ttfont, number ) );
+			number = Con_ByteToUnicode( (byte)number );
 		}
-		return TTF_DrawChar( font->ttfont, (int)( x + 0.5f ), (int)( y + 0.5f ), number, r, g, b, a );
+
+		return CL_DrawTTFGlyph( x, y, number, color, font, flags, scale );
 	}
 
 	// check if printable
@@ -366,6 +394,11 @@ int CL_DrawCharacter( float x, float y, int number, const rgba_t color, cl_font_
 	return font->charWidths[number];
 }
 
+int CL_DrawCharacter( float x, float y, int number, const rgba_t color, cl_font_t *font, int flags )
+{
+	return CL_DrawCharacterScaled( x, y, number, color, font, flags, 1.0f );
+}
+
 int CL_DrawString( float x, float y, const char *s, const rgba_t color, cl_font_t *font, int flags )
 {
 	int draw_len = 0;
@@ -379,16 +412,19 @@ int CL_DrawString( float x, float y, const char *s, const rgba_t color, cl_font_
 		return 0;
 
 	qboolean ttf_hud = font->ttfont && FBitSet( flags, FONT_DRAW_HUD );
+	float ttf_scale = 1.0f;
 	if( ttf_hud )
 	{
 		float fw = 0, fh = 0;
+		if( font != &cls.creditsFont && clgame.scrInfo.iWidth > 0 && refState.width > 0 )
+			ttf_scale = refState.width / (float)clgame.scrInfo.iWidth;
 		SPR_AdjustSize( &x, &y, &fw, &fh );
 		x = (int)( x + 0.5f );
 		y = (int)( y + 0.5f );
 		ClearBits( flags, FONT_DRAW_HUD );
 	}
 
-	if( FBitSet( flags, FONT_DRAW_UTF8 ))
+	if( !font->ttfont && FBitSet( flags, FONT_DRAW_UTF8 ))
 		Con_UtfProcessChar( 0 ); // clear utf state
 
 	if( !FBitSet( flags, FONT_DRAW_NORENDERMODE ))
@@ -417,7 +453,7 @@ int CL_DrawString( float x, float y, const char *s, const rgba_t color, cl_font_
 			{
 				draw_len = 0;
 				if( font->ttfont )
-					y += TTF_GetHeight( font->ttfont );
+					y += ( ttf_scale != 1.0f ) ? (int)( TTF_GetHeight( font->ttfont ) * ttf_scale + 0.5f ) : TTF_GetHeight( font->ttfont );
 				else
 					y += font->charHeight;
 			}
@@ -451,16 +487,30 @@ int CL_DrawString( float x, float y, const char *s, const rgba_t color, cl_font_
 			continue;
 		}
 
-		// for truetype, pass curColor explicitly since GL state isn't used
-		int ch = (byte)*s++;
-		if( font->ttfont && FBitSet( flags, FONT_DRAW_UTF8 ))
+		if( font->ttfont )
 		{
-			ch = Q_DecodeUTF8( &utfstate, ch );
-			if( !ch )
-				continue;
+			int ch = (byte)*s++;
+			if( FBitSet( flags, FONT_DRAW_UTF8 ) && cls.accept_utf8 )
+			{
+				ch = (int)Q_DecodeUTF8( &utfstate, (uint32_t)ch );
+				if( !ch )
+					continue;
+			}
+			else
+			{
+				ch = Con_ByteToUnicode( (byte)ch );
+			}
+			draw_len += CL_DrawTTFGlyph( x + draw_len, y, ch, NULL, font, flags, ttf_scale );
 		}
-		draw_len += CL_DrawCharacter( x + draw_len, y, ch, font->ttfont ? curColor : NULL, font, flags );
+		else
+		{
+			draw_len += CL_DrawCharacter( x + draw_len, y, (byte)*s++, NULL, font, flags );
+		}
 	}
+
+	// TTF glyphs use FONT_DRAW_NOCOLOR inside the string loop, restore white at the end
+	if( font->ttfont )
+		ref.dllFuncs.Color4ub( 255, 255, 255, 255 );
 
 	return ttf_hud ? CL_TTFWidthToHud( draw_len ) : draw_len;
 }
@@ -519,7 +569,7 @@ void CL_DrawStringLen( cl_font_t *font, const char *s, int *width, int *height, 
 
 	if( !COM_StringEmptyOrNULL( s ))
 	{
-		if( FBitSet( flags, FONT_DRAW_UTF8 ))
+		if( !font->ttfont && FBitSet( flags, FONT_DRAW_UTF8 ))
 			Con_UtfProcessChar( 0 ); // reset utf state
 
 		while( *s )
@@ -553,13 +603,20 @@ void CL_DrawStringLen( cl_font_t *font, const char *s, int *width, int *height, 
 				continue;
 			}
 
-			if( FBitSet( flags, FONT_DRAW_UTF8 ))
-				number = font->ttfont ? Q_DecodeUTF8( &utfstate, (byte)*s ) : (uint32_t)Con_UtfProcessChar( (byte)*s );
+			if( font->ttfont )
+			{
+				if( FBitSet( flags, FONT_DRAW_UTF8 ) && cls.accept_utf8 )
+					number = Q_DecodeUTF8( &utfstate, (byte)*s );
+				else
+					number = (uint32_t)Con_ByteToUnicode( (byte)*s );
+			}
+			else if( FBitSet( flags, FONT_DRAW_UTF8 ))
+				number = (uint32_t)Con_UtfProcessChar( (byte)*s );
 			else number = (byte)*s;
 
-			if( number )
+			if( number == ' ' || number > 32 )
 			{
-				draw_len += font->ttfont ? TTF_GetCharWidth( font->ttfont, number ) : font->charWidths[number];
+				draw_len += font->ttfont ? TTF_GetCharWidth( font->ttfont, (int)number ) : font->charWidths[number];
 
 				if( width )
 				{
@@ -572,7 +629,8 @@ void CL_DrawStringLen( cl_font_t *font, const char *s, int *width, int *height, 
 		}
 	}
 
-	if( font->ttfont && FBitSet( flags, FONT_DRAW_HUD ))
+	// cls.creditsFont metrics are in pixels
+	if( font->ttfont && FBitSet( flags, FONT_DRAW_HUD ) && font == &cls.creditsFont )
 	{
 		if( width )
 			*width = CL_TTFWidthToHud( *width );

@@ -48,7 +48,6 @@ qboolean TTF_Backend_Create( ttfont_t *f, const char *name )
 	TEXTMETRICW    tm = { 0 };
 
 	f->backend = be;
-	f->tall += 6; // match GDI height adjustment
 
 	be->hDC = CreateCompatibleDC( NULL );
 	if( !be->hDC )
@@ -63,7 +62,11 @@ qboolean TTF_Backend_Create( ttfont_t *f, const char *name )
 		return false;
 	}
 
-	be->hFont = CreateFontA( f->tall, 0, 0, 0, f->weight, 0, 0, 0,
+	// keep f->tall so scaling matches caller expectations
+	be->hFont = CreateFontA( f->tall + 6, 0, 0, 0, f->weight,
+		f->flags & TTF_ITALIC,
+		f->flags & TTF_UNDERLINE,
+		f->flags & TTF_STRIKEOUT,
 		DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
 		( f->flags & TTF_MONO ) ? NONANTIALIASED_QUALITY : PROOF_QUALITY,
 		DEFAULT_PITCH | FF_DONTCARE, lf.lfFaceName );
@@ -116,7 +119,6 @@ qboolean TTF_Backend_GetCharRGBA( ttfont_t *f, int ch, int w, int h, byte *rgba,
 	int               a, b, c, stride, xstart = 0;
 
 	TTF_GetCharABC( f, ch, &a, &b, &c );
-	SelectObject( be->hDC, be->hFont );
 	bytesNeeded = GetGlyphOutlineW( be->hDC, (UINT)ch, format, &gm, 0, NULL, &mat2 );
 	if( bytesNeeded == GDI_ERROR || bytesNeeded == 0 )
 		return false;
@@ -158,7 +160,6 @@ void TTF_Backend_GetCharABC( ttfont_t *f, int ch, int *a, int *b, int *c )
 	ABC            abc;
 
 	// not in the cache, get from windows (this call is a little slow)
-	SelectObject( be->hDC, be->hFont );
 	if( GetCharABCWidthsW( be->hDC, (UINT)ch, (UINT)ch, &abc ) || GetCharABCWidthsA( be->hDC, (UINT)ch, (UINT)ch, &abc ) )
 	{
 		*a = abc.abcA;
@@ -183,7 +184,6 @@ qboolean TTF_Backend_HasChar( const ttfont_t *f, int ch )
 	if( ch < 0 || ch > 0xFFFF || !be || !be->hDC || !be->hFont )
 		return false;
 
-	SelectObject( be->hDC, be->hFont );
 	wch = (wchar_t)ch;
 	if( GetGlyphIndicesW( be->hDC, &wch, 1, &gi, GGI_MARK_NONEXISTING_GLYPHS ) == GDI_ERROR )
 		return true;

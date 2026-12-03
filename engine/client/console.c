@@ -770,6 +770,15 @@ int Con_UtfProcessCharForce( int in )
 	return '?'; // not implemented yet
 }
 
+int Con_ByteToUnicode( byte ch )
+{
+	if( ch < 0x80 )
+		return ch;
+	if( g_codepage == 1251 )
+		return (int)Q_CP1251ToUnicode( ch );
+	return (int)Q_CP1252ToUnicode( ch );
+}
+
 int GAME_EXPORT Con_UtfProcessChar( int in )
 {
 	if( !cls.accept_utf8 ) // incoming character is not a UTF-8 sequence
@@ -856,6 +865,8 @@ Con_GetFont
 */
 cl_font_t *Con_GetFont( int num )
 {
+	if( con.curFont && con.curFont->ttfont )
+		return con.curFont;
 	num = bound( 0, num, CON_NUMFONTS - 1 );
 	return &con.chars[num];
 }
@@ -2408,7 +2419,8 @@ static void Con_DrawSolidConsole( int lines )
 			start = con.curFont->charWidths[' ']; // offset one space at left screen side
 
 			// draw red arrows to show the buffer is backscrolled
-			CL_SetFontColor( con.curFont, g_color_table[1] );
+			if( !con.curFont->ttfont )
+				CL_SetFontColor( con.curFont, g_color_table[1] );
 			for( x = 0; x < con.linewidth; x += 4 )
 				CL_DrawCharacter( safe.left + ( x + 1 ) * start, y, '^', g_color_table[1], con.curFont, con.curFont->ttfont ? 0 : FONT_DRAW_NOCOLOR );
 			y -= con.curFont->charHeight;

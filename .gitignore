@@ -376,8 +376,3 @@ GEMINI.md
 .continue/
 .codeium/
 .github/copilot-instructions.md
-
-out/
-*.lnk
-build.bat
-configure.bat

@@ -96,12 +96,12 @@ void TTF_Backend_Destroy( ttfont_t *f )
 qboolean TTF_Backend_GetCharRGBA( ttfont_t *f, int ch, int w, int h, byte *rgba, int *drawW )
 {
 	ttf_backend_t *be     = f->backend;
-	int            bmTop  = 0, bmLeft = 0, bmRows = 0, bmWidth = 0;
+	int            bmTop  = 0, bmRows = 0, bmWidth = 0;
 	byte          *bitmap;
 
-	bitmap = stbtt_GetCodepointBitmap( &be->fontInfo, (float)be->scale, (float)be->scale, ch, &bmWidth, &bmRows, &bmLeft, &bmTop );
+	bitmap = stbtt_GetCodepointBitmap( &be->fontInfo, (float)be->scale, (float)be->scale, ch, &bmWidth, &bmRows, NULL, &bmTop );
 
-	TTF_BlitBitmap( f, bitmap, bmWidth, bmWidth, bmRows, bmLeft, f->ascent + bmTop, w, h, TTF_BM_GRAY, rgba, drawW );
+	TTF_BlitBitmap( f, bitmap, bmWidth, bmWidth, bmRows, 0, f->ascent + bmTop, w, h, TTF_BM_GRAY, rgba, drawW );
 
 	if( bitmap )
 		stbtt_FreeBitmap( bitmap, be->fontInfo.userdata );
