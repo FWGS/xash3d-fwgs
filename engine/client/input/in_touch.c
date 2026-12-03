@@ -18,6 +18,7 @@ GNU General Public License for more details.
 #include "math.h"
 #include "vgui_draw.h"
 #include "mobility_int.h"
+#include "utflib.h"
 
 #if !XASH_NO_TOUCH
 
@@ -1405,9 +1406,33 @@ static void IN_TouchCheckCoords( float *x1, float *y1, float *x2, float *y2  )
 	}
 }
 
-static float Touch_DrawCharacter( float x, float y, int number, float size )
+static float Touch_DrawCharacter( float x, float y, int number, utfstate_t *utfstate, const rgba_t color, float size )
 {
 	if( !cls.creditsFont.valid )
+		return 0;
+
+	if( cls.creditsFont.ttfont )
+	{
+		if( cls.accept_utf8 )
+		{
+			number = (int)Q_DecodeUTF8( utfstate, (byte)number );
+			if( !number )
+				return 0;
+		}
+		else
+		{
+			number = Con_ByteToUnicode( (byte)number );
+		}
+
+		if( number <= 32 )
+			return ( number == ' ' ) ? TTF_GetCharWidth( cls.creditsFont.ttfont, ' ' ) / 1024.0f * size : 0.0f;
+
+		TTF_DrawCharScaled( cls.creditsFont.ttfont, (int)( TO_SCRN_X( x ) + 0.5f ), (int)( TO_SCRN_Y( y ) + 0.5f ),
+			number, SCRN_WIDTH( size / 1024.0f ), color[0], color[1], color[2], color[3] );
+		return TTF_GetCharWidth( cls.creditsFont.ttfont, number ) / 1024.0f * size;
+	}
+
+	if( !cls.creditsFont.hFontTexture )
 		return 0;
 
 	number &= 255;
@@ -1418,6 +1443,8 @@ static float Touch_DrawCharacter( float x, float y, int number, float size )
 
 	int w, h;
 	R_GetTextureParms( &w, &h, cls.creditsFont.hFontTexture );
+	if( !w || !h )
+		return 0;
 	wrect_t *prc = &cls.creditsFont.fontRc[number];
 
 	float s1 = prc->left / (float)w;
@@ -1440,32 +1467,39 @@ static float Touch_DrawText( float x1, float y1, float x2, float y2, const char 
 	float maxy = y2;
 	float maxx;
 	float alpha = color[3] / 255.0f;
-
-	if( x2 )
-		maxx = x2 - cls.creditsFont.charWidths['M'] / 1024.0f * size;
-	else
-		maxx = 1;
+	int charM, charH;
+	rgba_t drawColor = { (byte)( color[0] * alpha ), (byte)( color[1] * alpha ), (byte)( color[2] * alpha ), 255 };
+	utfstate_t utfstate = { 0 };
 
 	if( !cls.creditsFont.valid )
 		return GRID_X * 2;
+
+	charM = cls.creditsFont.ttfont ? TTF_GetCharWidth( cls.creditsFont.ttfont, 'M' ) : cls.creditsFont.charWidths['M'];
+	charH = cls.creditsFont.ttfont ? TTF_GetHeight( cls.creditsFont.ttfont ) : cls.creditsFont.charHeight;
+
+	if( x2 )
+		maxx = x2 - charM / 1024.0f * size;
+	else
+		maxx = 1;
 
 	Con_UtfProcessChar( 0 );
 	ref.dllFuncs.GL_SetRenderMode( kRenderTransAdd );
 
 	// text is additive and alpha does not work
-	ref.dllFuncs.Color4ub( color[0] * alpha, color[1] * alpha, color[2] * alpha, 255 );
+	ref.dllFuncs.Color4ub( drawColor[0], drawColor[1], drawColor[2], drawColor[3] );
 
 	while( *s )
 	{
 		while( *s && ( *s != '\n' ) && ( *s != ';' ) && ( x1 < maxx ))
-			x1 += Touch_DrawCharacter( x1, y1, *s++, size );
-		y1 += cls.creditsFont.charHeight / 1024.f * size / Touch_AspectRatio();
+			x1 += Touch_DrawCharacter( x1, y1, *s++, &utfstate, drawColor, size );
+		y1 += charH / 1024.f * size / Touch_AspectRatio();
 
 		if( y1 >= maxy )
 			break;
 
 		if( *s == '\n' || *s == ';' )
 			s++;
+		memset( &utfstate, 0, sizeof( utfstate ));
 		x1 = x;
 	}
 	return x1;

@@ -294,25 +294,46 @@ print centerscreen message
 */
 void CL_CenterPrint( const char *text, float y )
 {
-	cl_font_t *font = Con_GetCurFont();
+	int charHeight, hudFontHeightReal;
 
-	if( COM_StringEmptyOrNULL( text ) || !font || !font->valid )
+	if( COM_StringEmptyOrNULL( text ))
 		return;
 
-	clgame.centerPrint.totalWidth = 0;
-	clgame.centerPrint.time = cl.mtime[0]; // allow pause for centerprint
+	if( cls.creditsFont.ttfont && ( hudFontHeightReal = TTF_GetHeight( cls.creditsFont.ttfont )) > 0 )
+	{
+		// measure layout in scrInfo space so CL_AdjustYPos works correctly
+		const char *p;
+		int lines = 1;
+		float yscale = ( clgame.scrInfo.iHeight > 0 && refState.height > 0 ) ? refState.height / (float)clgame.scrInfo.iHeight : 1.0f;
+
+		charHeight = (int)( hudFontHeightReal / yscale + 0.5f );
+
+		for( p = text; *p; p++ )
+			if( *p == '\n' ) lines++;
+
+		clgame.centerPrint.lines = lines;
+		clgame.centerPrint.totalHeight = lines * charHeight;
+		CL_DrawStringLen( &cls.creditsFont, text, &clgame.centerPrint.totalWidth, NULL, FONT_DRAW_HUD | FONT_DRAW_UTF8 );
+	}
+	else
+	{
+		cl_font_t *font = Con_GetCurFont();
+		if( !font || !font->valid )
+			return;
+
+		CL_DrawStringLen( font,
+			text,
+			&clgame.centerPrint.totalWidth,
+			&clgame.centerPrint.totalHeight,
+			FONT_DRAW_HUD | FONT_DRAW_UTF8 );
+
+		if( font->charHeight )
+			clgame.centerPrint.lines = clgame.centerPrint.totalHeight / font->charHeight;
+		else clgame.centerPrint.lines = 1;
+	}
+
+	clgame.centerPrint.time = cl.mtime[0];
 	Q_strncpy( clgame.centerPrint.message, text, sizeof( clgame.centerPrint.message ));
-
-	CL_DrawStringLen( font,
-		clgame.centerPrint.message,
-		&clgame.centerPrint.totalWidth,
-		&clgame.centerPrint.totalHeight,
-		FONT_DRAW_HUD | FONT_DRAW_UTF8 );
-
-	if( font->charHeight )
-		clgame.centerPrint.lines = clgame.centerPrint.totalHeight / font->charHeight;
-	else clgame.centerPrint.lines = 1;
-
 	clgame.centerPrint.y = CL_AdjustYPos( y, clgame.centerPrint.totalHeight );
 }
 
@@ -437,7 +458,7 @@ void CL_DrawCenterPrint( void )
 	byte	line[MAX_LINELENGTH];
 	int	charHeight;
 
-	if( !clgame.centerPrint.time )
+	if( !clgame.centerPrint.time || UI_IsVisible() )
 		return;
 
 	if(( cl.time - clgame.centerPrint.time ) >= scr_centertime.value )
@@ -451,42 +472,92 @@ void CL_DrawCenterPrint( void )
 	byte *colorDefault = g_color_table[7];
 	char *pText = clgame.centerPrint.message;
 
-	CL_DrawCharacterLen( font, 0, NULL, &charHeight );
-	CL_SetFontRendermode( font );
-	CL_SetFontColor( font, colorDefault );
-	for( int i = 0; i < clgame.centerPrint.lines; i++ )
+	if( cls.creditsFont.ttfont )
 	{
-		int lineLength = 0;
-		int width = 0;
+		// truetype - operate in real screen pixels
+		char lineBuf[MAX_LINELENGTH];
+		rgba_t lineColor;
+		int ry, lineWidthPx, rx;
+		float elapsedTime = cl.time - clgame.centerPrint.time;
+		float fadeTime = Q_max( scr_centertime.value * 0.25f, 0.5f ); // fade for last 25% of display time up to 0.5s
+		int alpha = 255;
 
-		while( *pText && *pText != '\n' && lineLength < MAX_LINELENGTH )
+		if((int)hud_fontrender.value == 1 )
+			ref.dllFuncs.GL_SetRenderMode( kRenderTransTexture );
+		else
+			CL_SetFontRendermode( &cls.creditsFont );
+
+		if( elapsedTime > scr_centertime.value - fadeTime )
 		{
-			int number = Con_UtfProcessChar(( byte ) * pText );
-			pText++;
-			if( number == 0 )
-				continue;
-
-			line[lineLength] = number;
-			int charWidth;
-			CL_DrawCharacterLen( font, number, &charWidth, NULL );
-			width += charWidth;
-			lineLength++;
+			float fadeProgress = ( elapsedTime - ( scr_centertime.value - fadeTime )) / fadeTime;
+			alpha = (int)( 255.0f * ( 1.0f - fadeProgress ) + 0.5f );
+			alpha = bound( 0, alpha, 255 );
 		}
 
-		if( lineLength == MAX_LINELENGTH )
-			lineLength--;
+		MakeRGBA( lineColor, colorDefault[0], colorDefault[1], colorDefault[2], alpha );
+		ry = ( clgame.scrInfo.iHeight > 0 && refState.height > 0 ) ? (int)( y * refState.height / (float)clgame.scrInfo.iHeight + 0.5f ) : y;
+		charHeight = TTF_GetHeight( cls.creditsFont.ttfont );
 
-		pText++; // Skip LineFeed
-		line[lineLength] = 0;
-
-		int x = CL_AdjustXPos( -1, width, clgame.centerPrint.totalWidth );
-
-		for( int j = 0; j < lineLength; j++ )
+		for( int i = 0; i < clgame.centerPrint.lines; i++ )
 		{
-			if( x >= 0 && y >= 0 && x <= refState.width )
-				x += CL_DrawCharacter( x, y, line[j], NULL, font, FONT_DRAW_HUD | FONT_DRAW_NORENDERMODE | FONT_DRAW_NOCOLOR );
+			int lineLength = 0;
+
+			while( *pText && *pText != '\n' )
+			{
+				if( lineLength < MAX_LINELENGTH - 1 )
+					lineBuf[lineLength++] = *pText;
+				pText++;
+			}
+			lineBuf[lineLength] = '\0';
+
+			if( *pText == '\n' )
+				pText++;
+
+			CL_DrawStringLen( &cls.creditsFont, lineBuf, &lineWidthPx, NULL, FONT_DRAW_UTF8 );
+			rx = ( refState.width - lineWidthPx ) / 2;
+			CL_DrawString( rx, ry, lineBuf, lineColor, &cls.creditsFont, FONT_DRAW_UTF8 | FONT_DRAW_NORENDERMODE );
+
+			ry += charHeight;
 		}
-		y += charHeight;
+	}
+	else
+	{
+		CL_DrawCharacterLen( font, 0, NULL, &charHeight );
+		CL_SetFontRendermode( font );
+		CL_SetFontColor( font, colorDefault );
+		for( int i = 0; i < clgame.centerPrint.lines; i++ )
+		{
+			int lineLength = 0;
+			int width = 0;
+
+			while( *pText && *pText != '\n' && lineLength < MAX_LINELENGTH )
+			{
+				int number = Con_UtfProcessChar(( byte ) * pText );
+				pText++;
+				if( number == 0 )
+					continue;
+				line[lineLength] = number;
+				int charWidth;
+				CL_DrawCharacterLen( font, number, &charWidth, NULL );
+				width += charWidth;
+				lineLength++;
+			}
+
+			if( lineLength == MAX_LINELENGTH )
+				lineLength--;
+
+			pText++; // Skip LineFeed
+			line[lineLength] = 0;
+
+			int x = CL_AdjustXPos( -1, width, clgame.centerPrint.totalWidth );
+
+			for( int j = 0; j < lineLength; j++ )
+			{
+				if( x >= 0 && y >= 0 && x <= refState.width )
+					x += CL_DrawCharacter( x, y, line[j], NULL, font, FONT_DRAW_HUD | FONT_DRAW_NORENDERMODE | FONT_DRAW_NOCOLOR );
+			}
+			y += charHeight;
+		}
 	}
 }
 
@@ -1645,18 +1716,17 @@ pfnGetScreenInfo
 get actual screen info
 =============
 */
+/*
+=============
+pfnGetScreenInfo
+
+get actual screen info
+=============
+*/
 int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
 {
 	qboolean apply_scale_factor = false; // we don't want floating point inaccuracies
 	float scale_factor = hud_scale.value;
-
-	if( FBitSet( hud_fontscale.flags, FCVAR_CHANGED ))
-	{
-		CL_FreeFont( &cls.creditsFont );
-		SCR_LoadCreditsFont();
-
-		ClearBits( hud_fontscale.flags, FCVAR_CHANGED );
-	}
 
 	// setup screen info
 	clgame.scrInfo.iSize = sizeof( clgame.scrInfo );
@@ -1687,6 +1757,14 @@ int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
 		ClearBits( clgame.scrInfo.iFlags, SCRINFO_STRETCHED );
 	}
 
+	if( FBitSet( hud_fontscale.flags, FCVAR_CHANGED ))
+	{
+		CL_FreeFont( &cls.creditsFont );
+		SCR_LoadCreditsFont();
+
+		ClearBits( hud_fontscale.flags, FCVAR_CHANGED );
+	}
+
 	if( !pscrinfo ) return 0;
 
 	if( pscrinfo->iSize != clgame.scrInfo.iSize )
@@ -1694,6 +1772,16 @@ int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
 
 	// copy screeninfo out
 	memcpy( pscrinfo, &clgame.scrInfo, clgame.scrInfo.iSize );
+
+	if( cls.creditsFont.ttfont && refState.width > 0 )
+	{
+		// override font metrics with truetype values for correct widths
+		int i;
+		float toScrInfo = clgame.scrInfo.iWidth / (float)refState.width;
+		pscrinfo->iCharHeight = (int)( TTF_GetHeight( cls.creditsFont.ttfont ) * toScrInfo + 0.5f );
+		for( i = 0; i < 256; i++ )
+			pscrinfo->charWidths[i] = (short)( TTF_GetCharWidth( cls.creditsFont.ttfont, i ) * toScrInfo + 0.5f );
+	}
 
 	return 1;
 }
@@ -1957,6 +2045,9 @@ drawing string like a console string
 */
 int GAME_EXPORT pfnDrawConsoleString( int x, int y, char *string )
 {
+	if( UI_IsVisible() )
+		return x;
+
 	cl_font_t *font = Con_GetFont( con_fontsize.value );
 	rgba_t color;
 	Vector4Copy( clgame.ds.textColor, color );
@@ -1992,8 +2083,7 @@ void GAME_EXPORT pfnDrawConsoleStringLen( const char *pText, int *length, int *h
 {
 	cl_font_t *font = Con_GetFont( con_fontsize.value );
 
-	if( height ) *height = font->charHeight;
-	CL_DrawStringLen( font, pText, length, NULL, FONT_DRAW_UTF8 | FONT_DRAW_HUD );
+	CL_DrawStringLen( font, pText, length, height, FONT_DRAW_UTF8 | FONT_DRAW_HUD );
 }
 
 /*

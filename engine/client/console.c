@@ -34,6 +34,9 @@ static CVAR_DEFINE_AUTO( con_color, "240 180 24", FCVAR_ARCHIVE, "set a custom c
 static CVAR_DEFINE_AUTO( scr_drawversion, "1", FCVAR_ARCHIVE, "draw version in menu or screenshots, doesn't affect console" );
 static CVAR_DEFINE_AUTO( con_oldfont, "0", 0, "use legacy font from gfx.wad, might be missing or broken" );
 static CVAR_DEFINE_AUTO( con_showcompletion, "1", FCVAR_ARCHIVE, "perform simplified autocompletion while typing" );
+static CVAR_DEFINE_AUTO( con_truetype, "0", FCVAR_ARCHIVE, "use truetype font for console text if available" );
+static CVAR_DEFINE_AUTO( con_truetype_size, "12", FCVAR_ARCHIVE, "font height for console truetype text" );
+static CVAR_DEFINE_AUTO( con_truetype_name, "", FCVAR_ARCHIVE, "truetype font name for console text (empty = default)" );
 
 static int g_codepage = 0;
 
@@ -182,7 +185,6 @@ static console_t		con;
 
 static void Con_ClearField( field_t *edit );
 static void Field_CharEvent( field_t *edit, int ch );
-static void Con_InvalidateFonts( void );
 
 static void Con_LoadHistory( con_history_t *self );
 static void Con_SaveHistory( con_history_t *self );
@@ -560,8 +562,8 @@ static void Con_CheckResize( void )
 {
 	int	charWidth = 8;
 
-	if( con.curFont && con.curFont->hFontTexture )
-		charWidth = con.curFont->charWidths['O'] - 1;
+	if( con.curFont && ( con.curFont->hFontTexture || con.curFont->ttfont ) )
+		charWidth = Q_max( 1, con.curFont->charWidths['O'] - 1 );
 
 	wrect_t safe;
 	Con_GetSafeArea( refState.height, &safe );
@@ -655,7 +657,25 @@ Con_LoadConsoleFont
 INTERNAL RESOURCE
 ================
 */
-static void Con_LoadConsoleFont( int fontNumber, cl_font_t *font )
+static int Con_GetActiveFontIndex( void )
+{
+	int fontSize;
+
+	if( con_fontnum.value >= 0 && con_fontnum.value <= CON_NUMFONTS - 1 )
+		fontSize = con_fontnum.value;
+	else if( refState.width <= 640 )
+		fontSize = 0;
+	else if( refState.width >= 1280 )
+		fontSize = 2;
+	else fontSize = 1;
+
+	if( fontSize > CON_NUMFONTS - 1 )
+		fontSize = CON_NUMFONTS - 1;
+
+	return fontSize;
+}
+
+static void Con_LoadConsoleFont( int fontNumber, cl_font_t *font, qboolean createTTF )
 {
 	qboolean success = false;
 	float scale = con_fontscale.value;
@@ -693,9 +713,20 @@ static void Con_LoadConsoleFont( int fontNumber, cl_font_t *font )
 	{
 		// quake fixed font as fallback
 		// keep source to print directly into conback image
-		if( !Con_LoadFixedWidthFont( "gfx/conchars", font, scale, &con_fontrender, TF_FONT|TF_NEAREST|TF_KEEP_SOURCE ))
-			Con_DPrintf( S_ERROR "failed to load console font\n" );
+		success = Con_LoadFixedWidthFont( "gfx/conchars", font, scale, &con_fontrender, TF_FONT|TF_NEAREST|TF_KEEP_SOURCE );
 	}
+
+	if( success )
+		Con_DPrintf( "Loaded console bitmap font %i (scale %.1f)\n", fontNumber, scale );
+
+	if( createTTF && con_truetype.value && con_truetype_size.value > 0 )
+	{
+		int ttfSize = (int)( con_truetype_size.value * scale + 0.5f );
+		CL_LoadTrueTypeFont( font, con_truetype_name.string, DEFAULT_CONFONT, ttfSize, TTF_NEAREST | TTF_MONO, 1, &con_fontrender, scale, true );
+	}
+
+	if( !success && !font->ttfont )
+		Con_DPrintf( S_ERROR "failed to load console font\n" );
 }
 
 /*
@@ -705,22 +736,13 @@ Con_LoadConchars
 */
 static void Con_LoadConchars( void )
 {
-	// load all the console fonts
-	for( int i = 0; i < CON_NUMFONTS; i++ )
-		Con_LoadConsoleFont( i, con.chars + i );
+	int	i, fontSize;
 
-	// select properly fontsize
-	int fontSize;
-	if( con_fontnum.value >= 0 && con_fontnum.value <= CON_NUMFONTS - 1 )
-		fontSize = con_fontnum.value;
-	else if( refState.width <= 640 )
-		fontSize = 0;
-	else if( refState.width >= 1280 )
-		fontSize = 2;
-	else fontSize = 1;
+	fontSize = Con_GetActiveFontIndex();
 
-	if( fontSize > CON_NUMFONTS - 1 )
-		fontSize = CON_NUMFONTS - 1;
+	// load all the console fonts, but only create TTF atlas for the active slot
+	for( i = 0; i < CON_NUMFONTS; i++ )
+		Con_LoadConsoleFont( i, con.chars + i, i == fontSize );
 
 	// sets the current font
 	con.curFont = &con.chars[fontSize];
@@ -746,6 +768,15 @@ int Con_UtfProcessCharForce( int in )
 		return Q_UnicodeToCP1252( ch );
 
 	return '?'; // not implemented yet
+}
+
+int Con_ByteToUnicode( byte ch )
+{
+	if( ch < 0x80 )
+		return ch;
+	if( g_codepage == 1251 )
+		return (int)Q_CP1251ToUnicode( ch );
+	return (int)Q_CP1252ToUnicode( ch );
 }
 
 int GAME_EXPORT Con_UtfProcessChar( int in )
@@ -834,6 +865,8 @@ Con_GetFont
 */
 cl_font_t *Con_GetFont( int num )
 {
+	if( con.curFont && con.curFont->ttfont )
+		return con.curFont;
 	num = bound( 0, num, CON_NUMFONTS - 1 );
 	return &con.chars[num];
 }
@@ -895,6 +928,9 @@ void Con_Init( void )
 	Cvar_RegisterVariable( &scr_drawversion );
 	Cvar_RegisterVariable( &con_oldfont );
 	Cvar_RegisterVariable( &con_showcompletion );
+	Cvar_RegisterVariable( &con_truetype );
+	Cvar_RegisterVariable( &con_truetype_size );
+	Cvar_RegisterVariable( &con_truetype_name );
 
 	// init the console buffer
 	con.bufsize = CON_TEXTSIZE;
@@ -2066,8 +2102,10 @@ static void Con_DrawInput( const wrect_t *safe )
 		return;
 
 	int y = safe->bottom - ( con.curFont->charHeight * 2 );
-	CL_DrawCharacter( safe->left + con.curFont->charWidths[' '], y, ']', g_color_table[7], con.curFont, 0 );
-	int x = Field_DrawInputLine( safe->left + con.curFont->charWidths[' ']*2, y, &con.input, 255, true );
+	int start_x = safe->left + con.curFont->charWidths[' '];
+	int prompt_w = CL_DrawCharacter( start_x, y, ']', g_color_table[7], con.curFont, 0 );
+	int input_x = start_x + prompt_w + con.curFont->charWidths[' '];
+	int x = Field_DrawInputLine( input_x, y, &con.input, 255, true );
 
 	// HACKHACK: avoid rendering issues when scroll != 0
 	if( con_showcompletion.value && con.input.scroll == 0 )
@@ -2084,7 +2122,7 @@ static void Con_DrawInput( const wrect_t *safe )
 		if( Q_strlen(con.input_completion.buffer) > len && !Q_strncmp( con.input.buffer, con.input_completion.buffer, len ))
 		{
 			con.input_completion.scroll = len;
-			Field_DrawInputLine( safe->left + con.curFont->charWidths[' ']*2 + x, y, &con.input_completion, 128, false );
+			Field_DrawInputLine( input_x + x, y, &con.input_completion, 128, false );
 		}
 	}
 }
@@ -2381,9 +2419,10 @@ static void Con_DrawSolidConsole( int lines )
 			start = con.curFont->charWidths[' ']; // offset one space at left screen side
 
 			// draw red arrows to show the buffer is backscrolled
-			CL_SetFontColor( con.curFont, g_color_table[1] );
+			if( !con.curFont->ttfont )
+				CL_SetFontColor( con.curFont, g_color_table[1] );
 			for( x = 0; x < con.linewidth; x += 4 )
-				CL_DrawCharacter( safe.left + ( x + 1 ) * start, y, '^', NULL, con.curFont, FONT_DRAW_NOCOLOR );
+				CL_DrawCharacter( safe.left + ( x + 1 ) * start, y, '^', g_color_table[1], con.curFont, con.curFont->ttfont ? 0 : FONT_DRAW_NOCOLOR );
 			y -= con.curFont->charHeight;
 		}
 
@@ -2626,11 +2665,11 @@ void Con_RunConsole( void )
 			con.vislines = con.showlines;
 	}
 
-	if( FBitSet( con_charset.flags|con_fontscale.flags|con_fontnum.flags|cl_charset.flags|con_oldfont.flags, FCVAR_CHANGED ))
+	if( FBitSet( con_charset.flags|con_fontscale.flags|con_fontnum.flags|cl_charset.flags|con_oldfont.flags|con_truetype.flags|con_truetype_size.flags|con_truetype_name.flags, FCVAR_CHANGED ))
 	{
 		if( con_fontscale.value < 1.0f )
 			Cvar_DirectSet( &con_fontscale, "1" );
-		
+
 		// update codepage parameters
 		if( !Q_stricmp( con_charset.string, "cp1251" ))
 		{
@@ -2653,6 +2692,9 @@ void Con_RunConsole( void )
 		ClearBits( con_fontscale.flags, FCVAR_CHANGED );
 		ClearBits( cl_charset.flags,    FCVAR_CHANGED );
 		ClearBits( con_oldfont.flags,   FCVAR_CHANGED );
+		ClearBits( con_truetype.flags,  FCVAR_CHANGED );
+		ClearBits( con_truetype_size.flags, FCVAR_CHANGED );
+		ClearBits( con_truetype_name.flags, FCVAR_CHANGED );
 	}
 }
 

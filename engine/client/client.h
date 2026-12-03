@@ -356,6 +356,7 @@ typedef struct
 	int      type;            // fixed width font or variable
 	convar_t *rendermode;     // user-defined default rendermode
 	qboolean	valid;           // all rectangles are valid
+	void    *ttfont;         // ttfont_t* when truetype is active, NULL otherwise
 } cl_font_t;
 
 typedef struct scissor_state_s
@@ -743,6 +744,9 @@ extern convar_t	cl_trace_stufftext;
 extern convar_t	cl_trace_messages;
 extern convar_t	cl_trace_events;
 extern convar_t	hud_utf8;
+extern convar_t	hud_truetype;
+extern convar_t hud_truetype_size;
+extern convar_t hud_truetype_name;
 extern convar_t	cl_showevents;
 extern convar_t	scr_centertime;
 extern convar_t	scr_viewsize;
@@ -859,15 +863,36 @@ word CL_EventIndex( const char *name );
 void CL_FireEvents( void );
 
 //
+// ttf_main.c
+//
+#define DEFAULT_MENUFONT "Trebuchet MS"
+#define DEFAULT_CONFONT  "Tahoma"
+#define DEFAULT_WEIGHT   500
+
+void TTF_Init( void );
+void TTF_Shutdown( void );
+void *TTF_Create( const char *name, int tall, int weight, int flags, int outlineSize );
+void TTF_Destroy( void *font );
+int TTF_DrawChar( void *font, int x, int y, int ch, int r, int g, int b, int a );
+int TTF_DrawCharScaled( void *font, int x, int y, int ch, float scale, int r, int g, int b, int a );
+int TTF_DrawCharScaledNoColor( void *font, int x, int y, int ch, float scale );
+int TTF_DrawCharEx( void *font, int x, int y, int ch, int charH, int r, int g, int b, int a );
+int TTF_DrawCharScissored( void *font, int x, int y, int ch, int charH, int r, int g, int b, int a, const scissor_state_t *scissor );
+int TTF_GetHeight( void *font );
+int TTF_GetCharWidth( void *font, int ch );
+
+//
 // cl_font.c
 //
 qboolean CL_FixedFont( cl_font_t *font );
 qboolean Con_LoadFixedWidthFont( const char *fontname, cl_font_t *font, float scale, convar_t *rendermode, uint texFlags );
 qboolean Con_LoadVariableWidthFont( const char *fontname, cl_font_t *font, float scale, convar_t *rendermode, uint texFlags );
+qboolean CL_LoadTrueTypeFont( cl_font_t *font, const char *name, const char *fallback, int size, int flags, int outlineSize, convar_t *rendermode, float scale, qboolean updateMetrics );
 void CL_FreeFont( cl_font_t *font );
 void CL_SetFontRendermode( cl_font_t *font );
 void CL_SetFontColor( cl_font_t *font, const rgba_t color );
 int CL_DrawCharacter( float x, float y, int number, const rgba_t color, cl_font_t *font, int flags );
+int CL_DrawCharacterScaled( float x, float y, int number, const rgba_t color, cl_font_t *font, int flags, float scale );
 int CL_DrawString( float x, float y, const char *s, const rgba_t color, cl_font_t *font, int flags );
 void CL_DrawCharacterLen( cl_font_t *font, int number, int *width, int *height );
 void CL_DrawStringLen( cl_font_t *font, const char *s, int *width, int *height, int flags );
@@ -1139,6 +1164,7 @@ extern convar_t con_fontsize;
 int Con_Visible( void );
 qboolean Con_FixedFont( void );
 void Con_VidInit( void );
+void Con_InvalidateFonts( void );
 void Con_Shutdown( void );
 void Con_ToggleConsole_f( void );
 void Con_ClearNotify( void );
@@ -1151,6 +1177,7 @@ void Con_DrawConsole( void );
 void Con_DrawVersion( void );
 int Con_UtfProcessChar( int in );
 int Con_UtfProcessCharForce( int in );
+int Con_ByteToUnicode( byte ch );
 const char *Con_GetEditText( void );
 int Con_UtfMoveLeft( char *str, int pos );
 int Con_UtfMoveRight( char *str, int pos, int length );
