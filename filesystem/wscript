@@ -30,8 +30,6 @@ def configure(conf):
 	if conf.check_cc(fragment=DIRENT_D_TYPE_TEST, msg='Checking for d_type field in struct dirent', mandatory=False):
 		conf.define('HAVE_DIRENT_D_TYPE', 1)
 
-	if conf.env.STATIC_LINKING:
-		conf.define('XASH_STATIC', 1)
 
 def build(bld):
 	bld(name = 'filesystem_includes', export_includes = '.')
