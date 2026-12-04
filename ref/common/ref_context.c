@@ -18,8 +18,8 @@ GNU General Public License for more details.
 
 DEFINE_ENGINE_SHARED_CVAR_LIST()
 
-ref_api_t      gEngfuncs;
-ref_globals_t *gpGlobals;
+ref_api_t      ref_gEngfuncs;
+ref_globals_t *ref_gpGlobals;
 ref_client_t  *gp_cl;
 ref_host_t    *gp_host;
 struct movevars_s *gp_movevars;
