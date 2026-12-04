@@ -138,10 +138,6 @@ def configure(conf):
 
 	if not conf.env.DEST_OS in ['win32', 'android']:
 		conf.check_pthreads(mode='c')
-
-	if conf.env.DEST_OS == 'wii':
-		# Still disable keyboard calls
-		conf.env.append_unique('CXXFLAGS', ['-Wl,--wrap=KEYBOARD_GetEvent'])
 	
 	for i in get_frameworks(conf.env):
 		conf.check(features='c cprogram', framework=i, uselib_store=i, msg='Checking for %s framework' % i)

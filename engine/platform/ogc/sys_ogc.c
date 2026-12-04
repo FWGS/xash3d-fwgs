@@ -36,9 +36,14 @@ GNU General Public License for more details.
 #include <netinet/in.h>
 
 #define BASE_PATH "/xash3d"
+#define MAIN_STACK_SIZE 512
 
 // Let MEM2 handle the heap
 u32 MALLOC_MEM2 = 1;
+
+// increase the size of the stack so we don't overflow it
+static unsigned char s_mainStack[MAIN_STACK_SIZE * 1024] __attribute__((aligned(8)));
+void *__ppc_main_sp = &s_mainStack[sizeof(s_mainStack)];
 
 void Platform_ShellExecute( const char *path, const char *parms )
 {
@@ -49,11 +54,9 @@ void OGC_Init( void )
 {
 	WPAD_Init( );
 
-	// Needs to be enabled to disable it
-	KEYBOARD_Init(NULL);
-	KEYBOARD_Deinit();
-
+	KEYBOARD_Init( NULL );
 	MOUSE_Init( );
+
 	printf( "%s\n", __func__ );
 }
 
