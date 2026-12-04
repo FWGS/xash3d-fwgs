@@ -1338,11 +1338,7 @@ static void GL_RemoveCommands( void )
 R_Init
 ===============
 */
-#if XASH_STATIC
 qboolean REF_R_Init( void )
-#else
-qboolean R_Init( void )
-#endif
 {
 	if( glw_state.initialized )
 		return true;
@@ -1391,11 +1387,7 @@ qboolean R_Init( void )
 R_Shutdown
 ===============
 */
-#if XASH_STATIC
 void REF_R_Shutdown( void )
-#else
-void R_Shutdown( void )
-#endif
 {
 	if( !glw_state.initialized )
 		return;

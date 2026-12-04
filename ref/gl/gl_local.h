@@ -517,13 +517,8 @@ qboolean R_UploadRipples( texture_t *image );
 //
 // renderer exports
 //
-#if XASH_STATIC
 qboolean REF_R_Init( void );
 void REF_R_Shutdown( void );
-#else
-qboolean R_Init( void );
-void R_Shutdown( void );
-#endif
 void GL_SetupAttributes( int safegl );
 void GL_OnContextCreated( void );
 void GL_InitExtensions( void );
