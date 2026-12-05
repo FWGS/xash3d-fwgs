@@ -34,6 +34,7 @@ void SDLash_FreeCursors( void );
 // joy_sdl.c
 //
 void SDLash_HandleGameControllerEvent( SDL_Event *ev );
+qboolean SDLash_GamepadVibrate( float time, int low_freq, int high_freq );
 
 //
 // sensor_sdl2.c
