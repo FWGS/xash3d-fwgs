@@ -39,6 +39,22 @@ static inline int ogc_net_gethostname( char *name, size_t len )
 	return 0;
 }
 
+static qboolean NET_GetHostByName( const char *hostname, int family, struct sockaddr_storage *addr )
+{
+	struct hostent *h;
+
+	if( family == AF_INET6 )
+		return false;
+
+	if(!( h = net_gethostbyname( hostname )))
+		return false;
+
+	((struct sockaddr_in *)addr)->sin_family = AF_INET;
+	((struct sockaddr_in *)addr)->sin_addr = *(struct in_addr *)h->h_addr_list[0];
+
+	return true;
+}
+
 //net_socket is already defined
 static inline int ogc_net_socket( int d, int t, int p )
 {

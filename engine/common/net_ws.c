@@ -260,9 +260,9 @@ void NET_SockadrToNetadr( const struct sockaddr_storage *s, netadr_t *a )
 NET_GetHostByName
 ============
 */
+#if !XASH_OGC // use platform's net_gethostbyname
 static qboolean NET_GetHostByName( const char *hostname, int family, struct sockaddr_storage *addr )
 {
-#if !XASH_OGC
 	struct addrinfo *ai = NULL, *cur;
 	qboolean ret = false;
 
@@ -293,21 +293,8 @@ static qboolean NET_GetHostByName( const char *hostname, int family, struct sock
 	}
 
 	return ret;
-#else
-	struct hostent *h;
-
-	if( family == AF_INET6 )
-		return false;
-
-	if(!( h = net_gethostbyname( hostname )))
-		return false;
-
-	((struct sockaddr_in *)addr)->sin_family = AF_INET;
-	((struct sockaddr_in *)addr)->sin_addr = *(struct in_addr *)h->h_addr_list[0];
-
-	return true;
-#endif
 }
+#endif
 
 static void NET_ResolveThread( void );
 
