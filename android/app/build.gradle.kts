@@ -137,8 +137,6 @@ dependencies {
 	implementation(libs.preference.ktx)
 	implementation(libs.recyclerview)
 	implementation(libs.swiperefreshlayout)
-
-	implementation(libs.acra.http)
 }
 
 fun getBuildNum(): Int {
