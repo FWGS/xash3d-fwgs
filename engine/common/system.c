@@ -620,6 +620,8 @@ qboolean Sys_NewInstance( const char *gamedir, const char *finalmsg )
 	Host_ShutdownWithReason( finalmsg );
 	envSetNextLoad( exe, newargs );
 	exit( 0 );
+#elif XASH_OGC
+	Host_ShutdownWithReason( finalmsg );
 #else
 	char *exe = NULL;
 	// don't use engine allocation utils here
