@@ -1,10 +1,12 @@
 package su.xash.engine.model
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import su.xash.engine.util.TGAReader
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.util.Scanner
 
 
@@ -30,6 +32,16 @@ object BackgroundBitmap {
 		val dir = File(File(file, "resource"), "background")
 
 		return File(dir, "${BACKGROUND_WIDTH}_${row + 1}_${'a' + column}_loading.tga")
+	}
+
+	private fun defaultTiles(file: File): List<File> {
+		return (0 until BACKGROUND_ROWS).flatMap { i ->
+			(0 until BACKGROUND_COLUMNS).map { j -> defaultTile(file, i, j) }
+		}
+	}
+
+	private fun splashFile(file: File): File {
+		return File(File(File(file, "gfx"), "shell"), "splash.bmp")
 	}
 
 	private fun parseLayout(file: File, bgLayout: File): Layout {
@@ -67,9 +79,7 @@ object BackgroundBitmap {
 	fun getBackgroundSignature(file: File): String {
 		val bgLayout = findLayoutFile(file)
 		val sources = if (bgLayout == null) {
-			(0 until BACKGROUND_ROWS).flatMap { i ->
-				(0 until BACKGROUND_COLUMNS).map { j -> defaultTile(file, i, j) }
-			}
+			defaultTiles(file) + splashFile(file)
 		} else {
 			listOf(bgLayout) + parseLayout(file, bgLayout).tiles.map { it.file }
 		}
@@ -83,6 +93,11 @@ object BackgroundBitmap {
 		val bgLayout = findLayoutFile(file)
 
 		if (bgLayout == null) {
+			val splash = splashFile(file)
+
+			if (splash.isFile && !defaultTiles(file).all { it.isFile })
+				return BitmapFactory.decodeFile(splash.path) ?: throw IOException("Cannot decode $splash")
+
 			val bitmap =
 				Bitmap.createBitmap(BACKGROUND_WIDTH, BACKGROUND_HEIGHT, Bitmap.Config.ARGB_8888)
 			val canvas = Canvas(bitmap)
