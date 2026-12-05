@@ -21,8 +21,8 @@ GNU General Public License for more details.
 #include "eiface.h"
 #include "physint.h"	// physics interface
 #include "mod_local.h"
+#include "pmove.h"
 #include "pm_defs.h"
-#include "pm_movevars.h"
 #include "entity_state.h"
 #include "protocol.h"
 #include "netchan.h"
@@ -47,22 +47,15 @@ extern int SV_UPDATE_BACKUP;
 #define MAP_HAS_LANDMARK    BIT( 2 )
 #define MAP_INVALID_VERSION BIT( 3 )
 
-#define SV_SPAWN_TIME	0.1
+#define SV_SPAWN_TIME    0.1
+#define SV_SPAWN_TIME_MP 0.8
 
 // group flags
 #define GROUP_OP_AND	0
 #define GROUP_OP_NAND	1
 
-#ifdef NDEBUG
-#define SV_IsValidEdict( e )	( e && !e->free )
-#else
 #define SV_IsValidEdict( e )	SV_CheckEdict( e, __FILE__, __LINE__ )
-#endif
 #define NUM_FOR_EDICT(e)	((int)((edict_t *)(e) - svgame.edicts))
-#define EDICT_NUM( num )	SV_EdictNum( num )
-#define STRING( offset )	SV_GetString( offset )
-#define ALLOC_STRING(str)	SV_AllocString( str )
-#define MAKE_STRING(str)	SV_MakeString( str )
 
 #define MAX_PUSHED_ENTS	256
 #define MAX_VIEWENTS	128
@@ -81,6 +74,11 @@ extern int SV_UPDATE_BACKUP;
 #define FCL_HLTV_PROXY	BIT( 8 )	// this is a proxy for a HLTV client (spectator)
 #define FCL_SEND_RESOURCES	BIT( 9 )
 #define FCL_FORCE_UNMODIFIED	BIT( 10 )
+#define FCL_EXPECT_RESOURCELIST	BIT( 11 )	// engine sent svc_resourcerequest, expect one clc_resourcelist in response
+#define FCL_HOLD_FIRST_DATAGRAM	BIT( 12 )	// don't send the first datagram until the reliable stream is idle
+
+// engine handled spawnflags
+#define SF_NOT_DEATHMATCH	BIT( 11 )	// special bit to remove entity in deathmatch, Quake leftover
 
 typedef enum
 {
@@ -104,6 +102,15 @@ typedef enum
 	us_processing,
 	us_complete,
 } cl_upload_t;
+
+typedef enum
+{
+	SV_RATELIMIT_QUERY = 0, // info, ping, players and rules replies
+	SV_RATELIMIT_CHALLENGE, // challenge requests and bandwidth tests
+	SV_RATELIMIT_CONNECT,   // connect requests that passed the challenge
+	SV_RATELIMIT_RCON,      // failed rcon attempts
+	SV_RATELIMIT_COUNT
+} sv_ratelimit_t;
 
 // instanced baselines container
 typedef struct
@@ -133,7 +140,7 @@ typedef struct server_s
 	struct sv_client_s	*current_client;	// current client who network message sending on
 
 	int		hostflags;	// misc server flags: predicting etc
-	CRC32_t		worldmapCRC;	// check crc for catch cheater maps
+	uint32_t worldmapCRC;	// check crc for catch cheater maps
 	int		progsCRC;		// this is used with feature ENGINE_QUAKE_COMPATIBLE
 
 	char		name[MAX_QPATH];	// map name
@@ -233,7 +240,7 @@ typedef struct sv_client_s
 	double next_messagetime;   // time when we should send next world state update
 	double next_checkpingtime; // time to send all players pings to client
 	double next_sendinfotime;  // time to send info about all players
-	double cl_updaterate;      // client requested updaterate
+	double next_messageinterval; // update rate, clamped
 	double timebase;           // client timebase
 	double connection_started;
 
@@ -249,7 +256,7 @@ typedef struct sv_client_s
 	float  latency;
 
 	int     ignored_ents; // if visibility list is full we should know how many entities will be ignored
-	edict_t *edict;       // EDICT_NUM(clientnum+1)
+	edict_t *edict;       // SV_EdictNum(clientnum+1)
 	edict_t *pViewEntity; // svc_setview member
 	edict_t *viewentity[MAX_VIEWENTS]; // list of portal cameras in player PVS
 	int     num_viewents; // num of portal cameras that can merge PVS
@@ -260,6 +267,7 @@ typedef struct sv_client_s
 	double userinfo_penalty;
 
 	double overflow_warn_time;
+	double resourcelist_next_changetime;
 
 	client_frame_t *frames; // updates can be delta'd from here
 	event_state_t  events;  // delta-updated events cycle
@@ -367,7 +375,7 @@ typedef struct
 	entity_state_t	*baselines;		// [GI->max_edicts]
 	entity_state_t	*static_entities;		// [MAX_STATIC_ENTITIES];
 
-	uint32_t  challenge_salt[16]; // pregenerated random numbers for generating challenged based on IP's MD5 address
+	uint32_t  challenge_salt[4]; // 128-bit SipHash key for address challenges and rate-limit buckets
 
 	sizebuf_t testpacket;         // pregenerataed testpacket, only needs CRC32 patching
 	byte      *testpacket_buf;    // check for NULL if testpacket is available
@@ -414,6 +422,7 @@ extern convar_t		sv_wateralpha;
 extern convar_t		sv_wateramp;
 extern convar_t		sv_voiceenable;
 extern convar_t		sv_voicequality;
+extern convar_t		sv_voice_singleplayer;
 extern convar_t		sv_maxvelocity;
 extern convar_t		sv_stepsize;
 extern convar_t		sv_skyname;
@@ -426,6 +435,7 @@ extern convar_t		sv_skyvec_z;
 extern convar_t		sv_consistency;
 extern convar_t		sv_password;
 extern convar_t		sv_uploadmax;
+extern convar_t		sv_upload_penalty_time;
 extern convar_t		sv_trace_messages;
 extern convar_t		sv_enttools_enable;
 extern convar_t		sv_enttools_maxfire;
@@ -455,6 +465,8 @@ extern convar_t		sv_allow_autoaim;
 extern convar_t		sv_aim;
 extern convar_t		sv_allow_testpacket;
 extern convar_t		sv_expose_player_list;
+extern convar_t		sv_query_rate_limit;
+extern convar_t sv_connect_max_per_ip;
 
 //===========================================================
 //
@@ -471,6 +483,7 @@ int SV_GenericIndex( const char *name );
 void SV_InitOperatorCommands( void );
 void SV_KillOperatorCommands( void );
 void SV_RemoteCommand( netadr_t from, sizebuf_t *msg );
+qboolean SV_RateLimited( netadr_t from, sv_ratelimit_t kind );
 void SV_SendResource( resource_t *pResource, sizebuf_t *msg );
 void SV_AddToMaster( netadr_t from, sizebuf_t *msg );
 qboolean SV_ProcessUserAgent( netadr_t from, const char *useragent );
@@ -478,7 +491,7 @@ qboolean SV_ProcessUserAgent( netadr_t from, const char *useragent );
 //
 // sv_init.c
 //
-qboolean SV_InitGame( void );
+qboolean SV_InitGame( qboolean silent );
 void SV_ActivateServer( int runPhysics );
 qboolean SV_SpawnServer( const char *server, const char *startspot, qboolean background );
 void SV_DeactivateServer( void );
@@ -528,7 +541,6 @@ void SV_ClientPrintf( sv_client_t *cl, const char *fmt, ... ) FORMAT_CHECK( 2 );
 //
 // sv_client.c
 //
-void SV_RefreshUserinfo( void );
 void SV_TogglePause( const char *msg );
 qboolean SV_ShouldUpdatePing( sv_client_t *cl );
 const char *SV_GetClientIDString( sv_client_t *cl );
@@ -547,10 +559,13 @@ void SV_UpdateServerInfo( void );
 void SV_EndRedirect( host_redirect_t *rd );
 void SV_RejectConnection( netadr_t from, const char *fmt, ... ) FORMAT_CHECK( 2 );
 void SV_GetPlayerCount( int *clients, int *bots );
+int SV_GetUserIDCount( void );
+int SV_CreateChallenge( netadr_t from, qboolean *error );
+qboolean SV_ValidateChallenge( netadr_t from, int challenge );
 
 static inline qboolean SV_HavePassword( void )
 {
-	if( COM_CheckStringEmpty( sv_password.string ) && Q_stricmp( sv_password.string, "none" ))
+	if( !COM_StringEmpty( sv_password.string ) && Q_stricmp( sv_password.string, "none" ))
 		return true;
 
 	return false;
@@ -606,7 +621,6 @@ void SV_FreeEdict( edict_t *pEdict );
 void SV_InitEdict( edict_t *pEdict );
 const char *SV_ClassName( const edict_t *e );
 void SV_CopyTraceToGlobal( trace_t *trace );
-qboolean SV_CheckEdict( const edict_t *e, const char *file, const int line );
 void SV_SetMinMaxSize( edict_t *e, const float *min, const float *max, qboolean relink );
 void SV_PlaybackEventFull( int flags, const edict_t *pInvoker, word eventindex, float delay, float *origin,
 	float *angles, float fparam1, float fparam2, int iparam1, int iparam2, int bparam1, int bparam2 );
@@ -638,6 +652,20 @@ void SV_SetModel( edict_t *ent, const char *name );
 int pfnDecalIndex( const char *m );
 void SV_CreateDecal( sizebuf_t *msg, const float *origin, int decalIndex, int entityIndex, int modelIndex, int flags, float scale );
 qboolean SV_RestoreCustomDecal( struct decallist_s *entry, edict_t *pEdict, qboolean adjacent );
+
+static inline qboolean SV_CheckEdict( const edict_t *e, const char *file, const int line )
+{
+	if( !e )
+		return false; // may be NULL
+
+	int n = ((int)((edict_t *)(e) - svgame.edicts));
+
+	if(( n >= 0 ) && ( n < GI->max_edicts ))
+		return !e->free;
+
+	Con_Printf( "bad entity %i (called at %s:%i)\n", n, file, line );
+	return false;
+}
 
 static inline edict_t *SV_EdictNum( int n )
 {
@@ -693,6 +721,25 @@ int SV_LightForEntity( edict_t *pEdict );
 //
 // sv_query.c
 //
-void SV_SourceQuery_HandleConnnectionlessPacket( const char *c, netadr_t from );
+void SV_SourceQuery_HandleConnnectionlessPacket( const char *c, netadr_t from, sizebuf_t *msg );
+
+static inline qboolean SV_CheckGroupOp( int op, int groupinfo, int mask )
+{
+	if( op == GROUP_OP_AND && !FBitSet( groupinfo, mask ))
+		return false;
+
+	if( op == GROUP_OP_NAND && FBitSet( groupinfo, mask ))
+		return false;
+
+	return true;
+}
+
+static inline qboolean SV_CheckGroupTrace( const edict_t *e1, const edict_t *e2 )
+{
+	if( e1->v.groupinfo && e2->v.groupinfo )
+		return SV_CheckGroupOp( svs.groupop, e1->v.groupinfo, e2->v.groupinfo );
+
+	return true;
+}
 
 #endif//SERVER_H

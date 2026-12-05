@@ -3,6 +3,7 @@
 *.so
 *.a
 *.framework
+*.xcframework
 
 # Other
 *.save
@@ -318,6 +319,12 @@ build-*
 *.includes
 *.files
 
+# ios
+ios/cl_dlls/*
+ios/dlls/*
+ios/*.framework
+scripts/ios/mod-build
+
 # Waf
 build_current
 *waf-*/
@@ -339,6 +346,7 @@ __pycache__
 .history/*
 .cache/*
 enc_temp_folder/
+Taskfile.yml
 
 # KDevelop4
 *.kdev4
@@ -353,4 +361,18 @@ cmake-build-*
 # some Android-specific build stuff
 3rdparty/SDL
 3rdparty/hlsdk-portable
+3rdparty/ffmpeg
 !scripts/build-ninja.py
+
+# slop
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.claude/
+.gemini/
+.cursor*
+.windsurf*
+.aider*
+.continue/
+.codeium/
+.github/copilot-instructions.md

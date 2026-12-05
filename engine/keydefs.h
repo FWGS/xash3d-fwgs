@@ -84,6 +84,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define K_JOY3 205
 #define K_JOY4 206
 
+#define K_LTRIGGER K_JOY1
+#define K_RTRIGGER K_JOY2
+
 //
 // aux keys are for multi-buttoned joysticks to generate so they can use
 // the normal binding process
@@ -149,6 +152,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define K_PADDLE3_BUTTON K_AUX23
 #define K_PADDLE4_BUTTON K_AUX24
 #define K_TOUCHPAD       K_AUX25
+#define K_MISC2_BUTTON   K_AUX26
 
 //
 // mouse buttons generate virtual keys
@@ -162,3 +166,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define K_MOUSE5     245
 
 #define K_PAUSE 255
+
+//
+// 9 more keys for international keyboards, as defined by SDL2
+//
+#define K_INTERNATIONAL 256

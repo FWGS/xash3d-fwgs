@@ -20,7 +20,6 @@ GNU General Public License for more details.
 #include "triangleapi.h"
 #include "studio.h"
 #include "pm_local.h"
-#include "pmtrace.h"
 
 #define EVENT_CLIENT	5000	// less than this value it's a server-side studio events
 #define MAX_LOCALLIGHTS	4
@@ -123,20 +122,21 @@ typedef struct
 // studio-related cvars
 CVAR_DEFINE_AUTO( r_studio_sort_textures, "0", FCVAR_GLCONFIG, "change draw order for additive meshes" );
 CVAR_DEFINE_AUTO( r_studio_drawelements, "1", FCVAR_GLCONFIG, "use glDrawElements for studiomodels" );
+CVAR_DEFINE_AUTO( r_studio_builtin_renderer, "0", 0, "use built-in studio model renderer instead of the one provided by client library (debugging)" );
 static cvar_t			*cl_righthand = NULL;
 
 static r_studio_interface_t	*pStudioDraw;
 static studio_draw_state_t	g_studio;		// global studio state
 
 // global variables
-static qboolean		m_fDoRemap;
-mstudiomodel_t		*m_pSubModel;
-mstudiobodyparts_t		*m_pBodyPart;
-player_info_t		*m_pPlayerInfo;
-studiohdr_t		*m_pStudioHeader;
-float			m_flGaitMovement;
-int			g_nTopColor, g_nBottomColor;	// remap colors
-int			g_nFaceFlags, g_nForceFaceFlags;
+static qboolean m_fDoRemap;
+static mstudiomodel_t *m_pSubModel;
+static mstudiobodyparts_t *m_pBodyPart;
+static player_info_t *m_pPlayerInfo;
+static studiohdr_t *m_pStudioHeader;
+static float m_flGaitMovement;
+static int g_nTopColor, g_nBottomColor;	// remap colors
+static int g_nFaceFlags, g_nForceFaceFlags;
 
 /*
 ====================
@@ -168,7 +168,7 @@ init current time for a given model
 */
 static void R_StudioSetupTimings( void )
 {
-	if( RI.drawWorld )
+	if( FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))
 	{
 		// synchronize with server time
 		g_studio.time = gp_cl->time;
@@ -209,17 +209,14 @@ Compute a full bounding box for current sequence
 */
 static qboolean R_StudioComputeBBox( vec3_t bbox[8] )
 {
-	vec3_t		studio_mins, studio_maxs;
-	vec3_t		mins, maxs, p1, p2;
 	cl_entity_t	*e = RI.currententity;
-	mstudioseqdesc_t	*pseqdesc;
-	int		i;
 
 	if( !m_pStudioHeader )
 		return false;
 
+	vec3_t mins, maxs;
 	// check if we have valid mins\maxs
-	if( !VectorCompare( vec3_origin, RI.currentmodel->mins ))
+	if( !VectorIsNull( RI.currentmodel->mins ) && !VectorIsNull( RI.currentmodel->maxs ))
 	{
 		// clipping bounding box
 		VectorCopy( RI.currentmodel->mins, mins );
@@ -234,16 +231,18 @@ static qboolean R_StudioComputeBBox( vec3_t bbox[8] )
 	if( e->curstate.sequence < 0 || e->curstate.sequence >= m_pStudioHeader->numseq )
 		e->curstate.sequence = 0;
 
-	pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + e->curstate.sequence;
+	mstudioseqdesc_t *pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + e->curstate.sequence;
 
 	// add sequence box to the model box
 	AddPointToBounds( pseqdesc->bbmin, mins, maxs );
 	AddPointToBounds( pseqdesc->bbmax, mins, maxs );
+	vec3_t studio_mins, studio_maxs;
 	ClearBounds( studio_mins, studio_maxs );
 
 	// compute a full bounding box
-	for( i = 0; i < 8; i++ )
+	for( int i = 0; i < 8; i++ )
 	{
+		vec3_t p1, p2;
   		p1[0] = ( i & 1 ) ? mins[0] : maxs[0];
   		p1[1] = ( i & 2 ) ? mins[1] : maxs[1];
   		p1[2] = ( i & 4 ) ? mins[2] : maxs[2];
@@ -260,11 +259,9 @@ static qboolean R_StudioComputeBBox( vec3_t bbox[8] )
 
 static void R_StudioComputeSkinMatrix( mstudioboneweight_t *boneweights, matrix3x4 result )
 {
-	float	flWeight0, flWeight1, flWeight2, flWeight3;
-	int	i, numbones = 0;
-	float	flTotal;
+	int	numbones = 0;
 
-	for( i = 0; i < MAXSTUDIOBONEWEIGHTS; i++ )
+	for( int i = 0; i < MAXSTUDIOBONEWEIGHTS; i++ )
 	{
 		if( boneweights->bone[i] != -1 )
 			numbones++;
@@ -276,11 +273,11 @@ static void R_StudioComputeSkinMatrix( mstudioboneweight_t *boneweights, matrix3
 		vec4_t *boneMat1 = (vec4_t *)g_studio.worldtransform[boneweights->bone[1]];
 		vec4_t *boneMat2 = (vec4_t *)g_studio.worldtransform[boneweights->bone[2]];
 		vec4_t *boneMat3 = (vec4_t *)g_studio.worldtransform[boneweights->bone[3]];
-		flWeight0 = boneweights->weight[0] / 255.0f;
-		flWeight1 = boneweights->weight[1] / 255.0f;
-		flWeight2 = boneweights->weight[2] / 255.0f;
-		flWeight3 = boneweights->weight[3] / 255.0f;
-		flTotal = flWeight0 + flWeight1 + flWeight2 + flWeight3;
+		float flWeight0 = boneweights->weight[0] / 255.0f;
+		float flWeight1 = boneweights->weight[1] / 255.0f;
+		float flWeight2 = boneweights->weight[2] / 255.0f;
+		float flWeight3 = boneweights->weight[3] / 255.0f;
+		float flTotal = flWeight0 + flWeight1 + flWeight2 + flWeight3;
 
 		if( flTotal < 1.0f ) flWeight0 += 1.0f - flTotal;	// compensate rounding error
 
@@ -302,10 +299,10 @@ static void R_StudioComputeSkinMatrix( mstudioboneweight_t *boneweights, matrix3
 		vec4_t *boneMat0 = (vec4_t *)g_studio.worldtransform[boneweights->bone[0]];
 		vec4_t *boneMat1 = (vec4_t *)g_studio.worldtransform[boneweights->bone[1]];
 		vec4_t *boneMat2 = (vec4_t *)g_studio.worldtransform[boneweights->bone[2]];
-		flWeight0 = boneweights->weight[0] / 255.0f;
-		flWeight1 = boneweights->weight[1] / 255.0f;
-		flWeight2 = boneweights->weight[2] / 255.0f;
-		flTotal = flWeight0 + flWeight1 + flWeight2;
+		float flWeight0 = boneweights->weight[0] / 255.0f;
+		float flWeight1 = boneweights->weight[1] / 255.0f;
+		float flWeight2 = boneweights->weight[2] / 255.0f;
+		float flTotal = flWeight0 + flWeight1 + flWeight2;
 
 		if( flTotal < 1.0f ) flWeight0 += 1.0f - flTotal;	// compensate rounding error
 
@@ -326,9 +323,9 @@ static void R_StudioComputeSkinMatrix( mstudioboneweight_t *boneweights, matrix3
 	{
 		vec4_t *boneMat0 = (vec4_t *)g_studio.worldtransform[boneweights->bone[0]];
 		vec4_t *boneMat1 = (vec4_t *)g_studio.worldtransform[boneweights->bone[1]];
-		flWeight0 = boneweights->weight[0] / 255.0f;
-		flWeight1 = boneweights->weight[1] / 255.0f;
-		flTotal = flWeight0 + flWeight1;
+		float flWeight0 = boneweights->weight[0] / 255.0f;
+		float flWeight1 = boneweights->weight[1] / 255.0f;
+		float flTotal = flWeight0 + flWeight1;
 
 		if( flTotal < 1.0f ) flWeight0 += 1.0f - flTotal;	// compensate rounding error
 
@@ -370,21 +367,10 @@ pfnPlayerInfo
 */
 player_info_t *pfnPlayerInfo( int index )
 {
-	if( !RI.drawWorld )
+	if( !FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))
 		index = -1;
 
 	return gEngfuncs.pfnPlayerInfo( index );
-}
-
-/*
-===============
-pfnMod_ForName
-
-===============
-*/
-static model_t *pfnMod_ForName( const char *model, int crash )
-{
-	return gEngfuncs.Mod_ForName( model, crash, false );
 }
 
 /*
@@ -395,21 +381,10 @@ pfnGetPlayerState
 */
 static entity_state_t *R_StudioGetPlayerState( int index )
 {
-	if( !RI.drawWorld )
+	if( !FBitSet( RI.rvp.flags, RF_DRAW_WORLD ) && RI.currententity )
 		return &RI.currententity->curstate;
 
 	return gEngfuncs.pfnGetPlayerState( index );
-}
-
-/*
-===============
-pfnGetViewEntity
-
-===============
-*/
-static cl_entity_t *pfnGetViewEntity( void )
-{
-	return tr.viewent;
 }
 
 /*
@@ -433,21 +408,10 @@ pfnGetViewInfo
 */
 static void pfnGetViewInfo( float *origin, float *upv, float *rightv, float *forwardv )
 {
-	if( origin ) VectorCopy( RI.vieworg, origin );
+	if( origin ) VectorCopy( RI.rvp.vieworigin, origin );
 	if( forwardv ) VectorCopy( RI.vforward, forwardv );
 	if( rightv ) VectorCopy( RI.vright, rightv );
 	if( upv ) VectorCopy( RI.vup, upv );
-}
-
-/*
-===============
-R_GetChromeSprite
-
-===============
-*/
-static model_t *R_GetChromeSprite( void )
-{
-	return gEngfuncs.GetDefaultSprite( REF_CHROME_SPRITE );
 }
 
 /*
@@ -460,18 +424,6 @@ static void pfnGetModelCounters( int **s, int **a )
 {
 	*s = &g_studio.framecount;
 	*a = &r_stats.c_studio_models_drawn;
-}
-
-/*
-===============
-pfnGetAliasScale
-
-===============
-*/
-static void pfnGetAliasScale( float *x, float *y )
-{
-	if( x ) *x = 1.0f;
-	if( y ) *y = 1.0f;
 }
 
 /*
@@ -494,17 +446,6 @@ pfnStudioGetLightTransform
 static float ****pfnStudioGetLightTransform( void )
 {
 	return (float ****)g_studio.lighttransform;
-}
-
-/*
-===============
-pfnStudioGetAliasTransform
-
-===============
-*/
-static float ***pfnStudioGetAliasTransform( void )
-{
-	return NULL;
 }
 
 /*
@@ -570,7 +511,6 @@ void R_StudioLerpMovement( cl_entity_t *e, double time, vec3_t origin, vec3_t an
 	if( !VectorCompareEpsilon( e->curstate.angles, e->latched.prevangles, ON_EPSILON ))
 	{
 		vec4_t	q, q1, q2;
-
 		AngleQuaternion( e->curstate.angles, q1, false );
 		AngleQuaternion( e->latched.prevangles, q2, false );
 		QuaternionSlerp( q2, q1, f, q );
@@ -587,10 +527,8 @@ StudioSetUpTransform
 */
 static void R_StudioSetUpTransform( cl_entity_t *e )
 {
-	vec3_t	origin, angles;
-
-	VectorCopy( e->origin, origin );
-	VectorCopy( e->angles, angles );
+	vec3_t origin = Vec3( e->origin );
+	vec3_t angles = Vec3( e->angles );
 
 	// interpolate monsters position (moved into UpdateEntityFields by user request)
 	if( e->curstate.movetype == MOVETYPE_STEP && !FBitSet( gp_host->features, ENGINE_COMPUTE_STUDIO_LERP ))
@@ -691,19 +629,16 @@ static void R_StudioFxTransform( cl_entity_t *ent, matrix3x4 transform )
 		}
 		else if( !gEngfuncs.COM_RandomLong( 0, 49 ))
 		{
-			float	offset;
 			int	axis = gEngfuncs.COM_RandomLong( 0, 1 );
 
 			if( axis == 1 ) axis = 2; // choose between x & z
-			offset = gEngfuncs.COM_RandomFloat( -10.0f, 10.0f );
+			float offset = gEngfuncs.COM_RandomFloat( -10.0f, 10.0f );
 			transform[gEngfuncs.COM_RandomLong( 0, 2 )][3] += offset;
 		}
 		break;
 	case kRenderFxExplode:
 		{
-			float	scale;
-
-			scale = 1.0f + ( g_studio.time - ent->curstate.animtime ) * 10.0f;
+			float scale = 1.0f + ( g_studio.time - ent->curstate.animtime ) * 10.0f;
 			if( scale > 2.0f ) scale = 2.0f; // don't blow up more than 200%
 
 			transform[0][1] *= scale;
@@ -722,15 +657,12 @@ StudioCalcBoneAdj
 */
 static void R_StudioCalcBoneAdj( float dadt, float *adj, const byte *pcontroller1, const byte *pcontroller2, byte mouthopen )
 {
-	mstudiobonecontroller_t	*pbonecontroller;
-	float			value = 0.0f;
-	int			i, j;
+	mstudiobonecontroller_t	*pbonecontroller = (mstudiobonecontroller_t *)((byte *)m_pStudioHeader + m_pStudioHeader->bonecontrollerindex);
 
-	pbonecontroller = (mstudiobonecontroller_t *)((byte *)m_pStudioHeader + m_pStudioHeader->bonecontrollerindex);
-
-	for( j = 0; j < m_pStudioHeader->numbonecontrollers; j++ )
+	for( int j = 0; j < m_pStudioHeader->numbonecontrollers; j++ )
 	{
-		i = pbonecontroller[j].index;
+		float value = 0.0f;
+		int i = pbonecontroller[j].index;
 
 		if( i == STUDIO_MOUTH )
 		{
@@ -787,10 +719,7 @@ StudioCalcRotations
 */
 static void R_StudioCalcRotations( cl_entity_t *e, float pos[][3], vec4_t *q, mstudioseqdesc_t *pseqdesc, mstudioanim_t *panim, float f )
 {
-	int		i, frame;
-	float		adj[MAXSTUDIOCONTROLLERS];
-	float		s, dadt;
-	mstudiobone_t	*pbone;
+	float adj[MAXSTUDIOCONTROLLERS];
 
 	// bah, fix this bug with changing sequences too fast
 	if( f > pseqdesc->numframes - 1 )
@@ -805,17 +734,16 @@ static void R_StudioCalcRotations( cl_entity_t *e, float pos[][3], vec4_t *q, ms
 		f = -0.01f;
 	}
 
-	frame = (int)f;
-
-	dadt = R_StudioEstimateInterpolant( e );
-	s = (f - frame);
+	int frame = (int)f;
+	float dadt = R_StudioEstimateInterpolant( e );
+	float s = (f - frame);
 
 	// add in programtic controllers
-	pbone = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
+	mstudiobone_t *pbone = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
 
 	R_StudioCalcBoneAdj( dadt, adj, e->curstate.controller, e->latched.prevcontroller, e->mouth.mouthopen );
 
-	for( i = 0; i < m_pStudioHeader->numbones; i++, pbone++, panim++ )
+	for( int i = 0; i < m_pStudioHeader->numbones; i++, pbone++, panim++ )
 		R_StudioCalcBones( frame, s, pbone, panim, adj, pos[i], q[i] );
 
 	if( pseqdesc->motiontype & STUDIO_X ) pos[pseqdesc->motionbone][0] = 0.0f;
@@ -831,28 +759,22 @@ StudioMergeBones
 */
 static void R_StudioMergeBones( cl_entity_t *e, model_t *m_pSubModel )
 {
-	int		i, j;
-	mstudiobone_t	*pbones;
-	mstudioseqdesc_t	*pseqdesc;
-	mstudioanim_t	*panim;
-	matrix3x4		bonematrix;
 	static vec4_t	q[MAXSTUDIOBONES];
 	static float	pos[MAXSTUDIOBONES][3];
-	float		f;
 
 	if( e->curstate.sequence >=  m_pStudioHeader->numseq )
 		e->curstate.sequence = 0;
 
-	pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + e->curstate.sequence;
+	mstudioseqdesc_t *pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + e->curstate.sequence;
+	float f = R_StudioEstimateFrame( e, pseqdesc, g_studio.time );
 
-	f = R_StudioEstimateFrame( e, pseqdesc, g_studio.time );
-
-	panim = gEngfuncs.R_StudioGetAnim( m_pStudioHeader, m_pSubModel, pseqdesc );
+	mstudioanim_t *panim = gEngfuncs.R_StudioGetAnim( m_pStudioHeader, m_pSubModel, pseqdesc );
 	R_StudioCalcRotations( e, pos, q, pseqdesc, panim, f );
-	pbones = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
+	mstudiobone_t *pbones = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
 
-	for( i = 0; i < m_pStudioHeader->numbones; i++ )
+	for( int i = 0; i < m_pStudioHeader->numbones; i++ )
 	{
+		int j;
 		for( j = 0; j < g_studio.cached_numbones; j++ )
 		{
 			if( !Q_stricmp( pbones[i].name, g_studio.cached_bonenames[j] ))
@@ -865,6 +787,7 @@ static void R_StudioMergeBones( cl_entity_t *e, model_t *m_pSubModel )
 
 		if( j >= g_studio.cached_numbones )
 		{
+			matrix3x4 bonematrix;
 			Matrix3x4_FromOriginQuat( bonematrix, q[i], pos[i] );
 			if( pbones[i].parent == -1 )
 			{
@@ -891,11 +814,6 @@ StudioSetupBones
 */
 static void R_StudioSetupBones( cl_entity_t *e )
 {
-	float		f;
-	mstudiobone_t	*pbones;
-	mstudioseqdesc_t	*pseqdesc;
-	mstudioanim_t	*panim;
-	matrix3x4		bonematrix;
 	static vec3_t	pos[MAXSTUDIOBONES];
 	static vec4_t	q[MAXSTUDIOBONES];
 	static vec3_t	pos2[MAXSTUDIOBONES];
@@ -904,28 +822,23 @@ static void R_StudioSetupBones( cl_entity_t *e )
 	static vec4_t	q3[MAXSTUDIOBONES];
 	static vec3_t	pos4[MAXSTUDIOBONES];
 	static vec4_t	q4[MAXSTUDIOBONES];
-	int		i;
 
 	if( e->curstate.sequence >= m_pStudioHeader->numseq )
 		e->curstate.sequence = 0;
 
-	pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + e->curstate.sequence;
+	mstudioseqdesc_t *pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + e->curstate.sequence;
+	float f = R_StudioEstimateFrame( e, pseqdesc, g_studio.time );
 
-	f = R_StudioEstimateFrame( e, pseqdesc, g_studio.time );
-
-	panim = gEngfuncs.R_StudioGetAnim( m_pStudioHeader, RI.currentmodel, pseqdesc );
+	mstudioanim_t *panim = gEngfuncs.R_StudioGetAnim( m_pStudioHeader, RI.currentmodel, pseqdesc );
 	R_StudioCalcRotations( e, pos, q, pseqdesc, panim, f );
 
 	if( pseqdesc->numblends > 1 )
 	{
-		float	s;
-		float	dadt;
-
 		panim += m_pStudioHeader->numbones;
 		R_StudioCalcRotations( e, pos2, q2, pseqdesc, panim, f );
 
-		dadt = R_StudioEstimateInterpolant( e );
-		s = (e->curstate.blending[0] * dadt + e->latched.prevblending[0] * (1.0f - dadt)) / 255.0f;
+		float dadt = R_StudioEstimateInterpolant( e );
+		float s = (e->curstate.blending[0] * dadt + e->latched.prevblending[0] * (1.0f - dadt)) / 255.0f;
 
 		R_StudioSlerpBones( m_pStudioHeader->numbones, q, pos, q2, pos2, s );
 
@@ -950,7 +863,6 @@ static void R_StudioSetupBones( cl_entity_t *e )
 		// blend from last sequence
 		static vec3_t	pos1b[MAXSTUDIOBONES];
 		static vec4_t	q1b[MAXSTUDIOBONES];
-		float		s;
 
 		pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + e->latched.prevsequence;
 		panim = gEngfuncs.R_StudioGetAnim( m_pStudioHeader, RI.currentmodel, pseqdesc );
@@ -963,7 +875,7 @@ static void R_StudioSetupBones( cl_entity_t *e )
 			panim += m_pStudioHeader->numbones;
 			R_StudioCalcRotations( e, pos2, q2, pseqdesc, panim, e->latched.prevframe );
 
-			s = (e->latched.prevseqblending[0]) / 255.0f;
+			float s = (e->latched.prevseqblending[0]) / 255.0f;
 			R_StudioSlerpBones( m_pStudioHeader->numbones, q1b, pos1b, q2, pos2, s );
 
 			if( pseqdesc->numblends == 4 )
@@ -982,7 +894,7 @@ static void R_StudioSetupBones( cl_entity_t *e )
 			}
 		}
 
-		s = 1.0f - ( g_studio.time - e->latched.sequencetime ) / 0.2f;
+		float s = 1.0f - ( g_studio.time - e->latched.sequencetime ) / 0.2f;
 		R_StudioSlerpBones( m_pStudioHeader->numbones, q, pos, q1b, pos1b, s );
 	}
 	else
@@ -991,7 +903,7 @@ static void R_StudioSetupBones( cl_entity_t *e )
 		e->latched.prevframe = f;
 	}
 
-	pbones = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
+	mstudiobone_t *pbones = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
 
 	// calc gait animation
 	if( m_pPlayerInfo && m_pPlayerInfo->gaitsequence != 0 )
@@ -1006,7 +918,7 @@ static void R_StudioSetupBones( cl_entity_t *e )
 		panim = gEngfuncs.R_StudioGetAnim( m_pStudioHeader, RI.currentmodel, pseqdesc );
 		R_StudioCalcRotations( e, pos2, q2, pseqdesc, panim, m_pPlayerInfo->gaitframe );
 
-		for( i = 0; i < m_pStudioHeader->numbones; i++ )
+		for( int i = 0; i < m_pStudioHeader->numbones; i++ )
 		{
 			if( !Q_strcmp( pbones[i].name, "Bip01 Spine" ))
 				copy_bones = false;
@@ -1020,8 +932,9 @@ static void R_StudioSetupBones( cl_entity_t *e )
 		}
 	}
 
-	for( i = 0; i < m_pStudioHeader->numbones; i++ )
+	for( int i = 0; i < m_pStudioHeader->numbones; i++ )
 	{
+		matrix3x4 bonematrix;
 		Matrix3x4_FromOriginQuat( bonematrix, q[i], pos[i] );
 
 		if( pbones[i].parent == -1 )
@@ -1048,13 +961,10 @@ StudioSaveBones
 */
 static void R_StudioSaveBones( void )
 {
-	mstudiobone_t	*pbones;
-	int		i;
-
-	pbones = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
+	mstudiobone_t *pbones = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
 	g_studio.cached_numbones = m_pStudioHeader->numbones;
 
-	for( i = 0; i < m_pStudioHeader->numbones; i++ )
+	for( int i = 0; i < m_pStudioHeader->numbones; i++ )
 	{
 		Matrix3x4_Copy( g_studio.cached_bonestransform[i], g_studio.bonestransform[i] );
 		Matrix3x4_Copy( g_studio.cached_lighttransform[i], g_studio.lighttransform[i] );
@@ -1072,25 +982,20 @@ NOTE: m_pSubModel must be set
 static void R_StudioBuildNormalTable( void )
 {
 	cl_entity_t	*e = RI.currententity;
-	mstudiomesh_t	*pmesh;
-	int		i, j;
-
-	Assert( m_pSubModel != NULL );
 
 	// reset chrome cache
-	for( i = 0; i < m_pStudioHeader->numbones; i++ )
+	for( int i = 0; i < m_pStudioHeader->numbones; i++ )
 		g_studio.chromeage[i] = 0;
 
-	for( i = 0; i < m_pSubModel->numverts; i++ )
+	for( int i = 0; i < m_pSubModel->numverts; i++ )
 		g_studio.normaltable[i] = -1;
 
-	for( j = 0; j < m_pSubModel->nummesh; j++ )
+	for( int j = 0; j < m_pSubModel->nummesh; j++ )
 	{
-		short	*ptricmds;
+		mstudiomesh_t *pmesh = (mstudiomesh_t *)((byte *)m_pStudioHeader + m_pSubModel->meshindex) + j;
+		short *ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
 
-		pmesh = (mstudiomesh_t *)((byte *)m_pStudioHeader + m_pSubModel->meshindex) + j;
-		ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
-
+		int i;
 		while(( i = *( ptricmds++ )))
 		{
 			if( i < 0 ) i = -i;
@@ -1122,23 +1027,15 @@ g_studio.verts must be computed
 */
 static void R_StudioGenerateNormals( void )
 {
-	int		v0, v1, v2;
-	vec3_t		e0, e1, norm;
-	mstudiomesh_t	*pmesh;
-	int		i, j;
-
-	Assert( m_pSubModel != NULL );
-
-	for( i = 0; i < m_pSubModel->numverts; i++ )
+	for( int i = 0; i < m_pSubModel->numverts; i++ )
 		VectorClear( g_studio.norms[i] );
 
-	for( j = 0; j < m_pSubModel->nummesh; j++ )
+	for( int j = 0; j < m_pSubModel->nummesh; j++ )
 	{
-		short	*ptricmds;
+		mstudiomesh_t *pmesh = (mstudiomesh_t *)((byte *)m_pStudioHeader + m_pSubModel->meshindex) + j;
+		short *ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
 
-		pmesh = (mstudiomesh_t *)((byte *)m_pStudioHeader + m_pSubModel->meshindex) + j;
-		ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
-
+		int i;
 		while(( i = *( ptricmds++ )))
 		{
 			if( i < 0 )
@@ -1147,12 +1044,13 @@ static void R_StudioGenerateNormals( void )
 
 				if( i > 2 )
 				{
-					v0 = ptricmds[0]; ptricmds += 4;
-					v1 = ptricmds[0]; ptricmds += 4;
+					vec3_t e0, e1, norm;
+					int v0 = ptricmds[0]; ptricmds += 4;
+					int v1 = ptricmds[0]; ptricmds += 4;
 
 					for( i -= 2; i > 0; i--, ptricmds += 4 )
 					{
-						v2 = ptricmds[0];
+						int v2 = ptricmds[0];
 
 						VectorSubtract( g_studio.verts[v1], g_studio.verts[v0], e0 );
 						VectorSubtract( g_studio.verts[v2], g_studio.verts[v0], e1 );
@@ -1175,13 +1073,13 @@ static void R_StudioGenerateNormals( void )
 				if( i > 2 )
 				{
 					qboolean	odd = false;
-
-					v0 = ptricmds[0]; ptricmds += 4;
-					v1 = ptricmds[0]; ptricmds += 4;
+					vec3_t e0, e1, norm;
+					int v0 = ptricmds[0]; ptricmds += 4;
+					int v1 = ptricmds[0]; ptricmds += 4;
 
 					for( i -= 2; i > 0; i--, ptricmds += 4 )
 					{
-						v2 = ptricmds[0];
+						int v2 = ptricmds[0];
 
 						VectorSubtract( g_studio.verts[v1], g_studio.verts[v0], e0 );
 						VectorSubtract( g_studio.verts[v2], g_studio.verts[v0], e1 );
@@ -1205,7 +1103,7 @@ static void R_StudioGenerateNormals( void )
 		}
 	}
 
-	for( i = 0; i < m_pSubModel->numverts; i++ )
+	for( int i = 0; i < m_pSubModel->numverts; i++ )
 		VectorNormalize( g_studio.norms[i] );
 }
 
@@ -1217,8 +1115,6 @@ StudioSetupChrome
 */
 static void R_StudioSetupChrome( float *pchrome, int bone, vec3_t normal )
 {
-	float	n;
-
 	if( g_studio.chromeage[bone] != g_studio.framecount )
 	{
 		// calculate vectors from the viewer to the bone. This roughly adjusts for position
@@ -1244,7 +1140,7 @@ static void R_StudioSetupChrome( float *pchrome, int bone, vec3_t normal )
 	}
 
 	// calc s coord
-	n = DotProduct( normal, g_studio.chromeright[bone] );
+	float n = DotProduct( normal, g_studio.chromeright[bone] );
 	pchrome[0] = (n + 1.0f) * 32.0f;
 
 	// calc t coord
@@ -1260,13 +1156,10 @@ StudioCalcAttachments
 */
 static void R_StudioCalcAttachments( void )
 {
-	mstudioattachment_t	*pAtt;
-	int		i;
-
 	// calculate attachment points
-	pAtt = (mstudioattachment_t *)((byte *)m_pStudioHeader + m_pStudioHeader->attachmentindex);
+	mstudioattachment_t *pAtt = (mstudioattachment_t *)((byte *)m_pStudioHeader + m_pStudioHeader->attachmentindex);
 
-	for( i = 0; i < Q_min( MAXSTUDIOATTACHMENTS, m_pStudioHeader->numattachments ); i++ )
+	for( int i = 0; i < Q_min( MAXSTUDIOATTACHMENTS, m_pStudioHeader->numattachments ); i++ )
 	{
 		Matrix3x4_VectorTransform( g_studio.lighttransform[pAtt[i].bone], pAtt[i].org, RI.currententity->attachment[i] );
 	}
@@ -1280,14 +1173,12 @@ pfnStudioSetupModel
 */
 static void R_StudioSetupModel( int bodypart, void **ppbodypart, void **ppsubmodel )
 {
-	int	index;
-
 	if( bodypart > m_pStudioHeader->numbodyparts )
 		bodypart = 0;
 
 	m_pBodyPart = (mstudiobodyparts_t *)((byte *)m_pStudioHeader + m_pStudioHeader->bodypartindex) + bodypart;
 
-	index = RI.currententity->curstate.body / m_pBodyPart->base;
+	int index = RI.currententity->curstate.body / m_pBodyPart->base;
 	index = index % m_pBodyPart->nummodels;
 
 	m_pSubModel = (mstudiomodel_t *)((byte *)m_pStudioHeader + m_pBodyPart->modelindex) + index;
@@ -1312,222 +1203,29 @@ static int R_StudioCheckBBox( void )
 
 /*
 ===============
-R_StudioDynamicLight
-
-===============
-*/
-static void R_StudioDynamicLight( cl_entity_t *ent, alight_t *plight )
-{
-	movevars_t	*mv = tr.movevars;
-	vec3_t		lightDir, vecSrc, vecEnd;
-	vec3_t		origin, dist, finalLight;
-	float		add, radius, total;
-	colorVec		light;
-	uint		lnum;
-	dlight_t		*dl;
-
-	if( !plight || !ent || !ent->model )
-		return;
-
-	if( !RI.drawWorld || r_fullbright->value || FBitSet( ent->curstate.effects, EF_FULLBRIGHT ))
-	{
-		plight->shadelight = 0;
-		plight->ambientlight = 192;
-
-		VectorSet( plight->plightvec, 0.0f, 0.0f, -1.0f );
-		VectorSet( plight->color, 1.0f, 1.0f, 1.0f );
-		return;
-	}
-
-	// determine plane to get lightvalues from: ceil or floor
-	if( FBitSet( ent->curstate.effects, EF_INVLIGHT ))
-		VectorSet( lightDir, 0.0f, 0.0f, 1.0f );
-	else VectorSet( lightDir, 0.0f, 0.0f, -1.0f );
-
-	VectorCopy( ent->origin, origin );
-
-	VectorSet( vecSrc, origin[0], origin[1], origin[2] - lightDir[2] * 8.0f );
-	light.r = light.g = light.b = light.a = 0;
-
-	if(( mv->skycolor_r + mv->skycolor_g + mv->skycolor_b ) != 0 )
-	{
-		msurface_t	*psurf = NULL;
-		pmtrace_t		trace;
-
-		if( FBitSet( gp_host->features, ENGINE_WRITE_LARGE_COORD ))
-		{
-			vecEnd[0] = origin[0] - mv->skyvec_x * 65536.0f;
-			vecEnd[1] = origin[1] - mv->skyvec_y * 65536.0f;
-			vecEnd[2] = origin[2] - mv->skyvec_z * 65536.0f;
-		}
-		else
-		{
-			vecEnd[0] = origin[0] - mv->skyvec_x * 8192.0f;
-			vecEnd[1] = origin[1] - mv->skyvec_y * 8192.0f;
-			vecEnd[2] = origin[2] - mv->skyvec_z * 8192.0f;
-		}
-
-		trace = gEngfuncs.CL_TraceLine( vecSrc, vecEnd, PM_WORLD_ONLY );
-		if( trace.ent > 0 ) psurf = gEngfuncs.EV_TraceSurface( trace.ent, vecSrc, vecEnd );
-		else psurf = gEngfuncs.EV_TraceSurface( 0, vecSrc, vecEnd );
-
-		if( FBitSet( ent->model->flags, STUDIO_FORCE_SKYLIGHT ) || ( psurf && FBitSet( psurf->flags, SURF_DRAWSKY )))
-		{
-			VectorSet( lightDir, mv->skyvec_x, mv->skyvec_y, mv->skyvec_z );
-
-			light.r = mv->skycolor_r;
-			light.g = mv->skycolor_g;
-			light.b = mv->skycolor_b;
-		}
-	}
-
-	if(( light.r + light.g + light.b ) == 0 )
-	{
-		colorVec	gcolor;
-		float	grad[4];
-
-		VectorScale( lightDir, 2048.0f, vecEnd );
-		VectorAdd( vecEnd, vecSrc, vecEnd );
-
-		light = R_LightVec( vecSrc, vecEnd, g_studio.lightspot, g_studio.lightvec );
-
-		if( VectorIsNull( g_studio.lightvec ))
-		{
-			vecSrc[0] -= 16.0f;
-			vecSrc[1] -= 16.0f;
-			vecEnd[0] -= 16.0f;
-			vecEnd[1] -= 16.0f;
-
-			gcolor = R_LightVec( vecSrc, vecEnd, NULL, NULL );
-			grad[0] = ( gcolor.r + gcolor.g + gcolor.b ) / 768.0f;
-
-			vecSrc[0] += 32.0f;
-			vecEnd[0] += 32.0f;
-
-			gcolor = R_LightVec( vecSrc, vecEnd, NULL, NULL );
-			grad[1] = ( gcolor.r + gcolor.g + gcolor.b ) / 768.0f;
-
-			vecSrc[1] += 32.0f;
-			vecEnd[1] += 32.0f;
-
-			gcolor = R_LightVec( vecSrc, vecEnd, NULL, NULL );
-			grad[2] = ( gcolor.r + gcolor.g + gcolor.b ) / 768.0f;
-
-			vecSrc[0] -= 32.0f;
-			vecEnd[0] -= 32.0f;
-
-			gcolor = R_LightVec( vecSrc, vecEnd, NULL, NULL );
-			grad[3] = ( gcolor.r + gcolor.g + gcolor.b ) / 768.0f;
-
-			lightDir[0] = grad[0] - grad[1] - grad[2] + grad[3];
-			lightDir[1] = grad[1] + grad[0] - grad[2] - grad[3];
-			VectorNormalize( lightDir );
-		}
-		else
-		{
-			VectorCopy( g_studio.lightvec, lightDir );
-		}
-	}
-
-	if( ent->curstate.renderfx == kRenderFxLightMultiplier && ent->curstate.iuser4 != 10 )
-	{
-		light.r *= ent->curstate.iuser4 / 10.0f;
-		light.g *= ent->curstate.iuser4 / 10.0f;
-		light.b *= ent->curstate.iuser4 / 10.0f;
-	}
-
-	VectorSet( finalLight, light.r, light.g, light.b );
-	ent->cvFloorColor = light;
-
-	total = Q_max( Q_max( light.r, light.g ), light.b );
-	if( total == 0.0f ) total = 1.0f;
-
-	// scale lightdir by light intentsity
-	VectorScale( lightDir, total, lightDir );
-
-	for( lnum = 0; lnum < MAX_DLIGHTS; lnum++ )
-	{
-		dl = &tr.dlights[lnum];
-
-		if( dl->die < g_studio.time || !r_dynamic->value )
-			continue;
-
-		VectorSubtract( ent->origin, dl->origin, dist );
-
-		radius = VectorLength( dist );
-		add = (dl->radius - radius);
-
-		if( add > 0.0f )
-		{
-			total += add;
-
-			if( radius > 1.0f )
-				VectorScale( dist, ( add / radius ), dist );
-			else VectorScale( dist, add, dist );
-
-			VectorAdd( lightDir, dist, lightDir );
-
-			finalLight[0] += dl->color.r * ( add / 256.0f );
-			finalLight[1] += dl->color.g * ( add / 256.0f );
-			finalLight[2] += dl->color.b * ( add / 256.0f );
-		}
-	}
-
-	if( FBitSet( ent->model->flags, STUDIO_AMBIENT_LIGHT ))
-		add = 0.6f;
-	else add = bound( 0.75f, v_direct->value, 1.0f );
-
-	VectorScale( lightDir, add, lightDir );
-
-	plight->shadelight = VectorLength( lightDir );
-	plight->ambientlight = total - plight->shadelight;
-
-	total = Q_max( Q_max( finalLight[0], finalLight[1] ), finalLight[2] );
-
-	if( total > 0.0f )
-	{
-		plight->color[0] = finalLight[0] * ( 1.0f / total );
-		plight->color[1] = finalLight[1] * ( 1.0f / total );
-		plight->color[2] = finalLight[2] * ( 1.0f / total );
-	}
-	else VectorSet( plight->color, 1.0f, 1.0f, 1.0f );
-
-	if( plight->ambientlight > 128 )
-		plight->ambientlight = 128;
-
-	if( plight->ambientlight + plight->shadelight > 255 )
-		plight->shadelight = 255 - plight->ambientlight;
-
-	VectorNormalize2( lightDir, plight->plightvec );
-}
-
-/*
-===============
 pfnStudioEntityLight
 
 ===============
 */
 static void R_StudioEntityLight( alight_t *lightinfo )
 {
-	int		lnum, i, j, k;
-	float		minstrength, dist2, f, r2;
 	float		lstrength[MAX_LOCALLIGHTS];
 	cl_entity_t	*ent = RI.currententity;
-	vec3_t		mid, origin, pos;
 
 	g_studio.numlocallights = 0;
 
 	if( !ent || !r_dynamic->value )
 		return;
 
-	for( i = 0; i < MAX_LOCALLIGHTS; i++ )
+	for( int i = 0; i < MAX_LOCALLIGHTS; i++ )
 		lstrength[i] = 0;
 
+	vec3_t origin;
 	Matrix3x4_OriginFromMatrix( g_studio.rotationmatrix, origin );
-	dist2 = 1000000.0f;
-	k = 0;
+	float dist2 = 1000000.0f;
+	int k = 0;
 
-	for( lnum = 0; lnum < MAX_ELIGHTS; lnum++ )
+	for( int lnum = 0; lnum < MAX_ELIGHTS; lnum++ )
 	{
 		dlight_t *el = &tr.elights[lnum];
 
@@ -1542,12 +1240,13 @@ static void R_StudioEntityLight( alight_t *lightinfo )
 			else VectorCopy( ent->origin, el->origin );
 		}
 
-		VectorCopy( el->origin, pos );
+		vec3_t mid;
 		VectorSubtract( origin, el->origin, mid );
 
-		f = DotProduct( mid, mid );
-		r2 = el->radius * el->radius;
+		float f = DotProduct( mid, mid );
+		float r2 = el->radius * el->radius;
 
+		float minstrength;
 		if( f > r2 ) minstrength = r2 / f;
 		else minstrength = 1.0f;
 
@@ -1555,7 +1254,8 @@ static void R_StudioEntityLight( alight_t *lightinfo )
 		{
 			if( g_studio.numlocallights >= MAX_LOCALLIGHTS )
 			{
-				for( j = 0, k = -1; j < g_studio.numlocallights; j++ )
+				k = -1;
+				for( int j = 0; j < g_studio.numlocallights; j++ )
 				{
 					if( lstrength[j] < dist2 && lstrength[j] < minstrength )
 					{
@@ -1591,7 +1291,6 @@ R_StudioSetupLighting
 static void R_StudioSetupLighting( alight_t *plight )
 {
 	float	scale = 1.0f;
-	int	i;
 
 	if( !m_pStudioHeader || !plight )
 		return;
@@ -1603,7 +1302,7 @@ static void R_StudioSetupLighting( alight_t *plight )
 	g_studio.shadelight = plight->shadelight;
 	VectorCopy( plight->plightvec, g_studio.lightvec );
 
-	for( i = 0; i < m_pStudioHeader->numbones; i++ )
+	for( int i = 0; i < m_pStudioHeader->numbones; i++ )
 	{
 		Matrix3x4_VectorIRotate( g_studio.lighttransform[i], plight->plightvec, g_studio.blightvec[i] );
 		if( scale > 1.0f ) VectorNormalize( g_studio.blightvec[i] ); // in case model may be scaled
@@ -1620,15 +1319,13 @@ R_StudioLighting
 */
 static void R_StudioLighting( float *lv, int bone, int flags, vec3_t normal )
 {
-	float 	illum;
-
 	if( FBitSet( flags, STUDIO_NF_FULLBRIGHT ))
 	{
 		*lv = 1.0f;
 		return;
 	}
 
-	illum = g_studio.ambientlight;
+	float illum = g_studio.ambientlight;
 
 	if( FBitSet( flags, STUDIO_NF_FLATSHADE ))
 	{
@@ -1636,15 +1333,14 @@ static void R_StudioLighting( float *lv, int bone, int flags, vec3_t normal )
 	}
 	else
 	{
-		float	r, lightcos;
-
+		float lightcos;
 		if( bone != -1 ) lightcos = DotProduct( normal, g_studio.blightvec[bone] );
 		else lightcos = DotProduct( normal, g_studio.lightvec ); // -1 colinear, 1 opposite
 		if( lightcos > 1.0f ) lightcos = 1.0f;
 
 		illum += g_studio.shadelight;
 
-		r = SHADE_LAMBERT;
+		float r = SHADE_LAMBERT;
 
  		// do modified hemispherical lighting
 		if( r <= 1.0f )
@@ -1677,30 +1373,22 @@ R_LightLambert
 */
 static void R_LightLambert( vec4_t light[MAX_LOCALLIGHTS], const vec3_t normal, const vec3_t color, byte *out )
 {
-	vec3_t	finalLight;
-	int	i;
-
 	if( !g_studio.numlocallights )
 	{
 		VectorScale( color, 255.0f, out );
 		return;
 	}
 
-	VectorSet( finalLight, 0, 0, 0 );
+	vec3_t finalLight = { 0, 0, 0 };
 
-	for( i = 0; i < g_studio.numlocallights; i++ )
+	for( int i = 0; i < g_studio.numlocallights; i++ )
 	{
-		float	r;
-
-		r = DotProduct( normal, light[i] );
+		float r = DotProduct( normal, light[i] );
 		if( likely( !tr.fFlipViewModel ))
 			r = -r;
 
 		if( r > 0.0f )
 		{
-			vec3_t localLight;
-			float temp;
-
 			if( light[i][3] == 0.0f )
 			{
 				float r2 = DotProduct( light[i], light[i] );
@@ -1710,8 +1398,9 @@ static void R_LightLambert( vec4_t light[MAX_LOCALLIGHTS], const vec3_t normal, 
 				else light[i][3] = 0.0001f;
 			}
 
-			temp = r * light[i][3];
+			float temp = r * light[i][3];
 
+			vec3_t localLight;
 			VectorAddScalar( g_studio.locallightcolor[i], temp, localLight );
 			VectorAdd( finalLight, localLight, finalLight );
 		}
@@ -1719,7 +1408,7 @@ static void R_LightLambert( vec4_t light[MAX_LOCALLIGHTS], const vec3_t normal, 
 
 	if( !VectorIsNull( finalLight ))
 	{
-		for( i = 0; i < 3; i++ )
+		for( int i = 0; i < 3; i++ )
 		{
 			float c = finalLight[i] + LinearGammaTable( color[i] * 1023.0f );
 
@@ -1759,11 +1448,9 @@ R_LightStrength
 */
 static void R_LightStrength( int bone, vec3_t localpos, vec4_t light[MAX_LOCALLIGHTS] )
 {
-	int	i;
-
 	if( g_studio.lightage[bone] != g_studio.framecount )
 	{
-		for( i = 0; i < g_studio.numlocallights; i++ )
+		for( int i = 0; i < g_studio.numlocallights; i++ )
 		{
 			dlight_t *el = g_studio.locallight[i];
 			Matrix3x4_VectorITransform( g_studio.lighttransform[bone], el->origin, g_studio.lightbonepos[bone][i] );
@@ -1772,7 +1459,7 @@ static void R_LightStrength( int bone, vec3_t localpos, vec4_t light[MAX_LOCALLI
 		g_studio.lightage[bone] = g_studio.framecount;
 	}
 
-	for( i = 0; i < g_studio.numlocallights; i++ )
+	for( int i = 0; i < g_studio.numlocallights; i++ )
 	{
 		VectorSubtract( localpos, g_studio.lightbonepos[bone][i], light[i] );
 		light[i][3] = 0.0f;
@@ -1813,15 +1500,15 @@ Doesn't changes studio global state at all
 */
 mstudiotexture_t *R_StudioGetTexture( cl_entity_t *e )
 {
-	mstudiotexture_t	*ptexture;
-	studiohdr_t	*phdr, *thdr;
+	studiohdr_t *phdr;
 
 	if(( phdr = gEngfuncs.Mod_Extradata( mod_studio, e->model )) == NULL )
 		return NULL;
 
-	thdr = m_pStudioHeader;
+	studiohdr_t *thdr = m_pStudioHeader;
 	if( !thdr ) return NULL;
 
+	mstudiotexture_t *ptexture;
 	if( m_fDoRemap ) ptexture = gEngfuncs.CL_GetRemapInfoForEntity( e )->ptexture;
 	else ptexture = (mstudiotexture_t *)((byte *)thdr + thdr->textureindex);
 
@@ -1970,10 +1657,8 @@ generic path
 */
 static void R_StudioDrawChromeMesh( short *ptricmds, vec3_t *pstudionorms, float s, float t, float scale )
 {
-	float	*lv, *av;
-	int	i, idx;
+	int	i;
 	qboolean	glowShell = (scale > 0.0f) ? true : false;
-	vec3_t	vert;
 
 	while(( i = *( ptricmds++ )))
 	{
@@ -1986,13 +1671,15 @@ static void R_StudioDrawChromeMesh( short *ptricmds, vec3_t *pstudionorms, float
 
 		for( ; i > 0; i--, ptricmds += 4 )
 		{
+			int idx;
 			if( glowShell )
 			{
 				color24 *clr = &RI.currententity->curstate.rendercolor;
 
 				idx = g_studio.normaltable[ptricmds[0]];
-				av = g_studio.verts[ptricmds[0]];
-				lv = g_studio.norms[ptricmds[0]];
+				float *av = g_studio.verts[ptricmds[0]];
+				float *lv = g_studio.norms[ptricmds[0]];
+				vec3_t vert;
 				VectorMA( av, scale, lv, vert );
 				pglColor4ub( clr->r, clr->g, clr->b, 255 );
 				pglTexCoord2f( g_studio.chrome[idx][0] * s, g_studio.chrome[idx][1] * t );
@@ -2001,7 +1688,6 @@ static void R_StudioDrawChromeMesh( short *ptricmds, vec3_t *pstudionorms, float
 			else
 			{
 				idx = ptricmds[1];
-				lv = (float *)g_studio.lightvalues[ptricmds[1]];
 				R_StudioSetColorBegin( ptricmds, pstudionorms );
 				pglTexCoord2f( g_studio.chrome[idx][0] * s, g_studio.chrome[idx][1] * t );
 				pglVertex3fv( g_studio.verts[ptricmds[0]] );
@@ -2058,9 +1744,7 @@ generic path
 */
 static void R_StudioBuildArrayNormalMesh( short *ptricmds, vec3_t *pstudionorms, float s, float t )
 {
-	float	*lv;
 	int	i;
-	float alpha = tr.blend;
 
 	while(( i = *( ptricmds++ )))
 	{
@@ -2075,9 +1759,7 @@ static void R_StudioBuildArrayNormalMesh( short *ptricmds, vec3_t *pstudionorms,
 
 		for( ; i > 0; i--, ptricmds += 4 )
 		{
-			GLubyte *cl;
-			cl = g_studio.arraycolor[g_studio.numverts];
-			lv = (float *)g_studio.lightvalues[ptricmds[1]];
+			GLubyte *cl = g_studio.arraycolor[g_studio.numverts];
 
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
 
@@ -2101,9 +1783,7 @@ generic path
 */
 static void R_StudioBuildArrayFloatMesh( short *ptricmds, vec3_t *pstudionorms )
 {
-	float	*lv;
 	int	i;
-	float alpha = tr.blend;
 
 	while(( i = *( ptricmds++ )))
 	{
@@ -2118,9 +1798,7 @@ static void R_StudioBuildArrayFloatMesh( short *ptricmds, vec3_t *pstudionorms )
 
 		for( ; i > 0; i--, ptricmds += 4 )
 		{
-			GLubyte *cl;
-			cl = g_studio.arraycolor[g_studio.numverts];
-			lv = (float *)g_studio.lightvalues[ptricmds[1]];
+			GLubyte *cl = g_studio.arraycolor[g_studio.numverts];
 
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
 
@@ -2144,11 +1822,8 @@ generic path
 */
 static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms, float s, float t, float scale )
 {
-	float	*lv, *av;
-	int	i, idx;
+	int	i;
 	qboolean	glowShell = (scale > 0.0f) ? true : false;
-	vec3_t	vert;
-	float alpha = tr.blend;
 
 	while(( i = *( ptricmds++ )))
 	{
@@ -2163,23 +1838,23 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 
 		for( ; i > 0; i--, ptricmds += 4 )
 		{
-			GLubyte *cl;
-			cl = g_studio.arraycolor[g_studio.numverts];
-			lv = (float *)g_studio.lightvalues[ptricmds[1]];
+			GLubyte *cl = g_studio.arraycolor[g_studio.numverts];
 
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
 
+			int idx;
 			if( glowShell )
 			{
 				idx = g_studio.normaltable[ptricmds[0]];
-				av = g_studio.verts[ptricmds[0]];
-				lv = g_studio.norms[ptricmds[0]];
+				float *av = g_studio.verts[ptricmds[0]];
+				float *lv = g_studio.norms[ptricmds[0]];
 
 				cl[0] = RI.currententity->curstate.rendercolor.r;
 				cl[1] = RI.currententity->curstate.rendercolor.g;
 				cl[2] = RI.currententity->curstate.rendercolor.b;
 				cl[3] = 255;
 
+				vec3_t vert;
 				VectorMA( av, scale, lv, vert );
 				VectorCopy( vert, g_studio.arrayverts[g_studio.numverts] );
 			}
@@ -2201,6 +1876,9 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 
 static void R_StudioDrawArrays( uint startverts, uint startelems )
 {
+	if( g_studio.numelems == startelems )
+		return;
+
 	pglEnableClientState( GL_VERTEX_ARRAY );
 	pglVertexPointer( 3, GL_FLOAT, 12, g_studio.arrayverts );
 
@@ -2213,17 +1891,48 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		pglColorPointer( 4, GL_UNSIGNED_BYTE, 0, g_studio.arraycolor );
 	}
 
-#if !defined XASH_NANOGL || defined XASH_WES && XASH_EMSCRIPTEN // WebGL need to know array sizes
-	if( pglDrawRangeElements )
-		pglDrawRangeElements( GL_TRIANGLES, startverts, g_studio.numverts,
-			g_studio.numelems - startelems, GL_UNSIGNED_SHORT, &g_studio.arrayelems[startelems] );
-	else
-#endif
-		pglDrawElements( GL_TRIANGLES, g_studio.numelems - startelems, GL_UNSIGNED_SHORT, &g_studio.arrayelems[startelems] );
+	GL_DrawRangeElements( GL_TRIANGLES, startverts, g_studio.numverts - 1, g_studio.numelems - startelems, GL_UNSIGNED_SHORT, &g_studio.arrayelems[startelems] );
 	pglDisableClientState( GL_VERTEX_ARRAY );
 	pglDisableClientState( GL_TEXTURE_COORD_ARRAY );
 	if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ) )
 		pglDisableClientState( GL_COLOR_ARRAY );
+}
+
+/*
+===============
+R_StudioSubmitMesh
+
+===============
+*/
+static void R_StudioSubmitMesh( short *ptricmds, vec3_t *pstudionorms, float s, float t, float shellscale, int tesslevel )
+{
+	if( tesslevel > 0 )
+	{
+		// R_StudioDrawTruformMesh( ptricmds, pstudionorms, s, t, shellscale, tesslevel );
+	}
+	else if( r_studio_drawelements.value )
+	{
+		uint startArrayVerts = g_studio.numverts;
+		uint startArrayElems = g_studio.numelems;
+
+		if( FBitSet( g_nFaceFlags, STUDIO_NF_CHROME ))
+			R_StudioBuildArrayChromeMesh( ptricmds, pstudionorms, s, t, shellscale );
+		else if( FBitSet( g_nFaceFlags, STUDIO_NF_UV_COORDS ))
+			R_StudioBuildArrayFloatMesh( ptricmds, pstudionorms );
+		else
+			R_StudioBuildArrayNormalMesh( ptricmds, pstudionorms, s, t );
+
+		R_StudioDrawArrays( startArrayVerts, startArrayElems );
+	}
+	else
+	{
+		if( FBitSet( g_nFaceFlags, STUDIO_NF_CHROME ))
+			R_StudioDrawChromeMesh( ptricmds, pstudionorms, s, t, shellscale );
+		else if( FBitSet( g_nFaceFlags, STUDIO_NF_UV_COORDS ))
+			R_StudioDrawFloatMesh( ptricmds, pstudionorms );
+		else
+			R_StudioDrawNormalMesh( ptricmds, pstudionorms, s, t );
+	}
 }
 
 /*
@@ -2234,35 +1943,29 @@ R_StudioDrawPoints
 */
 static void R_StudioDrawPoints( void )
 {
-	int		i, j, k, m_skinnum;
 	float		shellscale = 0.0f;
 	qboolean		need_sort = false;
-	byte		*pvertbone;
-	byte		*pnormbone;
-	vec3_t		*pstudioverts;
-	vec3_t		*pstudionorms;
-	mstudiotexture_t	*ptexture;
-	mstudiomesh_t	*pmesh;
-	short		*pskinref;
-	float		lv_tmp;
 
 	if( !m_pStudioHeader ) return;
 
 
 	g_studio.numverts = g_studio.numelems = 0;
 
-	m_skinnum = RI.currententity->curstate.skin;
-	ptexture = (mstudiotexture_t *)((byte *)m_pStudioHeader + m_pStudioHeader->textureindex);
-	pvertbone = ((byte *)m_pStudioHeader + m_pSubModel->vertinfoindex);
-	pnormbone = ((byte *)m_pStudioHeader + m_pSubModel->norminfoindex);
+	int m_skinnum = RI.currententity->curstate.skin;
+	mstudiotexture_t *ptexture = (mstudiotexture_t *)((byte *)m_pStudioHeader + m_pStudioHeader->textureindex);
+	byte *pvertbone = ((byte *)m_pStudioHeader + m_pSubModel->vertinfoindex);
+	byte *pnormbone = ((byte *)m_pStudioHeader + m_pSubModel->norminfoindex);
 
-	pmesh = (mstudiomesh_t *)((byte *)m_pStudioHeader + m_pSubModel->meshindex);
-	pstudioverts = (vec3_t *)((byte *)m_pStudioHeader + m_pSubModel->vertindex);
-	pstudionorms = (vec3_t *)((byte *)m_pStudioHeader + m_pSubModel->normindex);
+	mstudiomesh_t *pmesh = (mstudiomesh_t *)((byte *)m_pStudioHeader + m_pSubModel->meshindex);
+	vec3_t *pstudioverts = (vec3_t *)((byte *)m_pStudioHeader + m_pSubModel->vertindex);
+	vec3_t *pstudionorms = (vec3_t *)((byte *)m_pStudioHeader + m_pSubModel->normindex);
 
-	pskinref = (short *)((byte *)m_pStudioHeader + m_pStudioHeader->skinindex);
+	short *pskinref = (short *)((byte *)m_pStudioHeader + m_pStudioHeader->skinindex);
 	if( m_skinnum > 0 && m_skinnum < m_pStudioHeader->numskinfamilies )
 		pskinref += (m_skinnum * m_pStudioHeader->numskinref);
+
+	const int numverts = m_pSubModel->numverts;
+	const int numnorms = m_pSubModel->numnorms;
 
 	if( FBitSet( m_pStudioHeader->flags, STUDIO_HAS_BONEWEIGHTS ) && m_pSubModel->blendvertinfoindex != 0 && m_pSubModel->blendnorminfoindex != 0 )
 	{
@@ -2270,14 +1973,14 @@ static void R_StudioDrawPoints( void )
 		mstudioboneweight_t	*pnormweight = (mstudioboneweight_t *)((byte *)m_pStudioHeader + m_pSubModel->blendnorminfoindex);
 		matrix3x4		skinMat;
 
-		for( i = 0; i < m_pSubModel->numverts; i++ )
+		for( int i = 0; i < numverts; i++ )
 		{
 			R_StudioComputeSkinMatrix( &pvertweight[i], skinMat );
 			Matrix3x4_VectorTransform( skinMat, pstudioverts[i], g_studio.verts[i] );
 			R_LightStrength( pvertbone[i], pstudioverts[i], g_studio.lightpos[i] );
 		}
 
-		for( i = 0; i < m_pSubModel->numnorms; i++ )
+		for( int i = 0; i < numnorms; i++ )
 		{
 			R_StudioComputeSkinMatrix( &pnormweight[i], skinMat );
 			Matrix3x4_VectorRotate( skinMat, pstudionorms[i], g_studio.norms[i] );
@@ -2285,11 +1988,11 @@ static void R_StudioDrawPoints( void )
 	}
 	else
 	{
-		for( i = 0; i < m_pSubModel->numverts; i++ )
-		{
+		for( int i = 0; i < numverts; i++ )
 			Matrix3x4_VectorTransform( g_studio.bonestransform[pvertbone[i]], pstudioverts[i], g_studio.verts[i] );
+
+		for( int i = 0; i < numverts; i++ )
 			R_LightStrength( pvertbone[i], pstudioverts[i], g_studio.lightpos[i] );
-		}
 	}
 
 	// generate shared normals for properly scaling glowing shell
@@ -2301,7 +2004,8 @@ static void R_StudioDrawPoints( void )
 		R_StudioGenerateNormals();
 	}
 
-	for( j = k = 0; j < m_pSubModel->nummesh; j++ )
+	int k = 0;
+	for( int j = 0; j < m_pSubModel->nummesh; j++ )
 	{
 		g_nFaceFlags = ptexture[pskinref[pmesh[j].skinref]].flags | g_nForceFaceFlags;
 
@@ -2314,7 +2018,7 @@ static void R_StudioDrawPoints( void )
 
 		if( RI.currententity->curstate.rendermode == kRenderTransAdd )
 		{
-			for( i = 0; i < pmesh[j].numnorms; i++, k++, pstudionorms++, pnormbone++ )
+			for( int i = 0; i < pmesh[j].numnorms; i++, k++, pstudionorms++, pnormbone++ )
 			{
 				if( FBitSet( g_nFaceFlags, STUDIO_NF_CHROME ))
 					R_StudioSetupChrome( g_studio.chrome[k], *pnormbone, (float *)pstudionorms );
@@ -2323,8 +2027,9 @@ static void R_StudioDrawPoints( void )
 		}
 		else
 		{
-			for( i = 0; i < pmesh[j].numnorms; i++, k++, pstudionorms++, pnormbone++ )
+			for( int i = 0; i < pmesh[j].numnorms; i++, k++, pstudionorms++, pnormbone++ )
 			{
+				float lv_tmp;
 				if( FBitSet( m_pStudioHeader->flags, STUDIO_HAS_BONEWEIGHTS ))
 					R_StudioLighting( &lv_tmp, -1, g_nFaceFlags, g_studio.norms[k] );
 				else R_StudioLighting( &lv_tmp, *pnormbone, g_nFaceFlags, (float *)pstudionorms );
@@ -2346,32 +2051,37 @@ static void R_StudioDrawPoints( void )
 	pstudionorms = (vec3_t *)((byte *)m_pStudioHeader + m_pSubModel->normindex);
 
 	// backface culling for left-handed weapons
-	if( R_AllowFlipViewModel( RI.currententity ))
+	//
+	// there is a bug in GoldSrc that sets backface culling to GL_FRONT
+	// but doesn't enable OpenGL GL_CULL_FACE. This allows mod developers to disable
+	// backface culling through TriAPI call
+	//
+	// see https://github.com/FWGS/xash3d-fwgs/issues/2517
+	if( glState.faceCull != GL_NONE )
 	{
-		tr.fFlipViewModel = true;
-		GL_Cull( GL_NONE );
-	}
-	else
-	{
-		tr.fFlipViewModel = false;
-		GL_Cull( GL_FRONT );
+		if( R_AllowFlipViewModel( RI.currententity ))
+		{
+			tr.fFlipViewModel = true;
+			GL_Cull( GL_NONE );
+		}
+		else
+		{
+			tr.fFlipViewModel = false;
+			GL_Cull( GL_FRONT );
+		}
 	}
 
-	for( j = 0; j < m_pSubModel->nummesh; j++ )
+	for( int j = 0; j < m_pSubModel->nummesh; j++ )
 	{
 		float	oldblend = tr.blend;
-		uint startArrayVerts = g_studio.numverts;
-		uint startArrayElems = g_studio.numelems;
-		short	*ptricmds;
-		float	s, t;
 
 		pmesh = g_studio.meshes[j].mesh;
-		ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
+		short *ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
 
 		g_nFaceFlags = ptexture[pskinref[pmesh->skinref]].flags | g_nForceFaceFlags;
 
-		s = 1.0f / (float)ptexture[pskinref[pmesh->skinref]].width;
-		t = 1.0f / (float)ptexture[pskinref[pmesh->skinref]].height;
+		float s = 1.0f / (float)ptexture[pskinref[pmesh->skinref]].width;
+		float t = 1.0f / (float)ptexture[pskinref[pmesh->skinref]].height;
 
 		if( FBitSet( g_nFaceFlags, STUDIO_NF_MASKED ))
 		{
@@ -2395,24 +2105,7 @@ static void R_StudioDrawPoints( void )
 
 		R_StudioSetupSkin( m_pStudioHeader, pskinref[pmesh->skinref] );
 
-		if( r_studio_drawelements.value )
-		{
-			if( FBitSet( g_nFaceFlags, STUDIO_NF_CHROME ))
-				R_StudioBuildArrayChromeMesh( ptricmds, pstudionorms, s, t, shellscale );
-			else if( FBitSet( g_nFaceFlags, STUDIO_NF_UV_COORDS ))
-				R_StudioBuildArrayFloatMesh( ptricmds, pstudionorms );
-			else R_StudioBuildArrayNormalMesh( ptricmds, pstudionorms, s, t );
-
-			R_StudioDrawArrays( startArrayVerts, startArrayElems );
-		}
-		else
-		{
-			if( FBitSet( g_nFaceFlags, STUDIO_NF_CHROME ))
-				R_StudioDrawChromeMesh( ptricmds, pstudionorms, s, t, shellscale );
-			else if( FBitSet( g_nFaceFlags, STUDIO_NF_UV_COORDS ))
-				R_StudioDrawFloatMesh( ptricmds, pstudionorms );
-			else R_StudioDrawNormalMesh( ptricmds, pstudionorms, s, t );
-		}
+		R_StudioSubmitMesh( ptricmds, pstudionorms, s, t, shellscale, 0 );
 
 		if( FBitSet( g_nFaceFlags, STUDIO_NF_MASKED ))
 		{
@@ -2439,22 +2132,17 @@ R_StudioDrawHulls
 */
 static void R_StudioDrawHulls( void )
 {
-	float	alpha, lv;
-	int	i, j;
-
-	if( r_drawentities->value == 4 )
-		alpha = 0.5f;
-	else alpha = 1.0f;
+	float alpha = ( r_drawentities->value == 4 ) ? 0.5f : 1.0f;
 
 	GL_Bind( XASH_TEXTURE0, tr.whiteTexture );
 	pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
 
-	for( i = 0; i < m_pStudioHeader->numhitboxes; i++ )
+	for( int i = 0; i < m_pStudioHeader->numhitboxes; i++ )
 	{
 		mstudiobbox_t	*pbbox = (mstudiobbox_t *)((byte *)m_pStudioHeader + m_pStudioHeader->hitboxindex);
 		vec3_t		tmp, p[8];
 
-		for( j = 0; j < 8; j++ )
+		for( int j = 0; j < 8; j++ )
 		{
 			tmp[0] = (j & 1) ? pbbox[i].bbmin[0] : pbbox[i].bbmax[0];
 			tmp[1] = (j & 2) ? pbbox[i].bbmin[1] : pbbox[i].bbmax[1];
@@ -2463,13 +2151,14 @@ static void R_StudioDrawHulls( void )
 			Matrix3x4_VectorTransform( g_studio.bonestransform[pbbox[i].bone], tmp, p[j] );
 		}
 
-		j = (pbbox[i].group % 8);
+		int j = (pbbox[i].group % 8);
 
 		TriBegin( TRI_QUADS );
 		TriColor4f( hullcolor[j][0], hullcolor[j][1], hullcolor[j][2], alpha );
 
 		for( j = 0; j < 6; j++ )
 		{
+			float lv;
 			VectorClear( tmp );
 			tmp[j % 3] = (j < 3) ? 1.0f : -1.0f;
 			R_StudioLighting( &lv, pbbox[i].bone, 0, tmp );
@@ -2493,8 +2182,6 @@ R_StudioDrawAbsBBox
 static void R_StudioDrawAbsBBox( void )
 {
 	vec3_t	p[8], tmp;
-	float	lv;
-	int	i;
 
 	// looks ugly, skip
 	if( RI.currententity == tr.viewent )
@@ -2508,8 +2195,9 @@ static void R_StudioDrawAbsBBox( void )
 	TriRenderMode( kRenderTransAdd );
 
 	TriBegin( TRI_QUADS );
-	for( i = 0; i < 6; i++ )
+	for( int i = 0; i < 6; i++ )
 	{
+		float lv;
 		VectorClear( tmp );
 		tmp[i % 3] = (i < 3) ? 1.0f : -1.0f;
 		R_StudioLighting( &lv, -1, 0, tmp );
@@ -2534,11 +2222,10 @@ static void R_StudioDrawBones( void )
 {
 	mstudiobone_t	*pbones = (mstudiobone_t *) ((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
 	vec3_t		point;
-	int		i;
 
 	pglDisable( GL_TEXTURE_2D );
 
-	for( i = 0; i < m_pStudioHeader->numbones; i++ )
+	for( int i = 0; i < m_pStudioHeader->numbones; i++ )
 	{
 		if( pbones[i].parent >= 0 )
 		{
@@ -2582,17 +2269,14 @@ static void R_StudioDrawBones( void )
 
 static void R_StudioDrawAttachments( void )
 {
-	int	i;
-
 	pglDisable( GL_TEXTURE_2D );
 	pglDisable( GL_DEPTH_TEST );
 
-	for( i = 0; i < m_pStudioHeader->numattachments; i++ )
+	for( int i = 0; i < m_pStudioHeader->numattachments; i++ )
 	{
-		mstudioattachment_t	*pattachments;
 		vec3_t		v[4];
 
-		pattachments = (mstudioattachment_t *)((byte *)m_pStudioHeader + m_pStudioHeader->attachmentindex);
+		mstudioattachment_t *pattachments = (mstudioattachment_t *)((byte *)m_pStudioHeader + m_pStudioHeader->attachmentindex);
 		Matrix3x4_VectorTransform( g_studio.bonestransform[pattachments[i].bone], pattachments[i].org, v[0] );
 		Matrix3x4_VectorTransform( g_studio.bonestransform[pattachments[i].bone], pattachments[i].vectors[0], v[1] );
 		Matrix3x4_VectorTransform( g_studio.bonestransform[pattachments[i].bone], pattachments[i].vectors[1], v[2] );
@@ -2651,15 +2335,14 @@ R_StudioSetupPlayerModel
 static model_t *R_StudioSetupPlayerModel( int index )
 {
 	player_info_t  *info = gEngfuncs.pfnPlayerInfo( index );
-	player_model_t *state;
 
 	if( index < 0 || index >= gp_cl->maxclients )
 		return NULL;
 
-	state = &g_studio.player_models[index];
+	player_model_t *state = &g_studio.player_models[index];
 
 	// g-cont: force for "dev-mode", non-local games and menu preview
-	if(( gpGlobals->developer || !ENGINE_GET_PARM( PARM_LOCAL_GAME ) || !RI.drawWorld ) && info->model[0] )
+	if(( gpGlobals->developer || !ENGINE_GET_PARM( PARM_SINGLEPLAYER_GAME ) || !FBitSet( RI.rvp.flags, RF_DRAW_WORLD ) ) && info->model[0] )
 	{
 		if( Q_strcmp( state->name, info->model ))
 		{
@@ -2696,13 +2379,9 @@ check for texture flags
 */
 int R_GetEntityRenderMode( cl_entity_t *ent )
 {
-	int              i, opaque, trans;
-	mstudiotexture_t *ptexture;
-	cl_entity_t      *oldent;
-	model_t          *model = NULL;
-	studiohdr_t      *phdr;
+	model_t *model = NULL;
 
-	oldent = RI.currententity;
+	cl_entity_t *oldent = RI.currententity;
 	RI.currententity = ent;
 
 	if( ent->player ) // check it for real playermodel
@@ -2713,6 +2392,7 @@ int R_GetEntityRenderMode( cl_entity_t *ent )
 
 	RI.currententity = oldent;
 
+	studiohdr_t *phdr;
 	if(( phdr = gEngfuncs.Mod_Extradata( mod_studio, model )) == NULL )
 	{
 		if( R_ModelOpaque( ent->curstate.rendermode ))
@@ -2723,9 +2403,10 @@ int R_GetEntityRenderMode( cl_entity_t *ent )
 		}
 		return ent->curstate.rendermode;
 	}
-	ptexture = (mstudiotexture_t *)((byte *)phdr + phdr->textureindex);
+	mstudiotexture_t *ptexture = (mstudiotexture_t *)((byte *)phdr + phdr->textureindex);
 
-	for( opaque = trans = i = 0; i < phdr->numtextures; i++, ptexture++ )
+	int opaque = 0, trans = 0;
+	for( int i = 0; i < phdr->numtextures; i++, ptexture++ )
 	{
 		// ignore chrome & additive it's just a specular-like effect
 		if( FBitSet( ptexture->flags, STUDIO_NF_ADDITIVE ) && !FBitSet( ptexture->flags, STUDIO_NF_CHROME ))
@@ -2747,11 +2428,7 @@ R_StudioClientEvents
 */
 static void R_StudioClientEvents( void )
 {
-	mstudioseqdesc_t	*pseqdesc;
-	mstudioevent_t	*pevent;
 	cl_entity_t	*e = RI.currententity;
-	int		i, sequence;
-	float		end, start;
 
 	if( g_studio.frametime == 0.0 )
 		return; // gamepaused
@@ -2779,16 +2456,16 @@ static void R_StudioClientEvents( void )
 		el->radius = 24;
 	}
 
-	sequence = bound( 0, e->curstate.sequence, m_pStudioHeader->numseq - 1 );
-	pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + sequence;
+	int sequence = bound( 0, e->curstate.sequence, m_pStudioHeader->numseq - 1 );
+	mstudioseqdesc_t *pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + sequence;
 
 	// no events for this animation
 	if( pseqdesc->numevents == 0 )
 		return;
 
-	end = R_StudioEstimateFrame( e, pseqdesc, g_studio.time );
-	start = end - e->curstate.framerate * gp_host->frametime * pseqdesc->fps;
-	pevent = (mstudioevent_t *)((byte *)m_pStudioHeader + pseqdesc->eventindex);
+	float end = R_StudioEstimateFrame( e, pseqdesc, g_studio.time );
+	float start = end - e->curstate.framerate * gp_host->frametime * pseqdesc->fps;
+	mstudioevent_t *pevent = (mstudioevent_t *)((byte *)m_pStudioHeader + pseqdesc->eventindex);
 
 	if( e->latched.sequencetime == e->curstate.animtime )
 	{
@@ -2796,7 +2473,7 @@ static void R_StudioClientEvents( void )
 			start = -0.01f;
 	}
 
-	for( i = 0; i < pseqdesc->numevents; i++ )
+	for( int i = 0; i < pseqdesc->numevents; i++ )
 	{
 		// ignore all non-client-side events
 		if( pevent[i].event < EVENT_CLIENT )
@@ -2841,6 +2518,11 @@ static void R_StudioSetHeader( studiohdr_t *pheader )
 	m_fDoRemap = false;
 }
 
+studiohdr_t *R_StudioGetHeader( void )
+{
+	return m_pStudioHeader;
+}
+
 /*
 ===============
 R_StudioSetRenderModel
@@ -2861,10 +2543,12 @@ R_StudioSetupRenderer
 static void R_StudioSetupRenderer( int rendermode )
 {
 	studiohdr_t	*phdr = m_pStudioHeader;
-	int		i;
 
 	if( rendermode > kRenderTransAdd ) rendermode = 0;
 	g_studio.rendermode = bound( 0, rendermode, kRenderTransAdd );
+
+	if( g_studio.rendermode == kRenderTransAdd || g_studio.rendermode == kRenderGlow )
+		R_AllowFog( false );
 
 	pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
 	pglDisable( GL_ALPHA_TEST );
@@ -2876,7 +2560,7 @@ static void R_StudioSetupRenderer( int rendermode )
 		// NOTE: extended boneinfo goes immediately after bones
 		mstudioboneinfo_t *boneinfo = (mstudioboneinfo_t *)((byte *)phdr + phdr->boneindex + phdr->numbones * sizeof( mstudiobone_t ));
 
-		for( i = 0; i < phdr->numbones; i++ )
+		for( int i = 0; i < phdr->numbones; i++ )
 			Matrix3x4_ConcatTransforms( g_studio.worldtransform[i], g_studio.bonestransform[i], boneinfo[i].poseToBone );
 	}
 }
@@ -2892,6 +2576,9 @@ static void R_StudioRestoreRenderer( void )
 	if( g_studio.rendermode != kRenderNormal )
 		pglDisable( GL_BLEND );
 
+	if( g_studio.rendermode == kRenderTransAdd || g_studio.rendermode == kRenderGlow )
+		R_AllowFog( true );
+
 	pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE );
 	pglShadeModel( GL_FLAT );
 	m_fDoRemap = false;
@@ -2905,19 +2592,7 @@ R_StudioSetChromeOrigin
 */
 static void R_StudioSetChromeOrigin( void )
 {
-	VectorCopy( RI.vieworg, g_studio.chrome_origin );
-}
-
-/*
-===============
-pfnIsHardware
-
-Xash3D is always works in hardware mode
-===============
-*/
-static int pfnIsHardware( void )
-{
-	return 1;	// 0 is Software, 1 is OpenGL, 2 is Direct3D
+	VectorCopy( RI.rvp.vieworigin, g_studio.chrome_origin );
 }
 
 /*
@@ -2928,11 +2603,7 @@ R_StudioDrawPointsShadow
 */
 static void R_StudioDrawPointsShadow( void )
 {
-	float		*av, height;
-	float		vec_x, vec_y;
-	mstudiomesh_t	*pmesh;
 	vec3_t		point;
-	int		i, k;
 
 	if( FBitSet( RI.currententity->curstate.effects, EF_NOSHADOW ))
 		return;
@@ -2940,19 +2611,17 @@ static void R_StudioDrawPointsShadow( void )
 	if( glState.stencilEnabled )
 		pglEnable( GL_STENCIL_TEST );
 
-	height = g_studio.lightspot[2] + 1.0f;
-	vec_x = -g_studio.lightvec[0] * 8.0f;
-	vec_y = -g_studio.lightvec[1] * 8.0f;
+	float vec_x = -g_studio.lightvec[0] * 8.0f;
+	float vec_y = -g_studio.lightvec[1] * 8.0f;
 
-	for( k = 0; k < m_pSubModel->nummesh; k++ )
+	for( int k = 0; k < m_pSubModel->nummesh; k++ )
 	{
-		short	*ptricmds;
-
-		pmesh = (mstudiomesh_t *)((byte *)m_pStudioHeader + m_pSubModel->meshindex) + k;
-		ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
+		mstudiomesh_t *pmesh = (mstudiomesh_t *)((byte *)m_pStudioHeader + m_pSubModel->meshindex) + k;
+		short *ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
 
 		r_stats.c_studio_polys += pmesh->numtris;
 
+		int i;
 		while(( i = *( ptricmds++ )))
 		{
 			if( i < 0 )
@@ -2968,7 +2637,7 @@ static void R_StudioDrawPointsShadow( void )
 
 			for( ; i > 0; i--, ptricmds += 4 )
 			{
-				av = g_studio.verts[ptricmds[0]];
+				float *av = g_studio.verts[ptricmds[0]];
 				point[0] = av[0] - (vec_x * ( av[2] - g_studio.lightspot[2] ));
 				point[1] = av[1] - (vec_y * ( av[2] - g_studio.lightspot[2] ));
 				point[2] = g_studio.lightspot[2] + 1.0f;
@@ -3060,9 +2729,7 @@ StudioRenderFinal
 */
 static void R_StudioRenderFinal( void )
 {
-	int	i, rendermode;
-
-	rendermode = R_StudioGetForceFaceFlags() ? kRenderTransAdd : RI.currententity->curstate.rendermode;
+	int rendermode = R_StudioGetForceFaceFlags() ? kRenderTransAdd : RI.currententity->curstate.rendermode;
 	R_StudioSetupRenderer( rendermode );
 
 	if( r_drawentities->value == 2 )
@@ -3075,7 +2742,7 @@ static void R_StudioRenderFinal( void )
 	}
 	else
 	{
-		for( i = 0; i < m_pStudioHeader->numbodyparts; i++ )
+		for( int i = 0; i < m_pStudioHeader->numbodyparts; i++ )
 		{
 			R_StudioSetupModel( i, (void**)&m_pBodyPart, (void**)&m_pSubModel );
 
@@ -3156,7 +2823,7 @@ static void R_StudioRenderModel( void )
 		R_StudioRenderFinal( );
 
 		R_StudioSetForceFaceFlags( STUDIO_NF_CHROME );
-		TriSpriteTexture( R_GetChromeSprite(), 0 );
+		TriSpriteTexture( gEngfuncs.GetDefaultSprite( REF_CHROME_SPRITE ), 0 );
 		RI.currententity->curstate.renderfx = kRenderFxGlowShell;
 
 		R_StudioRenderFinal( );
@@ -3176,9 +2843,7 @@ StudioEstimateGait
 static void R_StudioEstimateGait( entity_state_t *pplayer )
 {
 	vec3_t	est_velocity;
-	float	dt;
-
-	dt = bound( 0.0f, g_studio.frametime, 1.0f );
+	float dt = bound( 0.0f, g_studio.frametime, 1.0f );
 
 	if( dt == 0.0f || m_pPlayerInfo->renderframe == tr.realframecount )
 	{
@@ -3231,17 +2896,14 @@ StudioProcessGait
 */
 static void R_StudioProcessGait( entity_state_t *pplayer )
 {
-	mstudioseqdesc_t	*pseqdesc;
-	int		iBlend;
-	float		dt, flYaw; // view direction relative to movement
-
 	if( RI.currententity->curstate.sequence >= m_pStudioHeader->numseq )
 		RI.currententity->curstate.sequence = 0;
 
-	dt = bound( 0.0f, g_studio.frametime, 1.0f );
+	float dt = bound( 0.0f, g_studio.frametime, 1.0f );
 
-	pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + RI.currententity->curstate.sequence;
+	mstudioseqdesc_t *pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + RI.currententity->curstate.sequence;
 
+	int iBlend;
 	R_StudioPlayerBlend( pseqdesc, &iBlend, &RI.currententity->angles[PITCH] );
 
 	RI.currententity->latched.prevangles[PITCH] = RI.currententity->angles[PITCH];
@@ -3251,7 +2913,7 @@ static void R_StudioProcessGait( entity_state_t *pplayer )
 	R_StudioEstimateGait( pplayer );
 
 	// calc side to side turning
-	flYaw = RI.currententity->angles[YAW] - m_pPlayerInfo->gaityaw;
+	float flYaw = RI.currententity->angles[YAW] - m_pPlayerInfo->gaityaw;
 	flYaw = flYaw - (int)(flYaw / 360) * 360;
 	if( flYaw < -180.0f ) flYaw = flYaw + 360.0f;
 	if( flYaw > 180.0f ) flYaw = flYaw - 360.0f;
@@ -3306,11 +2968,10 @@ R_StudioDrawPlayer
 */
 static int R_StudioDrawPlayer( int flags, entity_state_t *pplayer )
 {
-	int	m_nPlayerIndex;
 	alight_t	lighting;
 	vec3_t	dir;
 
-	m_nPlayerIndex = pplayer->number - 1;
+	int m_nPlayerIndex = pplayer->number - 1;
 
 	if( m_nPlayerIndex < 0 || m_nPlayerIndex >= gp_cl->maxclients )
 		return 0;
@@ -3323,10 +2984,8 @@ static int R_StudioDrawPlayer( int flags, entity_state_t *pplayer )
 
 	if( pplayer->gaitsequence )
 	{
-		vec3_t orig_angles;
-
 		m_pPlayerInfo = pfnPlayerInfo( m_nPlayerIndex );
-		VectorCopy( RI.currententity->angles, orig_angles );
+		vec3_t orig_angles = Vec3( RI.currententity->angles );
 
 		R_StudioProcessGait( pplayer );
 
@@ -3389,7 +3048,7 @@ static int R_StudioDrawPlayer( int flags, entity_state_t *pplayer )
 	if( flags & STUDIO_RENDER )
 	{
 		// change body if it's a menu entity
-		if( cl_himodels->value && ( RI.currentmodel != RI.currententity->model || !RI.drawWorld ))
+		if( cl_himodels->value && ( RI.currentmodel != RI.currententity->model || !FBitSet( RI.rvp.flags, RF_DRAW_WORLD )))
 		{
 			// show highest resolution multiplayer model
 			RI.currententity->curstate.body = 255;
@@ -3399,7 +3058,7 @@ static int R_StudioDrawPlayer( int flags, entity_state_t *pplayer )
 			RI.currententity->curstate.body = 1; // force helmet
 
 		lighting.plightvec = dir;
-		R_StudioDynamicLight( RI.currententity, &lighting );
+		R_EntityDynamicLight( RI.currententity, &lighting, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec );
 
 		R_StudioEntityLight( &lighting );
 
@@ -3454,15 +3113,12 @@ static int R_StudioDrawModel( int flags )
 
 	if( RI.currententity->curstate.renderfx == kRenderFxDeadPlayer )
 	{
-		entity_state_t	deadplayer;
-		int		result;
-
 		if( RI.currententity->curstate.renderamt <= 0 ||
 			RI.currententity->curstate.renderamt > gp_cl->maxclients )
 			return 0;
 
 		// get copy of player
-		deadplayer = *R_StudioGetPlayerState( RI.currententity->curstate.renderamt - 1 );
+		entity_state_t deadplayer = *R_StudioGetPlayerState( RI.currententity->curstate.renderamt - 1 );
 
 		// clear weapon, movement state
 		deadplayer.number = RI.currententity->curstate.renderamt;
@@ -3474,7 +3130,7 @@ static int R_StudioDrawModel( int flags )
 		VectorCopy( RI.currententity->curstate.origin, deadplayer.origin );
 
 		g_studio.interpolate = false;
-		result = R_StudioDrawPlayer( flags, &deadplayer ); // draw as though it were a player
+		int result = R_StudioDrawPlayer( flags, &deadplayer ); // draw as though it were a player
 		g_studio.interpolate = true;
 
 		return result;
@@ -3519,7 +3175,7 @@ static int R_StudioDrawModel( int flags )
 	if( flags & STUDIO_RENDER )
 	{
 		lighting.plightvec = dir;
-		R_StudioDynamicLight( RI.currententity, &lighting );
+		R_EntityDynamicLight( RI.currententity, &lighting, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec );
 
 		R_StudioEntityLight( &lighting );
 
@@ -3545,10 +3201,16 @@ R_StudioDrawModelInternal
 */
 static void R_StudioDrawModelInternal( cl_entity_t *e, int flags )
 {
-	if( !RI.drawWorld )
+	if( !FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))
 	{
 		if( e->player )
 			R_StudioDrawPlayer( flags, &e->curstate );
+		else R_StudioDrawModel( flags );
+	}
+	else if( unlikely( r_studio_builtin_renderer.value ))
+	{
+		if( e->player )
+			R_StudioDrawPlayer( flags, R_StudioGetPlayerState( e->index - 1 ));
 		else R_StudioDrawModel( flags );
 	}
 	else
@@ -3562,9 +3224,7 @@ static void R_StudioDrawModelInternal( cl_entity_t *e, int flags )
 
 static cl_entity_t *R_FindParentEntity( cl_entity_t *e, cl_entity_t **entities, uint num_entities )
 {
-	uint i;
-
-	for( i = 0; i < num_entities; i++ )
+	for( uint i = 0; i < num_entities; i++ )
 	{
 		if( entities[i]->index == e->curstate.aiment )
 			return entities[i];
@@ -3580,7 +3240,7 @@ R_DrawStudioModel
 */
 void R_DrawStudioModel( cl_entity_t *e )
 {
-	if( FBitSet( RI.params, RP_ENVVIEW ))
+	if( FBitSet( RI.rvp.flags, RF_DRAW_CUBEMAP ))
 		return;
 
 	R_StudioSetupTimings();
@@ -3625,9 +3285,6 @@ R_RunViewmodelEvents
 */
 void R_RunViewmodelEvents( void )
 {
-	int	i;
-	vec3_t simorg;
-
 	if( r_drawviewmodel->value == 0 )
 		return;
 
@@ -3635,7 +3292,7 @@ void R_RunViewmodelEvents( void )
 		return;
 
 	// ignore in thirdperson, camera view or client is died
-	if( !RP_NORMALPASS() || ENGINE_GET_PARM( PARM_LOCAL_HEALTH ) <= 0 || !CL_IsViewEntityLocalPlayer())
+	if( FBitSet( RI.rvp.flags, RF_DRAW_CUBEMAP ) || ENGINE_GET_PARM( PARM_LOCAL_HEALTH ) <= 0 || !CL_IsViewEntityLocalPlayer())
 		return;
 
 	RI.currententity = tr.viewent;
@@ -3645,26 +3302,12 @@ void R_RunViewmodelEvents( void )
 
 	R_StudioSetupTimings();
 
-	VectorCopy( gp_cl->simorg, simorg );
-	for( i = 0; i < 4; i++ )
+	vec3_t simorg = Vec3( gp_cl->simorg );
+	for( int i = 0; i < 4; i++ )
 		VectorCopy( simorg, RI.currententity->attachment[i] );
 	RI.currentmodel = RI.currententity->model;
 
 	R_StudioDrawModelInternal( RI.currententity, STUDIO_EVENTS );
-}
-
-/*
-=================
-R_GatherPlayerLight
-=================
-*/
-void R_GatherPlayerLight( void )
-{
-	cl_entity_t	*view = tr.viewent;
-	colorVec		c;
-
-	c = R_LightPoint( view->origin );
-	gEngfuncs.SetLocalLightLevel( ( c.r + c.g + c.b ) / 3 );
 }
 
 /*
@@ -3676,7 +3319,7 @@ void R_DrawViewModel( void )
 {
 	cl_entity_t	*view = tr.viewent;
 
-	R_GatherPlayerLight();
+	R_GatherPlayerLight( view );
 
 	if( r_drawviewmodel->value == 0 )
 		return;
@@ -3685,7 +3328,7 @@ void R_DrawViewModel( void )
 		return;
 
 	// ignore in thirdperson, camera view or client is died
-	if( !RP_NORMALPASS() || ENGINE_GET_PARM( PARM_LOCAL_HEALTH ) <= 0 || !CL_IsViewEntityLocalPlayer())
+	if( FBitSet( RI.rvp.flags, RF_DRAW_CUBEMAP ) || ENGINE_GET_PARM( PARM_LOCAL_HEALTH ) <= 0 || !CL_IsViewEntityLocalPlayer())
 		return;
 
 	tr.blend = CL_FxBlend( view ) / 255.0f;
@@ -3698,7 +3341,7 @@ void R_DrawViewModel( void )
 		return;
 
 	// adjust the depth range to prevent view model from poking into walls
-	pglDepthRange( gldepthmin, gldepthmin + 0.3f * ( gldepthmax - gldepthmin ));
+	pglDepthRange( gldepthmin, gldepthmin + VIEWMODEL_DEPTH_RANGE * ( gldepthmax - gldepthmin ));
 	RI.currentmodel = RI.currententity->model;
 
 	switch( RI.currententity->model->type )
@@ -3725,7 +3368,6 @@ load model texture with unique name
 */
 static void R_StudioLoadTexture( model_t *mod, studiohdr_t *phdr, mstudiotexture_t *ptexture )
 {
-	size_t		size;
 	int		flags = 0;
 	char		texname[128], name[128], mdlname[128];
 	texture_t		*tx = NULL;
@@ -3737,13 +3379,11 @@ static void R_StudioLoadTexture( model_t *mod, studiohdr_t *phdr, mstudiotexture
 	// store some textures for remapping
 	if( !Q_strnicmp( ptexture->name, "DM_Base", 7 ) || !Q_strnicmp( ptexture->name, "remap", 5 ))
 	{
-		int	i, size;
 		char	val[6];
-		byte	*pixels;
 
-		i = mod->numtextures;
+		int i = mod->numtextures;
 		mod->textures = (texture_t **)Mem_Realloc( mod->mempool, mod->textures, ( i + 1 ) * sizeof( texture_t* ));
-		size = ptexture->width * ptexture->height + 768;
+		int size = ptexture->width * ptexture->height + 768;
 		tx = Mem_Calloc( mod->mempool, sizeof( *tx ) + size );
 		mod->textures[i] = tx;
 
@@ -3772,7 +3412,7 @@ static void R_StudioLoadTexture( model_t *mod, studiohdr_t *phdr, mstudiotexture
 		tx->height = ptexture->height;
 
 		// the pixels immediately follow the structures
-		pixels = (byte *)phdr + ptexture->index;
+		byte *pixels = (byte *)phdr + ptexture->index;
 		memcpy( tx+1, pixels, size );
 
 		ptexture->flags |= STUDIO_NF_COLORMAP;	// yes, this is colormap image
@@ -3807,7 +3447,7 @@ static void R_StudioLoadTexture( model_t *mod, studiohdr_t *phdr, mstudiotexture
 	{
 		// NOTE: replace index with pointer to start of imagebuffer, ImageLib expected it
 		gEngfuncs.Image_SetMDLPointer((byte *)phdr + ptexture->index);
-		size = sizeof( mstudiotexture_t ) + ptexture->width * ptexture->height + 768;
+		size_t size = sizeof( mstudiotexture_t ) + ptexture->width * ptexture->height + 768;
 
 		// build the texname
 		Q_snprintf( texname, sizeof( texname ), "#%s/%s.mdl", mdlname, name );
@@ -3833,16 +3473,14 @@ Mod_StudioLoadTextures
 void Mod_StudioLoadTextures( model_t *mod, void *data )
 {
 	studiohdr_t	*phdr = (studiohdr_t *)data;
-	mstudiotexture_t	*ptexture;
-	int		i;
 
 	if( !phdr )
 		return;
 
-	ptexture = (mstudiotexture_t *)(((byte *)phdr) + phdr->textureindex);
-	if( phdr->textureindex > 0 && phdr->numtextures <= MAXSTUDIOSKINS )
+	mstudiotexture_t *ptexture = (mstudiotexture_t *)(((byte *)phdr) + phdr->textureindex);
+	if( phdr->textureindex > 0 )
 	{
-		for( i = 0; i < phdr->numtextures; i++ )
+		for( int i = 0; i < phdr->numtextures; i++ )
 			R_StudioLoadTexture( mod, phdr, &ptexture[i] );
 	}
 }
@@ -3855,16 +3493,14 @@ Mod_StudioUnloadTextures
 void Mod_StudioUnloadTextures( void *data )
 {
 	studiohdr_t	*phdr = (studiohdr_t *)data;
-	mstudiotexture_t	*ptexture;
-	int		i;
 
 	if( !phdr )
 		return;
 
-	ptexture = (mstudiotexture_t *)(((byte *)phdr) + phdr->textureindex);
+	mstudiotexture_t *ptexture = (mstudiotexture_t *)(((byte *)phdr) + phdr->textureindex);
 
 	// release all textures
-	for( i = 0; i < phdr->numtextures; i++ )
+	for( int i = 0; i < phdr->numtextures; i++ )
 	{
 		if( ptexture[i].index == tr.defaultTexture )
 			continue;
@@ -3872,115 +3508,58 @@ void Mod_StudioUnloadTextures( void *data )
 	}
 }
 
-static model_t *pfnModelHandle( int modelindex )
+static void pfnStudioDynamicLight( cl_entity_t *ent, alight_t *plight )
 {
-	if( modelindex < 0 || modelindex >= MAX_MODELS )
-		return NULL;
-	return CL_ModelHandle( modelindex );
+	R_EntityDynamicLight( ent, plight, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec );
 }
 
-static void *pfnMod_CacheCheck( struct cache_user_s *c )
+qboolean R_StudioFillAPI( engine_studio_api_t *api, r_studio_interface_t *pDefaultDraw )
 {
-	return gEngfuncs.Mod_CacheCheck( c );
+	cl_righthand = gEngfuncs.pfnGetCvarPointer( "cl_righthand" );
+
+	api->GetCurrentEntity        = pfnGetCurrentEntity;
+	api->PlayerInfo              = pfnPlayerInfo;
+	api->GetPlayerState          = R_StudioGetPlayerState;
+	api->GetTimes                = pfnGetEngineTimes;
+	api->GetViewInfo             = pfnGetViewInfo;
+	api->GetModelCounters        = pfnGetModelCounters;
+	api->StudioGetBoneTransform  = pfnStudioGetBoneTransform;
+	api->StudioGetLightTransform = pfnStudioGetLightTransform;
+	api->StudioGetRotationMatrix = pfnStudioGetRotationMatrix;
+	api->StudioSetupModel        = R_StudioSetupModel;
+	api->StudioCheckBBox         = R_StudioCheckBBox;
+	api->StudioDynamicLight      = pfnStudioDynamicLight;
+	api->StudioEntityLight       = R_StudioEntityLight;
+	api->StudioSetupLighting     = R_StudioSetupLighting;
+	api->StudioDrawPoints        = R_StudioDrawPoints;
+	api->StudioDrawHulls         = R_StudioDrawHulls;
+	api->StudioDrawAbsBBox       = R_StudioDrawAbsBBox;
+	api->StudioDrawBones         = R_StudioDrawBones;
+	api->StudioSetupSkin         = (void *)R_StudioSetupSkin;
+	api->StudioSetRemapColors    = R_StudioSetRemapColors;
+	api->SetupPlayerModel        = R_StudioSetupPlayerModel;
+	api->StudioClientEvents      = R_StudioClientEvents;
+	api->GetForceFaceFlags       = R_StudioGetForceFaceFlags;
+	api->SetForceFaceFlags       = R_StudioSetForceFaceFlags;
+	api->StudioSetHeader         = (void *)R_StudioSetHeader;
+	api->SetRenderModel          = R_StudioSetRenderModel;
+	api->SetupRenderer           = R_StudioSetupRenderer;
+	api->RestoreRenderer         = R_StudioRestoreRenderer;
+	api->SetChromeOrigin         = R_StudioSetChromeOrigin;
+	api->GL_StudioDrawShadow     = GL_StudioDrawShadow;
+	api->GL_SetRenderMode        = GL_StudioSetRenderMode;
+	api->StudioSetRenderamt      = R_StudioSetRenderamt;
+	api->StudioSetCullState      = R_StudioSetCullState;
+	api->StudioRenderShadow      = R_StudioRenderShadow;
+
+	pDefaultDraw->version         = STUDIO_INTERFACE_VERSION;
+	pDefaultDraw->StudioDrawModel  = R_StudioDrawModel;
+	pDefaultDraw->StudioDrawPlayer = R_StudioDrawPlayer;
+
+	return true;
 }
 
-static void *pfnMod_StudioExtradata( model_t *mod )
+void R_StudioSetDrawInterface( r_studio_interface_t *pDraw )
 {
-	return gEngfuncs.Mod_Extradata( mod_studio, mod );
-}
-
-static void pfnMod_LoadCacheFile( const char *path, struct cache_user_s *cu )
-{
-	gEngfuncs.Mod_LoadCacheFile( path, cu );
-}
-
-static cvar_t *pfnGetCvarPointer( const char *name )
-{
-	return (cvar_t*)gEngfuncs.pfnGetCvarPointer( name, 0 );
-}
-
-static void *pfnMod_Calloc( int number, size_t size )
-{
-	return gEngfuncs.Mod_Calloc( number, size );
-}
-
-static engine_studio_api_t gStudioAPI =
-{
-	pfnMod_Calloc,
-	pfnMod_CacheCheck,
-	pfnMod_LoadCacheFile,
-	pfnMod_ForName,
-	pfnMod_StudioExtradata,
-	pfnModelHandle,
-	pfnGetCurrentEntity,
-	pfnPlayerInfo,
-	R_StudioGetPlayerState,
-	pfnGetViewEntity,
-	pfnGetEngineTimes,
-	pfnGetCvarPointer,
-	pfnGetViewInfo,
-	R_GetChromeSprite,
-	pfnGetModelCounters,
-	pfnGetAliasScale,
-	pfnStudioGetBoneTransform,
-	pfnStudioGetLightTransform,
-	pfnStudioGetAliasTransform,
-	pfnStudioGetRotationMatrix,
-	R_StudioSetupModel,
-	R_StudioCheckBBox,
-	R_StudioDynamicLight,
-	R_StudioEntityLight,
-	R_StudioSetupLighting,
-	R_StudioDrawPoints,
-	R_StudioDrawHulls,
-	R_StudioDrawAbsBBox,
-	R_StudioDrawBones,
-	(void*)R_StudioSetupSkin,
-	R_StudioSetRemapColors,
-	R_StudioSetupPlayerModel,
-	R_StudioClientEvents,
-	R_StudioGetForceFaceFlags,
-	R_StudioSetForceFaceFlags,
-	(void*)R_StudioSetHeader,
-	R_StudioSetRenderModel,
-	R_StudioSetupRenderer,
-	R_StudioRestoreRenderer,
-	R_StudioSetChromeOrigin,
-	pfnIsHardware,
-	GL_StudioDrawShadow,
-	GL_StudioSetRenderMode,
-	R_StudioSetRenderamt,
-	R_StudioSetCullState,
-	R_StudioRenderShadow,
-};
-
-static r_studio_interface_t gStudioDraw =
-{
-	STUDIO_INTERFACE_VERSION,
-	R_StudioDrawModel,
-	R_StudioDrawPlayer,
-};
-
-/*
-===============
-CL_InitStudioAPI
-
-Initialize client studio
-===============
-*/
-void CL_InitStudioAPI( void )
-{
-	pStudioDraw = &gStudioDraw;
-
-	// trying to grab them from client.dll
-	cl_righthand = gEngfuncs.pfnGetCvarPointer( "cl_righthand", 0 );
-
-	// Xash will be used internal StudioModelRenderer
-	if( gEngfuncs.pfnGetStudioModelInterface( STUDIO_INTERFACE_VERSION, &pStudioDraw, &gStudioAPI ))
-		return;
-
-	// NOTE: we always return true even if game interface was not correct
-	// because we need Draw our StudioModels
-	// just restore pointer to builtin function
-	pStudioDraw = &gStudioDraw;
+	pStudioDraw = pDraw;
 }

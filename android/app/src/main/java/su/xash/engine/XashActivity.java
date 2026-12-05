@@ -1,25 +1,32 @@
 package su.xash.engine;
 
 import android.annotation.SuppressLint;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.AssetManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.provider.Settings.Secure;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.DisplayCutout;
 import android.view.WindowManager;
 
 import org.libsdl.app.SDLActivity;
 
-import su.xash.engine.util.AndroidBug5497Workaround;
+import su.xash.engine.util.CrashReports;
+import su.xash.engine.util.Prefs;
+import su.xash.engine.util.SoftKeyboardPan;
 
+import java.io.File;
 import java.util.Arrays;
 import java.util.List;
 
 public class XashActivity extends SDLActivity {
 	private boolean mUseVolumeKeys;
+	private volatile float[] mWindowInsets = new float[4];
 	private String mPackageName;
 	private static final String TAG = "XashActivity";
 
@@ -33,7 +40,43 @@ public class XashActivity extends SDLActivity {
 			getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 		}
 
-		AndroidBug5497Workaround.assistActivity(this);
+		SoftKeyboardPan.assistActivity(this);
+
+		// mSurface is null if SDL failed to start and shows its error dialog
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && mSurface != null) {
+			mSurface.setOnApplyWindowInsetsListener((view, insets) -> {
+				updateWindowInsets(view, insets);
+				return insets;
+			});
+			mSurface.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) ->
+				updateWindowInsets(view, view.getRootWindowInsets()));
+			mSurface.requestApplyInsets();
+		}
+	}
+
+	// JNI reads a snapshot; all View access stays on Android's UI thread.
+	private float[] getWindowInsets() {
+		return mWindowInsets;
+	}
+
+	private void updateWindowInsets(View surface, WindowInsets insets) {
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P)
+			return;
+
+		if (insets == null || surface.getWidth() <= 0 || surface.getHeight() <= 0)
+			return;
+
+		// Only the display cutout: system bars are hidden in immersive mode and reporting them while they're swiped in would shift the whole layout.
+		int left = 0, top = 0, right = 0, bottom = 0;
+		DisplayCutout cutout = insets.getDisplayCutout();
+		if (cutout != null) {
+			left = cutout.getSafeInsetLeft();
+			top = cutout.getSafeInsetTop();
+			right = cutout.getSafeInsetRight();
+			bottom = cutout.getSafeInsetBottom();
+		}
+		float width = surface.getWidth(), height = surface.getHeight();
+		mWindowInsets = new float[] { left / width, top / height, right / width, bottom / height };
 	}
 
 	@Override
@@ -120,9 +163,54 @@ public class XashActivity extends SDLActivity {
 		return getWindow().superDispatchKeyEvent(event);
 	}
 
+	private static void appendStringExtra(StringBuilder sb, Intent intent, String key) {
+		String value = intent.getStringExtra(key);
+		if (value != null)
+			sb.append("  ").append(key).append(" = ").append(value).append('\n');
+	}
+
+	// record intent info, so that it could be consumed later for crash reporting
+	private void recordLaunchInfo() {
+		// do not overwrite current launch info with pending crash log, shouldn't happen but might
+		File pendingCrash = new File(getFilesDir(), "crashes/" + CrashReports.STACKTRACE_NAME);
+		if (pendingCrash.exists() && pendingCrash.length() > 0)
+			return;
+
+		// write Android version, fingerprint, supported abis, etc
+		CrashReports.writeSystemInfo(this);
+
+		// now create intent info and pass it to crash reporting
+		Intent intent = getIntent();
+		if (intent == null)
+			return;
+		StringBuilder sb = new StringBuilder();
+		sb.append("Action: ").append(intent.getAction()).append('\n');
+		sb.append("Data: ").append(intent.getDataString()).append('\n');
+		sb.append("Calling package: ").append(getCallingPackage()).append('\n');
+		sb.append("Extras:\n");
+		// only write intent extras that we care about
+		appendStringExtra(sb, intent, "gamedir");
+		appendStringExtra(sb, intent, "gamelibdir");
+		appendStringExtra(sb, intent, "pakfile");
+		appendStringExtra(sb, intent, "basedir");
+		appendStringExtra(sb, intent, "package");
+		appendStringExtra(sb, intent, "argv");
+		sb.append("  usevolume = ").append(intent.getBooleanExtra("usevolume", false)).append('\n');
+		String[] env = intent.getStringArrayExtra("env");
+		if (env != null)
+			sb.append("  env = ").append(Arrays.toString(env)).append('\n');
+		CrashReports.writeIntentInfo(this, sb.toString());
+	}
+
 	// TODO: REMOVE LATER, temporary launchers support?
 	@Override
 	protected String[] getArguments() {
+		File crashDir = new File(getFilesDir(), "crashes");
+		crashDir.mkdirs();
+		nativeSetenv("XASH3D_CRASH_DIR", crashDir.getAbsolutePath());
+
+		recordLaunchInfo();
+
 		String gamedir = getIntent().getStringExtra("gamedir");
 		if (gamedir == null) gamedir = "valve";
 		nativeSetenv("XASH3D_GAME", gamedir);
@@ -130,16 +218,23 @@ public class XashActivity extends SDLActivity {
 		String gamelibdir = getIntent().getStringExtra("gamelibdir");
 		if (gamelibdir != null) nativeSetenv("XASH3D_GAMELIBDIR", gamelibdir);
 
+		String rodir = System.getenv("XASH3D_RODIR");
+		if (rodir == null) {
+			// FIXME: we are using rodir as a supplier for downloaded game libraries
+			rodir = getFilesDir().getAbsolutePath() + "/gamelibs";
+			nativeSetenv("XASH3D_RODIR", rodir);
+		}
+		Log.i(TAG, "XASH3D_RODIR = " + rodir);
+
 		String pakfile = getIntent().getStringExtra("pakfile");
 		if (pakfile != null) nativeSetenv("XASH3D_EXTRAS_PAK2", pakfile);
 
+		// Not started from the library, use the location from settings
 		String basedir = getIntent().getStringExtra("basedir");
-		if (basedir != null) {
-			nativeSetenv("XASH3D_BASEDIR", basedir);
-		} else {
-			String rootPath = Environment.getExternalStorageDirectory().getAbsolutePath() + "/xash";
-			nativeSetenv("XASH3D_BASEDIR", rootPath);
+		if (basedir == null) {
+			basedir = Prefs.getGamePath(this).getAbsolutePath();
 		}
+		nativeSetenv("XASH3D_BASEDIR", basedir);
 
 		mUseVolumeKeys = getIntent().getBooleanExtra("usevolume", false);
 		mPackageName = getIntent().getStringExtra("package");
@@ -152,18 +247,6 @@ public class XashActivity extends SDLActivity {
 
 		String argv = getIntent().getStringExtra("argv");
 		if (argv == null) argv = "-console -log";
-
-		// stupid check but should be enough
-		if (argv.indexOf(" -dll ") < 0 && gamelibdir == null) {
-			// mobile_hacks hlsdk-portable branch allows us to have few more mods
-			final List<String> mobile_hacks_gamedirs = Arrays.asList(new String[]{
-				"aom", "bdlands", "biglolly", "bshift", "caseclosed",
-				"hl_urbicide", "induction", "redempt", "secret",
-				"sewer_beta", "tot", "vendetta" });
-
-			if (mobile_hacks_gamedirs.contains(gamedir))
-				argv += " -dll @hl";
-		}
 
 		return argv.split(" ");
 	}

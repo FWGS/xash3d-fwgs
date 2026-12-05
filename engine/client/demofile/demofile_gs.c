@@ -39,7 +39,7 @@ struct demo_header_s
 	int     net_protocol;
 	char    map_name[260];
 	char    dll_dir[260];
-	CRC32_t map_crc;
+	uint32_t map_crc;
 	int     directory_offset;
 };
 
@@ -87,7 +87,6 @@ static void DEM_GS_WriteDemoCmdHeader( byte cmd, file_t *file )
 	float dt;
 	int   frame;
 
-	Assert( cmd >= 1 && cmd <= dem_lastcmd );
 	if( !file )
 		return;
 
@@ -700,7 +699,7 @@ static qboolean DEM_GS_StartRecord( file_t *file )
 
 	demo.header.demo_protocol = 5;
 
-	if( cls.legacymode == PROTO_CURRENT )
+	if( cls.net_protocol == PROTO_CURRENT )
 		demo.header.net_protocol = 49;
 	else
 		demo.header.net_protocol = 48;
@@ -815,9 +814,9 @@ static qboolean DEM_GS_StartPlayback( file_t *file )
 	CL_DemoStartPlayback( DEMO_GOLDSRC );
 
 	if( demo.header.net_protocol == 49 )
-		cls.legacymode = PROTO_CURRENT;
+		cls.net_protocol = PROTO_CURRENT;
 	else
-		cls.legacymode = PROTO_GOLDSRC;
+		cls.net_protocol = PROTO_GOLDSRC;
 
 	return true;
 }

@@ -25,8 +25,6 @@ static void SV_GetTrueOrigin( sv_client_t *cl, int edictnum, vec3_t origin );
 
 void SV_ClipPMoveToEntity( physent_t *pe, const vec3_t start, vec3_t mins, vec3_t maxs, const vec3_t end, pmtrace_t *tr )
 {
-	Assert( tr != NULL );
-
 	if( svgame.physFuncs.ClipPMoveToEntity != NULL )
 	{
 		// do custom sweep test
@@ -194,8 +192,7 @@ static void SV_AddLinksToPmove( areanode_t *node, const vec3_t pmove_mins, const
 	vec3_t	mins, maxs;
 	physent_t	*pe;
 
-	pl = EDICT_NUM( svgame.pmove->player_index + 1 );
-	Assert( SV_IsValidEdict( pl ));
+	pl = SV_EdictNum( svgame.pmove->player_index + 1 );
 
 	// touch linked edicts
 	for( l = node->solid_edicts.next; l != &node->solid_edicts; l = next )
@@ -205,10 +202,7 @@ static void SV_AddLinksToPmove( areanode_t *node, const vec3_t pmove_mins, const
 
 		if( check->v.groupinfo != 0 )
 		{
-			if( svs.groupop == GROUP_OP_AND && !FBitSet( check->v.groupinfo, pl->v.groupinfo ))
-				continue;
-
-			if( svs.groupop == GROUP_OP_NAND && FBitSet( check->v.groupinfo, pl->v.groupinfo ))
+			if( !SV_CheckGroupOp( svs.groupop, check->v.groupinfo, pl->v.groupinfo ))
 				continue;
 		}
 
@@ -283,12 +277,13 @@ static void SV_AddLaddersToPmove( areanode_t *node, const vec3_t pmove_mins, con
 {
 	link_t	*l, *next;
 	edict_t	*check;
-	model_t	*mod;
-	physent_t	*pe;
 
 	// get ladder edicts
 	for( l = node->solid_edicts.next; l != &node->solid_edicts; l = next )
 	{
+		model_t	*mod;
+		physent_t	*pe;
+
 		next = l->next;
 		check = EDICT_FROM_AREA( l );
 
@@ -323,19 +318,17 @@ static void SV_AddLaddersToPmove( areanode_t *node, const vec3_t pmove_mins, con
 
 static void GAME_EXPORT pfnParticle( const float *origin, int color, float life, int zpos, int zvel )
 {
-	int	v;
-
 	if( !origin )
 	{
 		Con_Reportf( S_ERROR "%s: NULL origin. Ignored\n", __func__ );
 		return;
 	}
 
-	MSG_WriteByte( &sv.reliable_datagram, svc_particle );
+	MSG_BeginServerCmd( &sv.reliable_datagram, svc_particle );
 	MSG_WriteVec3Coord( &sv.reliable_datagram, origin );
 	MSG_WriteChar( &sv.reliable_datagram, 0 ); // no x-vel
 	MSG_WriteChar( &sv.reliable_datagram, 0 ); // no y-vel
-	v = bound( -128, (zpos * zvel) * 16.0f, 127 );
+	int	v = bound( -128, (zpos * zvel) * 16.0f, 127 );
 	MSG_WriteChar( &sv.reliable_datagram, v ); // write z-vel
 	MSG_WriteByte( &sv.reliable_datagram, 1 );
 	MSG_WriteByte( &sv.reliable_datagram, color );
@@ -391,7 +384,7 @@ static void GAME_EXPORT pfnPlaySound( int channel, const char *sample, float vol
 {
 	edict_t	*ent;
 
-	ent = EDICT_NUM( svgame.pmove->player_index + 1 );
+	ent = SV_EdictNum( svgame.pmove->player_index + 1 );
 	if( !SV_IsValidEdict( ent )) return;
 
 	SV_StartSound( ent, channel, sample, volume, attenuation, fFlags|SND_FILTER_CLIENT, pitch );
@@ -402,7 +395,7 @@ static void GAME_EXPORT pfnPlaybackEventFull( int flags, int clientindex, word e
 {
 	edict_t	*ent;
 
-	ent = EDICT_NUM( clientindex + 1 );
+	ent = SV_EdictNum( clientindex + 1 );
 	if( !SV_IsValidEdict( ent )) return;
 
 	// GoldSrc always sets FEV_NOTHOST in PMove version of this function
@@ -441,8 +434,6 @@ SV_InitClientMove
 */
 void SV_InitClientMove( void )
 {
-	int	i;
-
 	Pmove_Init ();
 
 	svgame.pmove->server = true;
@@ -450,7 +441,7 @@ void SV_InitClientMove( void )
 	svgame.pmove->runfuncs = false;
 
 	// enumerate client hulls
-	for( i = 0; i < MAX_MAP_HULLS; i++ )
+	for( int i = 0; i < MAX_MAP_HULLS; i++ )
 	{
 		if( svgame.dllFuncs.pfnGetHullBounds( i, host.player_mins[i], host.player_maxs[i] ))
 			Con_Reportf( "SV: hull%i, player_mins: %g %g %g, player_maxs: %g %g %g\n", i,
@@ -484,7 +475,7 @@ void SV_InitClientMove( void )
 	svgame.pmove->COM_FileSize = COM_FileSize;
 	svgame.pmove->COM_LoadFile = COM_LoadFile;
 	svgame.pmove->COM_FreeFile = COM_FreeFile;
-	svgame.pmove->memfgets = COM_MemFgets;
+	svgame.pmove->memfgets = Q_memfgets;
 	svgame.pmove->PM_PlaySound = pfnPlaySound;
 	svgame.pmove->PM_TraceTexture = pfnTraceTexture;
 	svgame.pmove->PM_PlaybackEventFull = pfnPlaybackEventFull;
@@ -522,10 +513,8 @@ static void SV_SetupPMove( playermove_t *pmove, sv_client_t *cl, usercmd_t *ucmd
 {
 	vec3_t	absmin, absmax;
 	edict_t	*clent = cl->edict;
-	int	i;
 
-	svgame.globals->frametime = (ucmd->msec * 0.001f);
-
+	pmove->frametime = ucmd->msec / 1000.0f;
 	pmove->player_index = NUM_FOR_EDICT( clent ) - 1;
 	pmove->multiplayer = (svs.maxclients > 1) ? true : false;
 	pmove->time = (float)(cl->timebase * 1000.0);
@@ -544,7 +533,6 @@ static void SV_SetupPMove( playermove_t *pmove, sv_client_t *cl, usercmd_t *ucmd
 	pmove->flFallVelocity = clent->v.flFallVelocity;
 	pmove->flSwimTime = clent->v.flSwimTime;
 	VectorCopy( clent->v.punchangle, pmove->punchangle );
-	pmove->flNextPrimaryAttack = 0.0f; // not used by PM_ code
 	pmove->effects = clent->v.effects;
 	pmove->flags = clent->v.flags;
 	pmove->gravity = clent->v.gravity;
@@ -555,7 +543,6 @@ static void SV_SetupPMove( playermove_t *pmove, sv_client_t *cl, usercmd_t *ucmd
 	pmove->deadflag = clent->v.deadflag;
 	pmove->spectator = 0; // spectator physic all execute on client
 	pmove->movetype = clent->v.movetype;
-	if( pmove->multiplayer ) pmove->onground = -1;
 	pmove->waterlevel = clent->v.waterlevel;
 	pmove->watertype = clent->v.watertype;
 	pmove->maxspeed = svgame.movevars.maxspeed; // GoldSrc uses sv_maxspeed here?
@@ -582,7 +569,7 @@ static void SV_SetupPMove( playermove_t *pmove, sv_client_t *cl, usercmd_t *ucmd
 	pmove->numphysent = 0;
 	pmove->nummoveent = 0;
 
-	for( i = 0; i < 3; i++ )
+	for( int i = 0; i < 3; i++ )
 	{
 		absmin[i] = clent->v.origin[i] - 256.0f;
 		absmax[i] = clent->v.origin[i] + 256.0f;
@@ -595,6 +582,23 @@ static void SV_SetupPMove( playermove_t *pmove, sv_client_t *cl, usercmd_t *ucmd
 
 	SV_AddLinksToPmove( sv_areanodes, absmin, absmax );
 	SV_AddLaddersToPmove( sv_areanodes, absmin, absmax );
+
+	// restore onground from the player's previous move, like the client prediction does
+	// mods that skip PM_CategorizePosition (Firearms bipod) rely on it
+	pmove->onground = -1;
+	if( FBitSet( clent->v.flags, FL_ONGROUND ))
+	{
+		int ground = SV_IsValidEdict( clent->v.groundentity ) ? NUM_FOR_EDICT( clent->v.groundentity ) : 0;
+
+		for( int i = 0; i < pmove->numphysent; i++ )
+		{
+			if( pmove->physents[i].info == ground )
+			{
+				pmove->onground = i;
+				break;
+			}
+		}
+	}
 }
 
 static void SV_FinishPMove( playermove_t *pmove, sv_client_t *cl )
@@ -645,7 +649,7 @@ static void SV_FinishPMove( playermove_t *pmove, sv_client_t *cl )
 	else if( pmove->onground >= 0 && pmove->onground < pmove->numphysent )
 	{
 		SetBits( clent->v.flags, FL_ONGROUND );
-		clent->v.groundentity = EDICT_NUM( pmove->physents[pmove->onground].info );
+		clent->v.groundentity = SV_EdictNum( pmove->physents[pmove->onground].info );
 	}
 
 	// angles
@@ -666,12 +670,9 @@ static void SV_FinishPMove( playermove_t *pmove, sv_client_t *cl )
 
 static entity_state_t *SV_FindEntInPack( int index, client_frame_t *frame )
 {
-	entity_state_t	*state;
-	int		i;
-
-	for( i = 0; i < frame->num_entities; i++ )
+	for( int i = 0; i < frame->num_entities; i++ )
 	{
-		state = &svs.packet_entities[(frame->first_entity+i)%svs.num_client_entities];
+		entity_state_t	*state = &svs.packet_entities[(frame->first_entity+i)%svs.num_client_entities];
 
 		if( state->number == index )
 			return state;
@@ -681,9 +682,7 @@ static entity_state_t *SV_FindEntInPack( int index, client_frame_t *frame )
 
 static qboolean SV_UnlagCheckTeleport( vec3_t old_pos, vec3_t new_pos )
 {
-	int	i;
-
-	for( i = 0; i < 3; i++ )
+	for( int i = 0; i < 3; i++ )
 	{
 		if( fabs( old_pos[i] - new_pos[i] ) > 64.0f )
 			return true;
@@ -693,12 +692,11 @@ static qboolean SV_UnlagCheckTeleport( vec3_t old_pos, vec3_t new_pos )
 
 static void SV_SetupMoveInterpolant( sv_client_t *cl )
 {
-	int		i, j, clientnum;
+	int		i;
 	float		finalpush, lerp_msec;
 	float		latency, lerpFrac;
 	client_frame_t	*frame, *frame2;
-	entity_state_t	*state, *lerpstate;
-	vec3_t		curpos, newpos;
+	entity_state_t	*state;
 	sv_client_t	*check;
 	sv_interp_t	*lerp;
 
@@ -727,16 +725,19 @@ static void SV_SetupMoveInterpolant( sv_client_t *cl )
 
 	if( sv_maxunlag.value != 0.0f )
 	{
-		if (sv_maxunlag.value < 0.0f )
-			Cvar_SetValue( "sv_maxunlag", 0.0f );
+		if( sv_maxunlag.value < 0.0f )
+			Cvar_DirectSet( &sv_maxunlag, "0" );
+
 		latency = Q_min( latency, sv_maxunlag.value );
 	}
 
 	lerp_msec = cl->lastcmd.lerp_msec * 0.001f;
-	if( lerp_msec > 0.1f ) lerp_msec = 0.1f;
 
-	if( lerp_msec < cl->cl_updaterate )
-		lerp_msec = cl->cl_updaterate;
+	if( lerp_msec > 0.1f )
+		lerp_msec = 0.1f;
+
+	if( lerp_msec < cl->next_messageinterval )
+		lerp_msec = cl->next_messageinterval;
 
 	finalpush = ( host.realtime - latency - lerp_msec ) + sv_unlagpush.value;
 	if( finalpush > host.realtime ) finalpush = host.realtime; // pushed too much ?
@@ -747,7 +748,7 @@ static void SV_SetupMoveInterpolant( sv_client_t *cl )
 	{
 		frame = &cl->frames[(cl->netchan.outgoing_sequence - (i + 1)) & SV_UPDATE_MASK];
 
-		for( j = 0; j < frame->num_entities; j++ )
+		for( int j = 0; j < frame->num_entities; j++ )
 		{
 			state = &svs.packet_entities[(frame->first_entity+j)%svs.num_client_entities];
 
@@ -801,6 +802,10 @@ static void SV_SetupMoveInterpolant( sv_client_t *cl )
 
 	for( i = 0; i < frame->num_entities; i++ )
 	{
+		int		clientnum;
+		entity_state_t	*lerpstate;
+		vec3_t		curpos, newpos;
+
 		state = &svs.packet_entities[(frame->first_entity+i)%svs.num_client_entities];
 
 		if( state->number < 1 || state->number > svs.maxclients )
@@ -844,7 +849,6 @@ static void SV_SetupMoveInterpolant( sv_client_t *cl )
 static void SV_RestoreMoveInterpolant( sv_client_t *cl )
 {
 	sv_client_t	*check;
-	sv_interp_t	*oldlerp;
 	int		i;
 
 	if( !has_update )
@@ -858,6 +862,8 @@ static void SV_RestoreMoveInterpolant( sv_client_t *cl )
 
 	for( i = 0, check = svs.clients; i < svs.maxclients; i++, check++ )
 	{
+		sv_interp_t	*oldlerp;
+
 		if( check->state != cs_spawned || check == cl )
 			continue;
 
@@ -884,12 +890,8 @@ SV_RunCmd
 */
 void SV_RunCmd( sv_client_t *cl, usercmd_t *ucmd, int random_seed )
 {
-	edict_t	*clent, *touch;
+	edict_t	*clent;
 	double	frametime;
-	int	i, oldmsec;
-	pmtrace_t	*pmtrace;
-	trace_t	trace;
-	vec3_t	oldvel;
 	usercmd_t cmd;
 
 	// if the player got kicked, do not process commands
@@ -922,7 +924,7 @@ void SV_RunCmd( sv_client_t *cl, usercmd_t *ucmd, int random_seed )
 	// chop up very long commands
 	if( cmd.msec > 50 )
 	{
-		oldmsec = ucmd->msec;
+		int	oldmsec = ucmd->msec;
 		cmd.msec = oldmsec / 2;
 		SV_RunCmd( cl, &cmd, random_seed );
 		cmd.msec = oldmsec / 2;
@@ -980,13 +982,15 @@ void SV_RunCmd( sv_client_t *cl, usercmd_t *ucmd, int random_seed )
 		{
 			// link into place and touch triggers
 			SV_LinkEdict( clent, true );
-			VectorCopy( clent->v.velocity, oldvel ); // save velocity
+			vec3_t oldvel = Vec3( clent->v.velocity ); // save velocity
 
 			// touch other objects
-			for( i = 0; i < svgame.pmove->numtouch; i++ )
+			for( int i = 0; i < svgame.pmove->numtouch; i++ )
 			{
-				pmtrace = &svgame.pmove->touchindex[i];
-				touch = EDICT_NUM( svgame.pmove->physents[pmtrace->ent].info );
+				pmtrace_t *pmtrace = &svgame.pmove->touchindex[i];
+				edict_t *touch = SV_EdictNum( svgame.pmove->physents[pmtrace->ent].info );
+				trace_t trace;
+
 				VectorCopy( pmtrace->deltavelocity, clent->v.velocity );
 				PM_ConvertTrace( &trace, pmtrace, touch );
 				SV_Impact( touch, clent, &trace );

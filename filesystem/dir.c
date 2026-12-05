@@ -65,9 +65,8 @@ static qboolean Platform_GetDirectoryCaseSensitivity( const char *dir )
 	return true;
 #elif XASH_LINUX && defined( FS_IOC_GETFLAGS )
 	int flags = 0;
-	int fd;
+	int fd = open( dir, O_RDONLY | O_NONBLOCK );
 
-	fd = open( dir, O_RDONLY | O_NONBLOCK );
 	if( fd < 0 )
 		return true;
 
@@ -96,9 +95,10 @@ static void FS_FreeDirEntries( dir_t *dir )
 {
 	if( dir->entries )
 	{
-		int i;
-		for( i = 0; i < dir->numentries; i++ )
+		for( int i = 0; i < dir->numentries; i++ )
 			FS_FreeDirEntries( &dir->entries[i] );
+
+		Mem_Free( dir->entries );
 		dir->entries = NULL;
 	}
 
@@ -107,12 +107,10 @@ static void FS_FreeDirEntries( dir_t *dir )
 
 static void FS_InitDirEntries( dir_t *dir, const stringlist_t *list )
 {
-	int i;
-
 	dir->numentries = list->numstrings;
 	dir->entries = Mem_Malloc( fs_mempool, sizeof( dir_t ) * dir->numentries );
 
-	for( i = 0; i < list->numstrings; i++ )
+	for( int i = 0; i < list->numstrings; i++ )
 	{
 		dir_t *entry = &dir->entries[i];
 
@@ -156,24 +154,37 @@ static void FS_PopulateDirEntries( dir_t *dir, const char *path )
 	stringlistfreecontents( &list );
 }
 
-static int FS_FindDirEntry( dir_t *dir, const char *name )
+static int FS_FindDirEntry( const dir_t *dir, const char *name, qboolean exact )
 {
-	int left, right;
-
 	// look for the file (binary search)
-	left = 0;
-	right = dir->numentries - 1;
+	int left = 0;
+	int right = dir->numentries - 1;
 
 	while( left <= right )
 	{
-		int   middle = (left + right) / 2;
-		int	diff;
-
-		diff = Q_stricmp( dir->entries[middle].name, name );
+		int middle = (left + right) / 2;
+		int diff = Q_stricmp( dir->entries[middle].name, name );
 
 		// found it
 		if( !diff )
-			return middle;
+		{
+			int i = middle;
+
+			if( !Q_strcmp( dir->entries[middle].name, name ))
+				return middle;
+
+			// names that only differ by case are next to each other, prefer the exact one
+			while( i > 0 && !Q_stricmp( dir->entries[i - 1].name, name ))
+				i--;
+
+			for( ; i < dir->numentries && !Q_stricmp( dir->entries[i].name, name ); i++ )
+			{
+				if( !Q_strcmp( dir->entries[i].name, name ))
+					return i;
+			}
+
+			return exact ? -1 : middle;
+		}
 
 		// if we're too far in the list
 		if( diff > 0 )
@@ -185,7 +196,6 @@ static int FS_FindDirEntry( dir_t *dir, const char *name )
 
 static void FS_MergeDirEntries( dir_t *dir, const stringlist_t *list )
 {
-	int i;
 	dir_t temp;
 
 	// glorified realloc for sorted dir entries
@@ -194,7 +204,7 @@ static void FS_MergeDirEntries( dir_t *dir, const stringlist_t *list )
 
 	FS_InitDirEntries( &temp, list );
 
-	for( i = 0; i < dir->numentries; i++ )
+	for( int i = 0; i < dir->numentries; i++ )
 	{
 		dir_t *oldentry = &dir->entries[i];
 		dir_t *newentry;
@@ -204,8 +214,9 @@ static void FS_MergeDirEntries( dir_t *dir, const stringlist_t *list )
 		if( oldentry->entries == NULL )
 			continue;
 
-		// try to find this directory in new tree
-		j = FS_FindDirEntry( &temp, oldentry->name );
+		// try to find this directory in new tree, by exact name, or directories
+		// that only differ by case would end up in the same entry and leak
+		j = FS_FindDirEntry( &temp, oldentry->name, true );
 
 		// not found, free memory
 		if( j < 0 )
@@ -245,30 +256,38 @@ static int FS_MaybeUpdateDirEntries( dir_t *dir, const char *path, const char *e
 	else if( dir->numentries <= DIRENTRY_EMPTY_DIRECTORY ) // not initialized or was empty
 	{
 		FS_InitDirEntries( dir, &list );
-		ret = FS_FindDirEntry( dir, entryname );
+		ret = FS_FindDirEntry( dir, entryname, false );
 	}
 	else if( list.numstrings != dir->numentries ) // quick update
 	{
 		FS_MergeDirEntries( dir, &list );
-		ret = FS_FindDirEntry( dir, entryname );
+		ret = FS_FindDirEntry( dir, entryname, false );
 	}
 	else
 	{
 		// do heavy compare if directory now have an entry we need
-		int i;
+		// don't merge if we already have it, an entry that is listed
+		// but doesn't exist on disk would rebuild the tree on every lookup
+		qboolean found = false, changed = false;
 
-		for( i = 0; i < list.numstrings; i++ )
+		for( int i = 0; i < list.numstrings; i++ )
 		{
-			if( !Q_stricmp( list.strings[i], entryname ))
+			if( Q_stricmp( list.strings[i], entryname ))
+				continue;
+
+			found = true;
+
+			if( FS_FindDirEntry( dir, list.strings[i], true ) < 0 )
+			{
+				changed = true;
 				break;
+			}
 		}
 
-		if( i != list.numstrings )
-		{
+		if( changed )
 			FS_MergeDirEntries( dir, &list );
-			ret = FS_FindDirEntry( dir, entryname );
-		}
-		else ret = -1;
+
+		ret = found ? FS_FindDirEntry( dir, entryname, false ) : -1;
 	}
 
 	stringlistfreecontents( &list );
@@ -292,22 +311,33 @@ static inline qboolean FS_AppendToPath( char *dst, size_t *pi, const size_t len,
 
 qboolean FS_FixFileCase( dir_t *dir, const char *path, char *dst, const size_t len, qboolean createpath )
 {
-	const char *prev;
-	const char *next;
 	size_t i = 0;
 
 	if( !FS_AppendToPath( dst, &i, len, dir->name, path, "init" ))
 		return false;
 
 	// nothing to fix
-	if( !COM_CheckStringEmpty( path ))
+	if( COM_StringEmpty( path ))
 		return true;
 
-	for( prev = path, next = Q_strchrnul( prev, '/' );
+	// we can't and shouldn't track parent directories to not track the whole filesystem
+	// exit early for this case
+	// FIXME: track the path to catch other cases
+	if( !Q_strncmp( path, "..", 2 ) && ( path[2] == '\0' || path[2] == '/' ))
+	{
+		if( !FS_AppendToPath( dst, &i, len, path, path, "escape to parent directory" ))
+			return false;
+
+		// check file existense
+		return createpath ? true : FS_SysFileOrFolderExists( dst );
+	}
+
+	for( const char *prev = path, *next = Q_strchrnul( prev, '/' );
 		  ;
 		  prev = next + 1, next = Q_strchrnul( prev, '/' ))
 	{
 		qboolean uptodate = false; // do not run second scan if we're just updated our directory list
+		dir_t *parent;
 		size_t temp;
 		char entryname[MAX_SYSPATH];
 		int ret;
@@ -333,7 +363,7 @@ qboolean FS_FixFileCase( dir_t *dir, const char *path, char *dst, const size_t l
 		Q_strncpy( entryname, prev, next - prev + 1 );
 
 		// didn't found, but does it exists in FS?
-		if(( ret = FS_FindDirEntry( dir, entryname )) < 0 )
+		if(( ret = FS_FindDirEntry( dir, entryname, false )) < 0 )
 		{
 			// if we're creating files or folders, we don't care if path doesn't exist
 			// so copy everything that's left and exit without an error
@@ -343,7 +373,8 @@ qboolean FS_FixFileCase( dir_t *dir, const char *path, char *dst, const size_t l
 			uptodate = true;
 		}
 
-		dir = &dir->entries[ret];
+		parent = dir;
+		dir = &parent->entries[ret];
 		temp = i;
 		if( !FS_AppendToPath( dst, &temp, len, dir->name, path, "case fix" ))
 			return false;
@@ -352,12 +383,15 @@ qboolean FS_FixFileCase( dir_t *dir, const char *path, char *dst, const size_t l
 		{
 			dst[i] = 0; // strip failed part
 
+			// rescan the directory that holds the entry, not the entry itself,
+			// and append the found name right after the stripped part
 			// if we're creating files or folders, we don't care if path doesn't exist
 			// so copy everything that's left and exit without an error
-			if(( ret = FS_MaybeUpdateDirEntries( dir, dst, entryname )) < 0 )
+			if(( ret = FS_MaybeUpdateDirEntries( parent, dst, entryname )) < 0 )
 				return createpath ? FS_AppendToPath( dst, &i, len, prev, path, "create path rescan" ) : false;
 
-			dir = &dir->entries[ret];
+			dir = &parent->entries[ret];
+			temp = i;
 			if( !FS_AppendToPath( dst, &temp, len, dir->name, path, "case fix rescan" ))
 				return false;
 		}
@@ -407,15 +441,13 @@ static void FS_Search_DIR( searchpath_t *search, stringlist_t *list, const char 
 {
 	string netpath, temp;
 	stringlist_t dirlist;
-	const char *slash, *backslash, *colon, *separator;
-	int basepathlength, dirlistindex, resultlistindex;
+	const char *slash = Q_strrchr( pattern, '/' );
+	const char *backslash = Q_strrchr( pattern, '\\' );
+	const char *colon = Q_strrchr( pattern, ':' );
+	const char *separator = Q_max( slash, backslash );
+	int basepathlength, dirlistindex;
 	char *basepath;
 
-	slash = Q_strrchr( pattern, '/' );
-	backslash = Q_strrchr( pattern, '\\' );
-	colon = Q_strrchr( pattern, ':' );
-
-	separator = Q_max( slash, backslash );
 	separator = Q_max( separator, colon );
 
 	basepathlength = separator ? (separator + 1 - pattern) : 0;
@@ -440,6 +472,8 @@ static void FS_Search_DIR( searchpath_t *search, stringlist_t *list, const char 
 
 		if( matchpattern( temp, (char *)pattern, true ) )
 		{
+			int resultlistindex;
+
 			for( resultlistindex = 0; resultlistindex < list->numstrings; resultlistindex++ )
 			{
 				if( !Q_strcmp( list->strings[resultlistindex], temp ) )
@@ -466,8 +500,8 @@ static int FS_FileTime_DIR( searchpath_t *search, const char *filename )
 
 static file_t *FS_OpenFile_DIR( searchpath_t *search, const char *filename, const char *mode, int pack_ind )
 {
-	file_t *f;
 	char path[MAX_SYSPATH];
+	file_t *f;
 
 	Q_snprintf( path, sizeof( path ), "%s%s", search->filename, filename );
 	f = FS_SysOpen( path, mode );
@@ -505,9 +539,8 @@ void FS_InitDirectorySearchpath( searchpath_t *search, const char *path, int fla
 
 searchpath_t *FS_AddDir_Fullpath( const char *path, int flags )
 {
-	searchpath_t *search;
+	searchpath_t *search = (searchpath_t *)Mem_Calloc( fs_mempool, sizeof( searchpath_t ));
 
-	search = (searchpath_t *)Mem_Calloc( fs_mempool, sizeof( searchpath_t ));
 	FS_InitDirectorySearchpath( search, path, flags );
 	Con_Printf( "Adding directory: %s\n", path );
 

@@ -53,14 +53,12 @@ can just be stored out and get a proper hull_t structure.
 */
 static void SV_InitBoxHull( void )
 {
-	int	i;
-
 	box_hull.clipnodes16 = (mclipnode16_t *)box_clipnodes16;
 	box_hull.planes = box_planes;
 	box_hull.firstclipnode = 0;
 	box_hull.lastclipnode = 5;
 
-	for( i = 0; i < 6; i++ )
+	for( int i = 0; i < 6; i++ )
 	{
 		box_planes[i].type = i>>1;
 		box_planes[i].normal[i>>1] = 1;
@@ -108,9 +106,9 @@ check clients only
 */
 static qboolean SV_CheckSphereIntersection( edict_t *ent, const vec3_t start, const vec3_t end )
 {
-	int		i, sequence;
+	int		sequence;
 	float		radiusSquared;
-	vec3_t		traceOrg, traceDir;
+	vec3_t		traceDir;
 	studiohdr_t	*pstudiohdr;
 	mstudioseqdesc_t	*pseqdesc;
 	model_t		*mod;
@@ -130,11 +128,11 @@ static qboolean SV_CheckSphereIntersection( edict_t *ent, const vec3_t start, co
 
 	pseqdesc = (mstudioseqdesc_t *)((byte *)pstudiohdr + pstudiohdr->seqindex) + sequence;
 
-	VectorCopy( start, traceOrg );
+	vec3_t traceOrg = Vec3( start );
 	VectorSubtract( end, start, traceDir );
 	radiusSquared = 0.0f;
 
-	for ( i = 0; i < 3; i++ )
+	for ( int i = 0; i < 3; i++ )
 		radiusSquared += Q_max( fabs( pseqdesc->bbmin[i] ), fabs( pseqdesc->bbmax[i] ));
 
 	return SphereIntersect( ent->v.origin, radiusSquared, traceOrg, traceDir );
@@ -189,7 +187,7 @@ static hull_t *SV_HullForBsp( edict_t *ent, const vec3_t mins, const vec3_t maxs
 	model = SV_ModelHandle( ent->v.modelindex );
 
 	if( !model || model->type != mod_brush )
-		Host_Error( "Entity %i (%s) SOLID_BSP with a non bsp model %s\n", NUM_FOR_EDICT( ent ), SV_ClassName( ent ), STRING( ent->v.model ));
+		Host_Error( "Entity %i (%s) SOLID_BSP with a non bsp model %s\n", NUM_FOR_EDICT( ent ), SV_ClassName( ent ), SV_GetString( ent->v.model ));
 
 	VectorSubtract( maxs, mins, size );
 
@@ -326,12 +324,11 @@ static hull_t *SV_HullForStudioModel( edict_t *ent, vec3_t mins, vec3_t maxs, ve
 			mstudioseqdesc_t	*pseqdesc;
 			byte		controller[4];
 			byte		blending[2];
-			vec3_t		angles;
 			int		iBlend;
 
 			pstudio = Mod_StudioExtradata( mod );
 			pseqdesc = (mstudioseqdesc_t *)((byte *)pstudio + pstudio->seqindex) + ent->v.sequence;
-			VectorCopy( ent->v.angles, angles );
+			vec3_t angles = Vec3( ent->v.angles );
 
 			SV_StudioPlayerBlend( pseqdesc, &iBlend, &angles[PITCH] );
 
@@ -423,8 +420,6 @@ static areanode_t *SV_CreateAreaNode( int depth, vec3_t mins, vec3_t maxs )
 {
 	areanode_t	*anode;
 	vec3_t		size;
-	vec3_t		mins1, maxs1;
-	vec3_t		mins2, maxs2;
 
 	anode = &sv_areanodes[sv_numareanodes++];
 
@@ -445,10 +440,10 @@ static areanode_t *SV_CreateAreaNode( int depth, vec3_t mins, vec3_t maxs )
 	else anode->axis = 1;
 
 	anode->dist = 0.5f * ( maxs[anode->axis] + mins[anode->axis] );
-	VectorCopy( mins, mins1 );
-	VectorCopy( mins, mins2 );
-	VectorCopy( maxs, maxs1 );
-	VectorCopy( maxs, maxs2 );
+	vec3_t mins1 = Vec3( mins );
+	vec3_t mins2 = Vec3( mins );
+	vec3_t maxs1 = Vec3( maxs );
+	vec3_t maxs2 = Vec3( maxs );
 
 	maxs1[anode->axis] = mins2[anode->axis] = anode->dist;
 	anode->children[0] = SV_CreateAreaNode( depth+1, mins2, maxs2 );
@@ -465,12 +460,10 @@ SV_ClearWorld
 */
 void SV_ClearWorld( void )
 {
-	int	i;
-
 	SV_InitBoxHull(); // for box testing
 
 	// clear lightstyles
-	for( i = 0; i < MAX_LIGHTSTYLES; i++ )
+	for( int i = 0; i < MAX_LIGHTSTYLES; i++ )
 	{
 		sv.lightstyles[i].value = 256.0f;
 		sv.lightstyles[i].time = 0.0f;
@@ -506,14 +499,15 @@ SV_TouchLinks
 static void SV_TouchLinks( edict_t *ent, areanode_t *node )
 {
 	link_t	*l, *next;
-	edict_t	*touch;
-	hull_t	*hull;
-	vec3_t	test, offset;
-	model_t	*mod;
 
 	// touch linked edicts
 	for( l = node->trigger_edicts.next; l != &node->trigger_edicts; l = next )
 	{
+		edict_t	*touch;
+		hull_t	*hull;
+		vec3_t	test, offset;
+		model_t	*mod;
+
 		next = l->next;
 		touch = EDICT_FROM_AREA( l );
 
@@ -528,14 +522,8 @@ static void SV_TouchLinks( edict_t *ent, areanode_t *node )
 			if( touch == ent || touch->v.solid != SOLID_TRIGGER ) // disabled ?
 				continue;
 
-			if( touch->v.groupinfo && ent->v.groupinfo )
-			{
-				if( svs.groupop == GROUP_OP_AND && !FBitSet( touch->v.groupinfo, ent->v.groupinfo ))
-					continue;
-
-				if( svs.groupop == GROUP_OP_NAND && FBitSet( touch->v.groupinfo, ent->v.groupinfo ))
-					continue;
-			}
+			if( !SV_CheckGroupTrace( touch, ent ))
+				continue;
 
 			if( !BoundsIntersect( ent->v.absmin, ent->v.absmax, touch->v.absmin, touch->v.absmax ))
 				continue;
@@ -593,7 +581,6 @@ SV_FindTouchedLeafs
 static void SV_FindTouchedLeafs( edict_t *ent, model_t *mod, mnode_t *node, int *headnode )
 {
 	int	sides;
-	mleaf_t	*leaf;
 
 	if( node->contents == CONTENTS_SOLID )
 		return;
@@ -609,7 +596,7 @@ static void SV_FindTouchedLeafs( edict_t *ent, model_t *mod, mnode_t *node, int 
 		}
 		else
 		{
-			leaf = (mleaf_t *)node;
+			mleaf_t	*leaf = (mleaf_t *)node;
 			if( FBitSet( mod->flags, MODEL_QBSP2 ))
 				ent->leafnums32[ent->num_leafs] = leaf->cluster;
 			else
@@ -640,7 +627,6 @@ SV_LinkEdict
 void GAME_EXPORT SV_LinkEdict( edict_t *ent, qboolean touch_triggers )
 {
 	areanode_t	*node;
-	int		headnode;
 
 	if( ent->area.prev ) SV_UnlinkEdict( ent );	// unlink from old position
 	if( ent == svgame.edicts ) return;		// don't add the world
@@ -657,10 +643,11 @@ void GAME_EXPORT SV_LinkEdict( edict_t *ent, qboolean touch_triggers )
 	}
 	else
 	{
+		int		headnode = -1;
+
 		// link to PVS leafs
 		ent->num_leafs = 0;
 		ent->headnode = -1;
-		headnode = -1;
 
 		if( ent->v.modelindex )
 			SV_FindTouchedLeafs( ent, sv.worldmodel, sv.worldmodel->nodes, &headnode );
@@ -715,14 +702,15 @@ POINT TESTING IN HULLS
 static void SV_WaterLinks( const vec3_t origin, int *pCont, areanode_t *node )
 {
 	link_t	*l, *next;
-	edict_t	*touch;
-	hull_t	*hull;
-	vec3_t	test, offset;
-	model_t	*mod;
 
 	// get water edicts
 	for( l = node->solid_edicts.next; l != &node->solid_edicts; l = next )
 	{
+		edict_t	*touch;
+		hull_t	*hull;
+		vec3_t	test, offset;
+		model_t	*mod;
+
 		next = l->next;
 		touch = EDICT_FROM_AREA( l );
 
@@ -731,10 +719,7 @@ static void SV_WaterLinks( const vec3_t origin, int *pCont, areanode_t *node )
 
 		if( touch->v.groupinfo )
 		{
-			if( svs.groupop == GROUP_OP_AND && !FBitSet( touch->v.groupinfo, svs.groupmask ))
-				continue;
-
-			if( svs.groupop == GROUP_OP_NAND && FBitSet( touch->v.groupinfo, svs.groupmask ))
+			if( !SV_CheckGroupOp( svs.groupop, touch->v.groupinfo, svs.groupmask ))
 				continue;
 		}
 
@@ -838,10 +823,8 @@ void SV_ClipMoveToEntity( edict_t *ent, const vec3_t start, vec3_t mins, vec3_t 
 	hull_t	*hull;
 	model_t	*model;
 	vec3_t	start_l, end_l;
-	vec3_t	offset, temp;
-	int	last_hitgroup;
-	trace_t	trace_hitbox;
-	int	i, j, hullcount;
+	vec3_t	offset;
+	int	hullcount;
 	qboolean	rotated, transform_bbox;
 	matrix4x4	matrix;
 
@@ -889,7 +872,7 @@ void SV_ClipMoveToEntity( edict_t *ent, const vec3_t start, vec3_t mins, vec3_t 
 			World_TransformAABB( matrix, mins, maxs, out_mins, out_maxs );
 			VectorSubtract( hull->clip_mins, out_mins, offset ); // calc new local offset
 
-			for( j = 0; j < 3; j++ )
+			for( int j = 0; j < 3; j++ )
 			{
 				if( start_l[j] >= 0.0f )
 					start_l[j] -= offset[j];
@@ -912,9 +895,10 @@ void SV_ClipMoveToEntity( edict_t *ent, const vec3_t start, vec3_t mins, vec3_t 
 	}
 	else
 	{
-		last_hitgroup = 0;
+		int	last_hitgroup = 0;
+		trace_t	trace_hitbox;
 
-		for( i = 0; i < hullcount; i++ )
+		for( int i = 0; i < hullcount; i++ )
 		{
 			PM_InitTrace( &trace_hitbox, end );
 
@@ -944,7 +928,7 @@ void SV_ClipMoveToEntity( edict_t *ent, const vec3_t start, vec3_t mins, vec3_t 
 		if( rotated )
 		{
 			// transform plane
-			VectorCopy( trace->plane.normal, temp );
+			vec3_t temp = Vec3( trace->plane.normal );
 			Matrix4x4_TransformPositivePlane( matrix, temp, trace->plane.dist, trace->plane.normal, &trace->plane.dist );
 		}
 		else
@@ -969,7 +953,7 @@ continue the trace to the edges of the portal cutout instead.
 static void SV_PortalCSG( edict_t *portal, const vec3_t trace_mins, const vec3_t trace_maxs, const vec3_t start, const vec3_t end, trace_t *trace )
 {
 	vec4_t	planes[6];	//far, near, right, left, up, down
-	int	plane, k;
+	int	plane;
 	vec3_t	worldpos;
 	float	bestfrac;
 	int	hitplane;
@@ -1010,7 +994,7 @@ static void SV_PortalCSG( edict_t *portal, const vec3_t trace_mins, const vec3_t
 		float	d = DotProduct( worldpos, planes[plane] );
 		vec3_t	nearest;
 
-		for( k = 0; k < 3; k++ )
+		for( int k = 0; k < 3; k++ )
 			nearest[k] = (planes[plane][k]>=0) ? trace_maxs[k] : trace_mins[k];
 
 		// front plane gets further away with side
@@ -1091,8 +1075,9 @@ void SV_CustomClipMoveToEntity( edict_t *ent, const vec3_t start, vec3_t mins, v
 	}
 	else
 	{
-		// function is missed, so we didn't hit anything
-		trace->allsolid = false;
+		// no callbacks are provided, so the game doesn't know about SOLID_CUSTOM:
+		// clip against the entity bbox, like GoldSrc does for out-of-range solid values
+		SV_ClipMoveToEntity( ent, start, mins, maxs, end, trace );
 	}
 }
 
@@ -1108,14 +1093,8 @@ static qboolean SV_ClipToEntity( edict_t *touch, moveclip_t *clip )
 	trace_t	trace;
 	model_t	*mod;
 
-	if( touch->v.groupinfo && SV_IsValidEdict( clip->passedict ) && clip->passedict->v.groupinfo != 0 )
-	{
-		if( svs.groupop == GROUP_OP_AND && !FBitSet( touch->v.groupinfo, clip->passedict->v.groupinfo ))
-			return true;
-
-		if( svs.groupop == GROUP_OP_NAND && FBitSet( touch->v.groupinfo, clip->passedict->v.groupinfo ))
-			return true;
-	}
+	if( SV_IsValidEdict( clip->passedict ) && !SV_CheckGroupTrace( touch, clip->passedict ))
+		return true;
 
 	if( touch == clip->passedict || touch->v.solid == SOLID_NOT )
 		return true;
@@ -1210,11 +1189,12 @@ Mins and maxs enclose the entire area swept by the move
 static void SV_ClipToLinks( areanode_t *node, moveclip_t *clip )
 {
 	link_t	*l, *next;
-	edict_t	*touch;
 
 	// touch linked edicts
 	for( l = node->solid_edicts.next; l != &node->solid_edicts; l = next )
 	{
+		edict_t	*touch;
+
 		next = l->next;
 
 		touch = EDICT_FROM_AREA( l );
@@ -1242,11 +1222,12 @@ Mins and maxs enclose the entire area swept by the move
 static void SV_ClipToPortals( areanode_t *node, moveclip_t *clip )
 {
 	link_t	*l, *next;
-	edict_t	*touch;
 
 	// touch linked edicts
 	for( l = node->portal_edicts.next; l != &node->portal_edicts; l = next )
 	{
+		edict_t	*touch;
+
 		next = l->next;
 
 		touch = EDICT_FROM_AREA( l );
@@ -1274,11 +1255,12 @@ Mins and maxs enclose the entire area swept by the move
 static void SV_ClipToWorldBrush( areanode_t *node, moveclip_t *clip )
 {
 	link_t	*l, *next;
-	edict_t	*touch;
-	trace_t	trace;
 
 	for( l = node->solid_edicts.next; l != &node->solid_edicts; l = next )
 	{
+		edict_t	*touch;
+		trace_t	trace;
+
 		next = l->next;
 
 		touch = EDICT_FROM_AREA( l );
@@ -1315,13 +1297,12 @@ trace_t SV_Move( const vec3_t start, vec3_t mins, vec3_t maxs, const vec3_t end,
 {
 	moveclip_t clip = { 0 };
 
-	SV_ClipMoveToEntity( EDICT_NUM( 0 ), start, mins, maxs, end, &clip.trace );
+	SV_ClipMoveToEntity( SV_EdictNum( 0 ), start, mins, maxs, end, &clip.trace );
 
 	if( clip.trace.fraction != 0.0f )
 	{
 		const float trace_fraction = clip.trace.fraction;
-		vec3_t trace_endpos;
-		VectorCopy( clip.trace.endpos, trace_endpos );
+		vec3_t trace_endpos = Vec3( clip.trace.endpos );
 
 		clip.trace.fraction = 1.0f;
 		clip.start = start;
@@ -1329,7 +1310,7 @@ trace_t SV_Move( const vec3_t start, vec3_t mins, vec3_t maxs, const vec3_t end,
 		clip.type = (type & 0xFF);
 		clip.ignoretrans = type >> 8;
 		clip.monsterclip = false;
-		clip.passedict = (e) ? e : EDICT_NUM( 0 );
+		clip.passedict = (e) ? e : SV_EdictNum( 0 );
 		clip.mins = mins;
 		clip.maxs = maxs;
 
@@ -1368,23 +1349,21 @@ SV_MoveNoEnts
 trace_t GAME_EXPORT SV_MoveNoEnts( const vec3_t start, vec3_t mins, vec3_t maxs, const vec3_t end, int type, edict_t *e )
 {
 	moveclip_t	clip;
-	vec3_t		trace_endpos;
-	float		trace_fraction;
 
 	memset( &clip, 0, sizeof( moveclip_t ));
-	SV_ClipMoveToEntity( EDICT_NUM( 0 ), start, mins, maxs, end, &clip.trace );
+	SV_ClipMoveToEntity( SV_EdictNum( 0 ), start, mins, maxs, end, &clip.trace );
 
 	if( clip.trace.fraction != 0.0f )
 	{
-		VectorCopy( clip.trace.endpos, trace_endpos );
-		trace_fraction = clip.trace.fraction;
+		vec3_t trace_endpos = Vec3( clip.trace.endpos );
+		float trace_fraction = clip.trace.fraction;
 		clip.trace.fraction = 1.0f;
 		clip.start = start;
 		clip.end = trace_endpos;
 		clip.type = (type & 0xFF);
 		clip.ignoretrans = type >> 8;
 		clip.monsterclip = false;
-		clip.passedict = (e) ? e : EDICT_NUM( 0 );
+		clip.passedict = (e) ? e : SV_EdictNum( 0 );
 		clip.mins = mins;
 		clip.maxs = maxs;
 
@@ -1467,20 +1446,15 @@ trace_t SV_MoveToss( edict_t *tossent, edict_t *ignore )
 {
 	float 	gravity;
 	vec3_t	move, end;
-	vec3_t	original_origin;
-	vec3_t	original_velocity;
-	vec3_t	original_angles;
-	vec3_t	original_avelocity;
 	trace_t	trace;
-	int	i;
 
-	VectorCopy( tossent->v.origin, original_origin );
-	VectorCopy( tossent->v.velocity, original_velocity );
-	VectorCopy( tossent->v.angles, original_angles );
-	VectorCopy( tossent->v.avelocity, original_avelocity );
+	vec3_t original_origin = Vec3( tossent->v.origin );
+	vec3_t original_velocity = Vec3( tossent->v.velocity );
+	vec3_t original_angles = Vec3( tossent->v.angles );
+	vec3_t original_avelocity = Vec3( tossent->v.avelocity );
 	gravity = tossent->v.gravity * sv_gravity.value * 0.05f;
 
-	for( i = 0; i < 200; i++ )
+	for( int i = 0; i < 200; i++ )
 	{
 		SV_CheckVelocity( tossent );
 		tossent->v.velocity[2] -= gravity;
@@ -1516,9 +1490,8 @@ SV_RecursiveLightPoint
 static qboolean SV_RecursiveLightPoint( model_t *model, mnode_t *node, const vec3_t start, const vec3_t end, vec3_t point_color )
 {
 	float front, back, frac;
-	int i, side;
+	int side;
 	vec3_t mid;
-	mnode_t *children[2];
 	int numsurfaces, firstsurface;
 
 	// didn't hit anything
@@ -1529,18 +1502,16 @@ static qboolean SV_RecursiveLightPoint( model_t *model, mnode_t *node, const vec
 	front = PlaneDiff( start, node->plane );
 	back = PlaneDiff( end, node->plane );
 
-	node_children( children, node, model );
-
 	side = front < 0.0f;
 	if(( back < 0.0f ) == side )
-		return SV_RecursiveLightPoint( model, children[side], start, end, point_color );
+		return SV_RecursiveLightPoint( model, node_child( node, side, model ), start, end, point_color );
 
 	frac = front / ( front - back );
 
 	VectorLerp( start, frac, end, mid );
 
 	// co down front side
-	if( SV_RecursiveLightPoint( model, children[side], start, mid, point_color ))
+	if( SV_RecursiveLightPoint( model, node_child( node, side, model ), start, mid, point_color ))
 		return true; // hit something
 
 	if(( back < 0.0f ) == side )
@@ -1549,7 +1520,7 @@ static qboolean SV_RecursiveLightPoint( model_t *model, mnode_t *node, const vec
 	// check for impact on this node
 	numsurfaces = node_numsurfaces( node, model );
 	firstsurface = node_firstsurface( node, model );
-	for( i = 0; i < numsurfaces; i++ )
+	for( int i = 0; i < numsurfaces; i++ )
 	{
 		const msurface_t *surf = &model->surfaces[firstsurface + i];
 		const mextrasurf_t *info = surf->info;
@@ -1602,7 +1573,7 @@ static qboolean SV_RecursiveLightPoint( model_t *model, mnode_t *node, const vec
 	}
 
 	// go down back side
-	return SV_RecursiveLightPoint( model, children[!side], mid, end, point_color );
+	return SV_RecursiveLightPoint( model, node_child( node, !side, model ), mid, end, point_color );
 }
 
 /*
@@ -1614,13 +1585,13 @@ needs to get correct working SV_LightPoint
 */
 void SV_SetLightStyle( int style, const char* s, float f )
 {
-	int	j, k;
+	int	j;
 
 	j = Q_strncpy( sv.lightstyles[style].pattern, s, sizeof( sv.lightstyles[0].pattern ));
 	sv.lightstyles[style].time = f;
 	sv.lightstyles[style].length = j;
 
-	for( k = 0; k < j; k++ )
+	for( int k = 0; k < j; k++ )
 		sv.lightstyles[style].map[k] = (float)(s[k] - 'a');
 
 	if( sv.state != ss_active ) return;
@@ -1642,7 +1613,6 @@ grab the ambient lighting color for current point
 int SV_LightForEntity( edict_t *pEdict )
 {
 	vec3_t point_color = { 1.0f, 1.0f, 1.0f };
-	vec3_t start, end;
 
 	if( !SV_IsValidEdict( pEdict ))
 		return -1;
@@ -1654,8 +1624,8 @@ int SV_LightForEntity( edict_t *pEdict )
 	if( FBitSet( pEdict->v.flags, FL_CLIENT ))
 		return pEdict->v.light_level;
 
-	VectorCopy( pEdict->v.origin, start );
-	VectorCopy( pEdict->v.origin, end );
+	vec3_t start = Vec3( pEdict->v.origin );
+	vec3_t end = Vec3( pEdict->v.origin );
 
 	if( FBitSet( pEdict->v.effects, EF_INVLIGHT ))
 		end[2] = start[2] + world.size[2];

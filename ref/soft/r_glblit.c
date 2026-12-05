@@ -15,7 +15,7 @@ struct swblit_s
 } swblit;
 
 
-qboolean R_SetDisplayTransform( ref_screen_rotation_t rotate, int offset_x, int offset_y, float scale_x, float scale_y )
+qboolean R_SetDisplayTransform( ref_screen_rotation_t rotate, int offset_x, int offset_y, float unused1_default_at_1, float unused2_default_at_1 )
 {
 	qboolean ret = true;
 	if( rotate > 1 )
@@ -33,13 +33,6 @@ qboolean R_SetDisplayTransform( ref_screen_rotation_t rotate, int offset_x, int 
 		ret = false;
 	}
 
-	if( scale_x != 1.0f || scale_y != 1.0f )
-	{
-		// maybe implement 2x2?
-		gEngfuncs.Con_Printf( "scale transform not supported\n" );
-		ret = false;
-	}
-
 	return ret;
 }
 
@@ -50,6 +43,7 @@ DebugCallback
 For ARB_debug_output
 ========================
 */
+#if GLDEBUG
 static void APIENTRY GL_DebugOutput( GLuint source, GLuint type, GLuint id, GLuint severity, GLint length, const GLcharARB *message, GLvoid *userParam )
 {
 	switch( type )
@@ -71,10 +65,9 @@ static void APIENTRY GL_DebugOutput( GLuint source, GLuint type, GLuint id, GLui
 		break;
 	}
 }
-
+#endif // GLDEBUG
 
 static unsigned short *glbuf;
-static int tex;
 
 #define LOAD( x ) p ## x = gEngfuncs.GL_GetProcAddress(#x ); \
 	gEngfuncs.Con_Printf(#x " : %p\n", p ## x )
@@ -192,61 +185,12 @@ static void *R_Lock_GL1( void )
 	return glbuf;
 }
 
-static void R_Unlock_GL1( void )
-{
-
-	pglTexImage2D( GL_TEXTURE_2D, 0, GL_RGB, vid.width, vid.height, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, glbuf );
-	// gEngfuncs.Con_Printf("%d\n",pglGetError());
-	pglBegin( GL_QUADS );
-	pglTexCoord2f( 0, 0 );
-	pglVertex2f( 0, 0 );
-
-	pglTexCoord2f( 1, 0 );
-	pglVertex2f( 1, 0 );
-
-	pglTexCoord2f( 1, 1 );
-	pglVertex2f( 1, 1 );
-
-	pglTexCoord2f( 0, 1 );
-	pglVertex2f( 0, 1 );
-	pglEnd();
-	gEngfuncs.GL_SwapBuffers();
-}
-
-
 static void R_Unlock_GLES1( void )
 {
 	pglTexImage2D( GL_TEXTURE_2D, 0, GL_RGB, vid.width, vid.height, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, glbuf );
 	pglDrawArrays( GL_TRIANGLE_FAN, 0, 4 );
 
 	gEngfuncs.GL_SwapBuffers();
-}
-
-static qboolean R_CreateBuffer_GL1( int width, int height, uint *stride, uint *bpp, uint *r, uint *g, uint *b )
-{
-	pglViewport( 0, 0, width, height );
-	pglMatrixMode( GL_PROJECTION );
-	pglLoadIdentity();
-	pglOrtho( 0, 1, 1, 0, -99999, 99999 );
-	pglMatrixMode( GL_MODELVIEW );
-	pglLoadIdentity();
-
-	pglEnable( GL_TEXTURE_2D );
-	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
-	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
-
-	if( glbuf )
-		Mem_Free( glbuf );
-
-	glbuf = Mem_Malloc( r_temppool, width * height * 2 );
-
-	*stride = width;
-	*bpp = 2;
-	*r = MASK( 5 ) << ( 6 + 5 );
-	*g = MASK( 6 ) << 5;
-	*b = MASK( 5 );
-
-	return true;
 }
 
 static qboolean R_CreateBuffer_GLES1( int width, int height, uint *stride, uint *bpp, uint *r, uint *g, uint *b )
@@ -346,49 +290,14 @@ static void R_Unlock_GLES3( void )
 
 static qboolean R_CreateBuffer_GLES3( int width, int height, uint *stride, uint *bpp, uint *r, uint *g, uint *b )
 {
-	float  data[] = {
-		// quad verts match texcoords
-		0, 0,
-		1, 0,
-		1, 1,
-		0, 1,
-	};
-	GLuint vbo, pbo, fbo, to;
+	GLuint pbo, fbo, to;
 
 	// shitty fbo does not work without texture objects :(
 	pglGenTextures( 1, &to );
 	pglBindTexture( GL_TEXTURE_2D, to );
 	pglViewport( 0, 0, width, height );
-	/*
-	pglMatrixMode( GL_PROJECTION );
-	pglLoadIdentity();
-	// project 0..1 to screen size
-	pglOrtho( 0, 1, 1, 0, -99999, 99999 );
-	pglMatrixMode( GL_MODELVIEW );
-	pglLoadIdentity();
 
-	pglEnable( GL_TEXTURE_2D );
-	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
-	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
-
-	if( vbo )
-		pglDeleteBuffers( 1,&vbo );
-
-	if( pbo )
-		pglDeleteBuffers( 1,&pbo );
-	*/
-
-	// pglGenBuffers( 1,&vbo );
 	pglGenBuffers( 1, &pbo );
-	// pglBindBuffer( GL_ARRAY_BUFFER_ARB, vbo );
-	// pglBufferData( GL_ARRAY_BUFFER_ARB, sizeof(data), data, GL_STATIC_DRAW_ARB );
-
-	// pglEnableClientState( GL_VERTEX_ARRAY );
-	// pglEnableClientState( GL_TEXTURE_COORD_ARRAY );
-
-	// pglVertexPointer( 2, GL_FLOAT, 8, 0 );
-	// pglTexCoordPointer( 2, GL_FLOAT, 8, 0 );
-	// pglBindBuffer( GL_ARRAY_BUFFER_ARB, 0 );
 
 	pglBindBuffer( GL_PIXEL_UNPACK_BUFFER, pbo );
 	pglBufferData( GL_PIXEL_UNPACK_BUFFER, width * height * 2, 0, GL_STREAM_DRAW_ARB );
@@ -399,9 +308,6 @@ static qboolean R_CreateBuffer_GLES3( int width, int height, uint *stride, uint 
 	pglFramebufferTexture2D( GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, to, 0 );
 	pglBindFramebuffer( GL_DRAW_FRAMEBUFFER, 0 );
 
-	// pglColor4f( 1, 1, 1, 1 );
-
-
 	*stride = width;
 	*bpp = 2;
 	*r = MASK( 5 ) << ( 6 + 5 );
@@ -410,8 +316,6 @@ static qboolean R_CreateBuffer_GLES3( int width, int height, uint *stride, uint 
 
 	return true;
 }
-
-
 
 static int FIRST_BIT( uint mask )
 {
@@ -435,7 +339,6 @@ static int COUNT_BITS( uint mask )
 
 static void R_BuildScreenMap( void )
 {
-	int  i;
 	uint rshift = FIRST_BIT( swblit.rmask ), gshift = FIRST_BIT( swblit.gmask ), bshift = FIRST_BIT( swblit.bmask );
 	uint rbits = COUNT_BITS( swblit.rmask ), gbits = COUNT_BITS( swblit.gmask ), bbits = COUNT_BITS( swblit.bmask );
 	uint rmult = BIT( rbits ), gmult = BIT( gbits ), bmult = BIT( bbits );
@@ -444,7 +347,7 @@ static void R_BuildScreenMap( void )
 	gEngfuncs.Con_Printf( "Blit table: %d %d %d %d %d %d\n", rmult, gmult, bmult, rdiv, gdiv, bdiv );
 
 #ifdef SEPARATE_BLIT
-	for( i = 0; i < 256; i++ )
+	for( int i = 0; i < 256; i++ )
 	{
 		unsigned int r, g, b;
 
@@ -463,7 +366,7 @@ static void R_BuildScreenMap( void )
 
 	}
 #else
-	for( i = 0; i < 256; i++ )
+	for( int i = 0; i < 256; i++ )
 	{
 		unsigned int r, g, b, major, j;
 
@@ -502,14 +405,12 @@ static void R_BuildBlendMaps( void )
 {
 	unsigned int r1, g1, b1;
 	unsigned int r2, g2, b2;
-	unsigned int i, j;
 
 	FOR_EACH_COLOR( 1 ) FOR_EACH_COLOR( 2 )
 	{
 		unsigned int   r, g, b;
 		unsigned short index1 = r1 << ( 2 + 3 ) | g1 << 2 | b1;
 		unsigned short index2 = ( r2 << ( 2 + 3 ) | g2 << 2 | b2 ) << 8;
-		unsigned int   a;
 
 		r = r1 + r2;
 		g = g1 + g2;
@@ -520,7 +421,6 @@ static void R_BuildBlendMaps( void )
 			g = MASK( 3 );
 		if( b > MASK( 2 ))
 			b = MASK( 2 );
-		ASSERT( !vid.addmap[index2 | index1] );
 
 		vid.addmap[index2 | index1] = r << ( 2 + 3 ) | g << 2 | b;
 		r = r1 * r2 / MASK( 3 );
@@ -529,7 +429,7 @@ static void R_BuildBlendMaps( void )
 
 		vid.modmap[index2 | index1] = r << ( 2 + 3 ) | g << 2 | b;
 	}
-	for( i = 0; i < 8192; i++ )
+	for( unsigned int i = 0; i < 8192; i++ )
 	{
 		unsigned int   r, g, b;
 		uint           color = i << 3;
@@ -561,7 +461,7 @@ static void R_BuildBlendMaps( void )
 		}
 	}
 
-	for( i = 0; i < 1024; i++ )
+	for( unsigned int i = 0; i < 1024; i++ )
 	{
 		unsigned int   r, g, b;
 		uint           color = i << 6 | BIT( 5 ) | BIT( 4 ) | BIT( 3 );
@@ -597,8 +497,6 @@ static void R_BuildBlendMaps( void )
 				if( b > MASK( 5 ))
 					b = MASK( 5 );
 
-
-				ASSERT( b < 32 );
 				major = ((( r >> 2 ) & MASK( 3 )) << 5 ) | (((( g >> 3 ) & MASK( 3 )) << 2 )) | ((( b >> 3 ) & MASK( 2 )));
 
 				// save minor GBRGBRGB
@@ -682,7 +580,6 @@ static qboolean R_AllocScreen( void )
 
 void R_BlitScreen( void )
 {
-	int  u, v;
 	void *buffer = swblit.pLockBuffer();
 //	gEngfuncs.Con_Printf("blit begin\n");
 	// memset( vid.buffer, 10, vid.width * vid.height );
@@ -704,12 +601,12 @@ void R_BlitScreen( void )
 		if( swblit.bpp == 2 )
 		{
 			unsigned short *pbuf = buffer;
-			for( v = 0; v < vid.height; v++ )
+			for( int v = 0; v < vid.height; v++ )
 			{
 				uint start = vid.rowbytes * v;
 				uint d = swblit.stride - v - 1;
 
-				for( u = 0; u < vid.width; u++ )
+				for( int u = 0; u < vid.width; u++ )
 				{
 					unsigned int s = vid.screen[vid.buffer[start + u]];
 					pbuf[d] = s;
@@ -721,12 +618,12 @@ void R_BlitScreen( void )
 		{
 			unsigned int *pbuf = buffer;
 
-			for( v = 0; v < vid.height; v++ )
+			for( int v = 0; v < vid.height; v++ )
 			{
 				uint start = vid.rowbytes * v;
 				uint d = swblit.stride - v - 1;
 
-				for( u = 0; u < vid.width; u++ )
+				for( int u = 0; u < vid.width; u++ )
 				{
 					unsigned int s = vid.screen32[vid.buffer[start + u]];
 					pbuf[d] = s;
@@ -737,12 +634,12 @@ void R_BlitScreen( void )
 		else if( swblit.bpp == 3 )
 		{
 			byte *pbuf = buffer;
-			for( v = 0; v < vid.height; v++ )
+			for( int v = 0; v < vid.height; v++ )
 			{
 				uint start = vid.rowbytes * v;
 				uint d = swblit.stride - v - 1;
 
-				for( u = 0; u < vid.width; u++ )
+				for( int u = 0; u < vid.width; u++ )
 				{
 					unsigned int s = vid.screen32[vid.buffer[start + u]];
 					pbuf[( d ) * 3] = s;
@@ -760,12 +657,12 @@ void R_BlitScreen( void )
 		if( swblit.bpp == 2 )
 		{
 			unsigned short *pbuf = buffer;
-			for( v = 0; v < vid.height; v++ )
+			for( int v = 0; v < vid.height; v++ )
 			{
 				uint start = vid.rowbytes * v;
 				uint dstart = swblit.stride * v;
 
-				for( u = 0; u < vid.width; u++ )
+				for( int u = 0; u < vid.width; u++ )
 				{
 					unsigned int s = vid.screen[vid.buffer[start + u]];
 					pbuf[dstart + u] = s;
@@ -776,12 +673,12 @@ void R_BlitScreen( void )
 		{
 			unsigned int *pbuf = buffer;
 
-			for( v = 0; v < vid.height; v++ )
+			for( int v = 0; v < vid.height; v++ )
 			{
 				uint start = vid.rowbytes * v;
 				uint dstart = swblit.stride * v;
 
-				for( u = 0; u < vid.width; u++ )
+				for( int u = 0; u < vid.width; u++ )
 				{
 					unsigned int s = vid.screen32[vid.buffer[start + u]];
 					pbuf[dstart + u] = s;
@@ -791,12 +688,12 @@ void R_BlitScreen( void )
 		else if( swblit.bpp == 3 )
 		{
 			byte *pbuf = buffer;
-			for( v = 0; v < vid.height; v++ )
+			for( int v = 0; v < vid.height; v++ )
 			{
 				uint start = vid.rowbytes * v;
 				uint dstart = swblit.stride * v;
 
-				for( u = 0; u < vid.width; u++ )
+				for( int u = 0; u < vid.width; u++ )
 				{
 					unsigned int s = vid.screen32[vid.buffer[start + u]];
 					pbuf[( dstart + u ) * 3] = s;
@@ -840,14 +737,12 @@ static uint32_t Get8888PixelAt( int u, int start )
 
 qboolean GAME_EXPORT VID_ScreenShot( const char *filename, int shot_type )
 {
-	rgbdata_t *r_shot;
-	uint      flags = IMAGE_FLIP_Y;
-	int       width = 0, height = 0, u, v;
-	qboolean  result;
+	uint flags = IMAGE_FLIP_Y;
+	int  width = 0, height = 0;
 
-	r_shot = Mem_Calloc( r_temppool, sizeof( rgbdata_t ));
-	r_shot->width = ( vid.width + 3 ) & ~3;
-	r_shot->height = ( vid.height + 3 ) & ~3;
+	rgbdata_t *r_shot = Mem_Calloc( r_temppool, sizeof( rgbdata_t ));
+	r_shot->width = vid.width;
+	r_shot->height = vid.height;
 	r_shot->flags = IMAGE_HAS_COLOR;
 	r_shot->type = PF_BGRA_32; // was RGBA
 	r_shot->size = r_shot->width * r_shot->height * gEngfuncs.Image_GetPFDesc( r_shot->type )->bpp;
@@ -859,12 +754,12 @@ qboolean GAME_EXPORT VID_ScreenShot( const char *filename, int shot_type )
 	{
 		uint32_t *pbuf = (uint32_t *)r_shot->buffer;
 
-		for( v = 0; v < vid.height; v++ )
+		for( int v = 0; v < vid.height; v++ )
 		{
-			uint start = vid.rowbytes * ( vid.height - v );
+			uint start = vid.rowbytes * ( vid.height - v - 1 );
 			uint d = swblit.stride - v - 1;
 
-			for( u = 0; u < vid.width; u++ )
+			for( int u = 0; u < vid.width; u++ )
 			{
 				pbuf[d] = Get8888PixelAt( u, start );
 				d += swblit.stride;
@@ -875,12 +770,12 @@ qboolean GAME_EXPORT VID_ScreenShot( const char *filename, int shot_type )
 	{
 		uint32_t *pbuf = (uint32_t *)r_shot->buffer;
 
-		for( v = 0; v < vid.height; v++ )
+		for( int v = 0; v < vid.height; v++ )
 		{
-			uint start = vid.rowbytes * ( vid.height - v );
+			uint start = vid.rowbytes * ( vid.height - v - 1 );
 			uint dstart = swblit.stride * v;
 
-			for( u = 0; u < vid.width; u++ )
+			for( int u = 0; u < vid.width; u++ )
 			{
 				pbuf[dstart + u] = Get8888PixelAt( u, start );
 			}
@@ -910,7 +805,7 @@ qboolean GAME_EXPORT VID_ScreenShot( const char *filename, int shot_type )
 	gEngfuncs.Image_Process( &r_shot, width, height, flags, 0.0f );
 
 	// write image
-	result = gEngfuncs.FS_SaveImage( filename, r_shot );
+	qboolean result = gEngfuncs.FS_SaveImage( filename, r_shot );
 	gEngfuncs.fsapi->AllowDirectPaths( false ); // always reset after store screenshot
 	gEngfuncs.FS_FreeImage( r_shot );
 

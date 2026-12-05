@@ -20,6 +20,7 @@ GNU General Public License for more details.
 #include "gameinfo.h"
 #include "wrect.h"
 #include "net_api.h"
+#include "triangleapi.h"
 
 // a macro for mainui_cpp, indicating that mainui should be compiled for
 // Xash3D 1.0 interface
@@ -32,6 +33,8 @@ typedef int		HIMAGE;		// handle to a graphic
 #define PIC_KEEP_SOURCE	(1<<1)		// some images keep source
 #define PIC_NOFLIP_TGA	(1<<2)		// Steam background completely ignore tga attribute 0x20
 #define PIC_EXPAND_SOURCE (1<<3)		// don't keep as 8-bit source, expand to RGBA
+#define PIC_NOMIPMAP	(1<<12)		// disable mipmaps
+#define PIC_HAS_ALPHA	(1<<16)		// image has alpha channel
 
 // flags for COM_ParseFileSafe
 #define PFILE_IGNOREBRACKET (1<<0)
@@ -222,11 +225,29 @@ typedef struct ui_extendedfuncs_s {
 
 	// new mods info
 	gameinfo2_t *(*pfnGetGameInfo)( int gi_version ); // might return NULL if gi_version is unsupported
-	gameinfo2_t *(*pfnGetModInfo)( int gi_version, int mod_index ); // continiously call it until it returns null
+	gameinfo2_t *(*pfnGetModInfo)( int gi_version, int mod_index ); // continuously call it until it returns null
 
 	// returns 1 if cvar has read-only flag
 	// or -1 if cvar not found
 	int (*pfnIsCvarReadOnly)( const char *name );
+
+	// tells the engine where the menu edits the text, in screen coordinates
+	// engine tries to keep this rect visible, when the on-screen keyboard covers the screen
+	// must be called before pfnEnableTextInput( true ), empty rect means the whole screen
+	void (*pfnSetTextInputRect)( int x, int y, int w, int h );
+
+	// asks the engine to open the system keyboard with this text, on platforms that have one,
+	// on the next pfnEnableTextInput( true ), even if text input is enabled already
+	// it's used when user activates the text field, for example with gamepad
+	void (*pfnSetTextInputBuffer)( const char *text );
+
+	// binds the picture as pTriAPI texture, must be called after pTriAPI->RenderMode
+	// returns 0 if hPic is invalid
+	int (*pfnPIC_Bind)( HIMAGE hPic );
+
+	// vertices are in screen pixels, not clipped by PIC_EnableScissor
+	// overrides the color set by PIC_Set
+	struct triangleapi_s *pTriAPI;
 } ui_extendedfuncs_t;
 
 // deprecated export from old engine

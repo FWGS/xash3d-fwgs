@@ -33,6 +33,7 @@ static CVAR_DEFINE_AUTO( con_fontnum, "-1", FCVAR_ARCHIVE, "console font number 
 static CVAR_DEFINE_AUTO( con_color, "240 180 24", FCVAR_ARCHIVE, "set a custom console color" );
 static CVAR_DEFINE_AUTO( scr_drawversion, "1", FCVAR_ARCHIVE, "draw version in menu or screenshots, doesn't affect console" );
 static CVAR_DEFINE_AUTO( con_oldfont, "0", 0, "use legacy font from gfx.wad, might be missing or broken" );
+static CVAR_DEFINE_AUTO( con_showcompletion, "1", FCVAR_ARCHIVE, "perform simplified autocompletion while typing" );
 
 static int g_codepage = 0;
 
@@ -69,6 +70,21 @@ rgba_t g_color_table[8] =
 { 240, 180,  24, 255 },	// default color (can be changed by user)
 };
 
+enum
+{
+	CON_BUTTON_SELECT_ALL,
+	CON_BUTTON_COPY,
+	CON_BUTTON_PASTE,
+	CON_BUTTON_COUNT
+};
+
+static const char *const con_buttons[CON_BUTTON_COUNT] =
+{
+	"Select all",
+	"Copy",
+	"Paste",
+};
+
 typedef struct
 {
 	string		szNotify;
@@ -82,6 +98,7 @@ typedef struct con_lineinfo_s
 	char		*start;
 	size_t		length;
 	double		addtime;		// notify stuff
+	qboolean	wrapped;		// line was cut at console width, text continues on the next line
 } con_lineinfo_t;
 
 typedef struct history_line_s
@@ -130,6 +147,7 @@ typedef struct
 
 	// console input
 	field_t		input;
+	field_t		input_completion;
 
 	// chatfiled
 	field_t		chat;
@@ -142,8 +160,22 @@ typedef struct
 	notify_t		notify[MAX_DBG_NOTIFY]; // for Con_NXPrintf
 	qboolean		draw_notify;	// true if we have NXPrint message
 
-	// console update
-	double		lastupdate;
+	// scrollback text selection, lines are counted from lines_first
+	struct
+	{
+		int      anchor_line, anchor_offset;
+		int      caret_line, caret_offset;
+		qboolean dragging;
+	} sel;
+
+	// scrollback layout from the last frame, for mouse hit testing
+	int draw_firstline;
+	int draw_lastline; // -1 if nothing was drawn
+	int draw_x;
+	int draw_y; // top of the last line
+
+	wrect_t buttons[CON_BUTTON_COUNT];
+	int mouse_x, mouse_y;
 } console_t;
 
 static console_t		con;
@@ -155,6 +187,26 @@ static void Con_InvalidateFonts( void );
 static void Con_LoadHistory( con_history_t *self );
 static void Con_SaveHistory( con_history_t *self );
 
+static qboolean Con_HasSelection( void )
+{
+	return con.sel.anchor_line != con.sel.caret_line || con.sel.anchor_offset != con.sel.caret_offset;
+}
+
+static void Con_ClearSelection( void )
+{
+	memset( &con.sel, 0, sizeof( con.sel ));
+}
+
+/*
+================
+Con_BackgroundMapActive
+================
+*/
+static qboolean Con_BackgroundMapActive( void )
+{
+	return sv_background.value != 0.0f || cl.background;
+}
+
 /*
 ================
 Con_Clear_f
@@ -164,6 +216,7 @@ static void Con_Clear_f( void )
 {
 	con.lines_count = 0;
 	con.backscroll = 0; // go to end
+	Con_ClearSelection();
 }
 
 /*
@@ -173,13 +226,11 @@ Con_SetColor
 */
 static void Con_SetColor( void )
 {
-	int r, g, b;
-	int num;
-
 	if( !FBitSet( con_color.flags, FCVAR_CHANGED ))
 		return;
 
-	num = sscanf( con_color.string, "%i %i %i", &r, &g, &b );
+	int r, g, b;
+	int num = sscanf( con_color.string, "%i %i %i", &r, &g, &b );
 
 	switch( num )
 	{
@@ -204,9 +255,7 @@ Con_ClearNotify
 */
 void Con_ClearNotify( void )
 {
-	int	i;
-
-	for( i = 0; i < CON_LINES_COUNT; i++ )
+	for( int i = 0; i < CON_LINES_COUNT; i++ )
 		CON_LINES( i ).addtime = 0.0;
 }
 
@@ -218,7 +267,6 @@ Con_ClearTyping
 static void Con_ClearTyping( void )
 {
 	Con_ClearField( &con.input );
-	con.input.widthInChars = con.linewidth;
 
 	Cmd_AutoCompleteClear();
 }
@@ -264,8 +312,8 @@ void Con_ToggleConsole_f( void )
 
 	SCR_EndLoadingPlaque();
 
-	// show console only in game or by special call from menu
-	if( cls.state != ca_active || cls.key_dest == key_menu )
+	// show console only in game, from menu, or to close console
+	if( cls.state != ca_active && cls.key_dest != key_menu && cls.key_dest != key_console )
 		return;
 
 	Con_ClearTyping();
@@ -273,13 +321,23 @@ void Con_ToggleConsole_f( void )
 
 	if( cls.key_dest == key_console )
 	{
-		if( Cvar_VariableInteger( "sv_background" ) || Cvar_VariableInteger( "cl_background" ))
+		// closing console
+		if( cls.state != ca_active || Con_BackgroundMapActive( ))
+		{
+			// not in game or in background mode - return to menu
+			// UI_SetActiveMenu(true) reactivates menu without resetting history
 			UI_SetActiveMenu( true );
-		else UI_SetActiveMenu( false );
+		}
+		else
+		{
+			// in game - return to game
+			UI_SetActiveMenu( false );
+		}
 	}
 	else
 	{
-		UI_SetActiveMenu( false );
+		// opening console - just switch key_dest, don't call UI_SetActiveMenu
+		// which would reset menu state via on_menu_hide()
 		Key_SetKeyDest( key_console );
 	}
 }
@@ -291,15 +349,13 @@ Con_SetTimes_f
 */
 static void Con_SetTimes_f( void )
 {
-	int	newtimes;
-
 	if( Cmd_Argc() != 2 )
 	{
 		Con_Printf( S_USAGE "contimes <n lines>\n" );
 		return;
 	}
 
-	newtimes = Q_atoi( Cmd_Argv( 1 ) );
+	int newtimes = Q_atoi( Cmd_Argv( 1 ) );
 	con.num_times = bound( CON_TIMES, newtimes, CON_MAX_TIMES );
 }
 
@@ -314,15 +370,12 @@ went backwards)
 */
 static void Con_FixTimes( void )
 {
-	double	diff;
-	int	i;
-
 	if( con.lines_count <= 0 ) return;
 
-	diff = cl.time - CON_LINES_LAST().addtime;
+	double diff = cl.time - CON_LINES_LAST().addtime;
 	if( diff >= 0.0 ) return; // nothing to fix
 
-	for( i = 0; i < con.lines_count; i++ )
+	for( int i = 0; i < con.lines_count; i++ )
 		CON_LINES( i ).addtime += diff;
 }
 
@@ -339,6 +392,12 @@ static void Con_DeleteLine( void )
 		return;
 	con.lines_count--;
 	con.lines_first = (con.lines_first + 1) % con.maxlines;
+
+	con.sel.anchor_line--;
+	con.sel.caret_line--;
+
+	if( con.sel.anchor_line < 0 || con.sel.caret_line < 0 )
+		Con_ClearSelection();
 }
 
 /*
@@ -353,6 +412,9 @@ static void Con_DeleteLastLine( void )
 	if( con.lines_count == 0 )
 		return;
 	con.lines_count--;
+
+	if( con.sel.anchor_line >= con.lines_count || con.sel.caret_line >= con.lines_count )
+		Con_ClearSelection();
 }
 
 /*
@@ -409,8 +471,7 @@ Appends a given string as a new line to the console.
 */
 static void Con_AddLine( const char *line, int length, qboolean newline )
 {
-	char		*putpos;
-	con_lineinfo_t	*p;
+	char *putpos;
 
 	if( !con.initialized || !con.buffer )
 		return;
@@ -418,11 +479,10 @@ static void Con_AddLine( const char *line, int length, qboolean newline )
 	Con_FixTimes();
 	length++;	// reserve space for term
 
-	ASSERT( length < CON_TEXTSIZE );
-
 	while( !( putpos = Con_BytesLeft( length )) || con.lines_count >= con.maxlines )
 		Con_DeleteLine();
 
+	con_lineinfo_t *p;
 	if( newline )
 	{
 		memcpy( putpos, line, length );
@@ -433,6 +493,7 @@ static void Con_AddLine( const char *line, int length, qboolean newline )
 		p->start = putpos;
 		p->length = length;
 		p->addtime = cl.time;
+		p->wrapped = false;
 	}
 	else
 	{
@@ -448,6 +509,48 @@ static void Con_AddLine( const char *line, int length, qboolean newline )
 
 /*
 ================
+Con_GetSafeArea
+
+================
+*/
+static void Con_GetSafeArea( int lines, wrect_t *rc )
+{
+	rc->left = refState.width * host.window_insets[0];
+	rc->right = refState.width - (int)( refState.width * host.window_insets[2] );
+	rc->top = refState.height * host.window_insets[1];
+	rc->bottom = Q_min( lines, refState.height - (int)( refState.height * host.window_insets[3] ));
+}
+
+/*
+================
+Con_LayoutButtons
+
+================
+*/
+static void Con_LayoutButtons( const wrect_t *safe )
+{
+	int pad = con.curFont->charWidths[' '];
+	int right = safe->right - pad;
+	int top = safe->bottom - con.curFont->charHeight * 2;
+
+	// right aligned on the input line
+	for( int i = CON_BUTTON_COUNT - 1; i >= 0; i-- )
+	{
+		wrect_t *rc = &con.buttons[i];
+		int width;
+
+		CL_DrawStringLen( con.curFont, con_buttons[i], &width, NULL, 0 );
+
+		rc->left = right - width - pad * 2;
+		rc->right = right;
+		rc->top = top;
+		rc->bottom = top + con.curFont->charHeight;
+		right = rc->left - pad;
+	}
+}
+
+/*
+================
 Con_CheckResize
 
 If the line width has changed, reformat the buffer.
@@ -456,13 +559,25 @@ If the line width has changed, reformat the buffer.
 static void Con_CheckResize( void )
 {
 	int	charWidth = 8;
-	int	i, width;
 
 	if( con.curFont && con.curFont->hFontTexture )
 		charWidth = con.curFont->charWidths['O'] - 1;
 
-	width = ( refState.width / charWidth ) - 2;
+	wrect_t safe;
+	Con_GetSafeArea( refState.height, &safe );
+
+	int width = (( safe.right - safe.left ) / charWidth ) - 2;
 	if( !ref.initialized ) width = (640 / 5);
+
+	// don't let typed text go under the buttons
+	int buttons = 0;
+	if( con.curFont )
+	{
+		Con_LayoutButtons( &safe );
+		buttons = ( safe.right - con.buttons[0].left ) / charWidth;
+	}
+
+	con.input.widthInChars = width - buttons;
 
 	if( width == con.linewidth )
 		return;
@@ -470,8 +585,6 @@ static void Con_CheckResize( void )
 	Con_ClearNotify();
 	con.linewidth = width;
 	con.backscroll = 0;
-
-	con.input.widthInChars = con.linewidth;
 }
 
 /*
@@ -592,13 +705,12 @@ Con_LoadConchars
 */
 static void Con_LoadConchars( void )
 {
-	int	i, fontSize;
-
 	// load all the console fonts
-	for( i = 0; i < CON_NUMFONTS; i++ )
+	for( int i = 0; i < CON_NUMFONTS; i++ )
 		Con_LoadConsoleFont( i, con.chars + i );
 
 	// select properly fontsize
+	int fontSize;
 	if( con_fontnum.value >= 0 && con_fontnum.value <= CON_NUMFONTS - 1 )
 		fontSize = con_fontnum.value;
 	else if( refState.width <= 640 )
@@ -656,7 +768,6 @@ int Con_UtfMoveLeft( char *str, int pos )
 {
 	utfstate_t state = { 0 };
 	int k = 0;
-	int i;
 
 	if( !cls.accept_utf8 ) // incoming character is not a UTF-8 sequence
 		return pos - 1;
@@ -664,7 +775,7 @@ int Con_UtfMoveLeft( char *str, int pos )
 	if( pos == 1 )
 		return 0;
 
-	for( i = 0; i < pos - 1; i++ )
+	for( int i = 0; i < pos - 1; i++ )
 	{
 		if( Q_DecodeUTF8( &state, (byte)str[i] ))
 			k = i + 1;
@@ -683,12 +794,11 @@ get next of previous printful char
 int Con_UtfMoveRight( char *str, int pos, int length )
 {
 	utfstate_t state = { 0 };
-	int i;
 
 	if( !cls.accept_utf8 ) // incoming character is not a UTF-8 sequence
 		return pos + 1;
 
-	for( i = pos; i <= length; i++ )
+	for( int i = pos; i <= length; i++ )
 	{
 		if( Q_DecodeUTF8( &state, (byte)str[i] ))
 			return i + 1;
@@ -699,20 +809,15 @@ int Con_UtfMoveRight( char *str, int pos, int length )
 
 static void Con_DrawCharToConback( int num, const byte *conchars, byte *dest )
 {
-	int	row, col;
-	const byte	*source;
-	int	drawline;
-	int	x;
+	int row = num >> 4;
+	int col = num & 15;
+	const byte *source = conchars + (row << 10) + (col << 3);
 
-	row = num >> 4;
-	col = num & 15;
-	source = conchars + (row << 10) + (col << 3);
-
-	drawline = 8;
+	int drawline = 8;
 
 	while( drawline-- )
 	{
-		for( x = 0; x < 8; x++ )
+		for( int x = 0; x < 8; x++ )
 			if( source[x] != 255 )
 				dest[x] = 0x60 + source[x];
 		source += 128;
@@ -789,6 +894,7 @@ void Con_Init( void )
 	Cvar_RegisterVariable( &con_color );
 	Cvar_RegisterVariable( &scr_drawversion );
 	Cvar_RegisterVariable( &con_oldfont );
+	Cvar_RegisterVariable( &con_showcompletion );
 
 	// init the console buffer
 	con.bufsize = CON_TEXTSIZE;
@@ -801,7 +907,6 @@ void Con_Init( void )
 	Con_CheckResize();
 
 	Con_ClearField( &con.input );
-	con.input.widthInChars = con.linewidth;
 
 	Con_ClearField( &con.chat );
 	con.chat.widthInChars = con.linewidth;
@@ -926,6 +1031,7 @@ void Con_Print( const char *txt )
 			if(( bufpos >= sizeof( buf ) - 1 ) || charpos >= ( con.linewidth - 1 ))
 			{
 				Con_AddLine( buf, bufpos, true );
+				CON_LINES_LAST().wrapped = true;
 				lastlength = CON_LINES_LAST().length;
 				bufpos = 0;
 				charpos = 0;
@@ -945,13 +1051,6 @@ void Con_Print( const char *txt )
 			lastlength = 0;
 			bufpos = 0;
 			charpos = 0;
-		}
-
-		// pump messages to avoid window hanging
-		if( con.lastupdate < Sys_DoubleTime( ))
-		{
-			con.lastupdate = Sys_DoubleTime() + 1.0;
-			Host_InputFrame();
 		}
 
 		// FIXME: disable updating screen, because when texture is bound any console print
@@ -1092,7 +1191,7 @@ static void Con_ClearField( field_t *edit )
 Field_Set
 ================
 */
-static void Field_Set( field_t *f, const char *string )
+MAYBE_UNUSED static void Field_Set( field_t *f, const char *string )
 {
 	f->scroll = 0;
 	f->cursor = Q_strncpy( f->buffer, string, sizeof( f->buffer ));
@@ -1105,16 +1204,24 @@ Field_Paste
 */
 static void Field_Paste( field_t *edit )
 {
-	char	*cbd;
-	int	i, pasteLen;
-
-	cbd = Sys_GetClipboardData();
+	char *cbd = Sys_GetClipboardData();
 	if( !cbd ) return;
 
 	// send as if typed, so insert / overstrike works properly
-	pasteLen = Q_strlen( cbd );
-	for( i = 0; i < pasteLen; i++ )
-		Field_CharEvent( edit, cbd[i] );
+	int pasteLen = Q_strlen( cbd );
+	for( int i = 0; i < pasteLen; i++ )
+	{
+		// every pasted line is executed in console, like in terminal
+		if( cbd[i] == '\n' && edit == &con.input )
+		{
+			if( !COM_StringEmpty( con.input.buffer ))
+				Key_Console( K_ENTER );
+		}
+		else
+		{
+			Field_CharEvent( edit, cbd[i] );
+		}
+	}
 }
 
 /*
@@ -1141,8 +1248,6 @@ Key events are used for non-printable characters, others are gotten from char ev
 */
 static void Field_KeyDownEvent( field_t *edit, int key )
 {
-	int	len;
-
 	// shift-insert is paste
 	if((( key == K_INS ) || ( key == K_KP_INS )) && Key_IsDown( K_SHIFT ))
 	{
@@ -1150,7 +1255,7 @@ static void Field_KeyDownEvent( field_t *edit, int key )
 		return;
 	}
 
-	len = Q_strlen( edit->buffer );
+	int len = Q_strlen( edit->buffer );
 
 	if( key == K_DEL )
 	{
@@ -1212,8 +1317,6 @@ Field_CharEvent
 */
 static void Field_CharEvent( field_t *edit, int ch )
 {
-	int	len;
-
 	if( ch == 'v' - 'a' + 1 )
 	{
 		// ctrl-v is paste
@@ -1228,7 +1331,7 @@ static void Field_CharEvent( field_t *edit, int ch )
 		return;
 	}
 
-	len = Q_strlen( edit->buffer );
+	int len = Q_strlen( edit->buffer );
 
 	if( ch == 'a' - 'a' + 1 )
 	{
@@ -1271,36 +1374,34 @@ static void Field_CharEvent( field_t *edit, int ch )
 Field_DrawInputLine
 ==================
 */
-static void Field_DrawInputLine( int x, int y, const field_t *edit )
+static int Field_DrawInputLine( int x, int y, const field_t *edit, byte alpha, qboolean cursor )
 {
-	int curPos;
 	char str[MAX_SYSPATH];
-	const byte *colorDefault = g_color_table[ColorIndex( COLOR_DEFAULT )];
+	rgba_t colorDefault;
 	const int prestep = bound( 0, edit->scroll, sizeof( edit->buffer ) - 1 );
 	const int drawLen = bound( 0, edit->widthInChars, sizeof( str ));
 	const int cursorCharPos = bound( 0, edit->cursor - prestep, sizeof( str ));
 
-	str[0] = 0;
+	memcpy( colorDefault, g_color_table[ColorIndex( COLOR_DEFAULT )], 3 * sizeof( colorDefault[0] ));
+	colorDefault[3] = alpha;
+
 	Q_strncpy( str, edit->buffer + prestep, drawLen );
 
 	// draw it
 	CL_DrawString( x, y, str, colorDefault, con.curFont, FONT_DRAW_UTF8 );
 
-	// draw the cursor
-	if((int)( host.realtime * 4 ) & 1 ) return; // off blink
-
 	// calc cursor position
 	str[cursorCharPos] = 0;
+	int curPos;
 	CL_DrawStringLen( con.curFont, str, &curPos, NULL, FONT_DRAW_UTF8 );
 
-	if( host.key_overstrike )
-	{
-		CL_DrawCharacter( x + curPos, y, '|', colorDefault, con.curFont, 0 );
-	}
-	else
-	{
-		CL_DrawCharacter( x + curPos, y, '_', colorDefault, con.curFont, 0 );
-	}
+	// draw the cursor
+	if( !cursor || (int)( host.realtime * 4 ) & 1 )
+		return curPos; // off blink
+
+	CL_DrawCharacter( x + curPos, y, host.key_overstrike ? '|' : '_', colorDefault, con.curFont, 0 );
+
+	return curPos;
 }
 
 /*
@@ -1404,10 +1505,7 @@ static void Con_HistoryAppend( con_history_t *self, const field_t *from )
 
 static void Con_LoadHistory( con_history_t *self )
 {
-	file_t *fd;
-	int i;
-
-	fd = FS_Open( "console_history.txt", "rb", true );
+	file_t *fd = FS_Open( "console_history.txt", "rb", true );
 
 	if( !fd )
 		return;
@@ -1437,7 +1535,7 @@ static void Con_LoadHistory( con_history_t *self )
 
 	FS_Close( fd );
 
-	for( i = self->next; i < CON_HISTORY; i++ )
+	for( int i = self->next; i < CON_HISTORY; i++ )
 	{
 		history_line_t *f = &self->lines[i];
 
@@ -1449,19 +1547,23 @@ static void Con_LoadHistory( con_history_t *self )
 
 static void Con_SaveHistory( con_history_t *self )
 {
-	int historyStart = self->next - CON_HISTORY, i;
-	file_t *f;
-
 	// do not save history if nothing was executed
 	if( self->next == 0 )
 		return;
 
+	int historyStart = self->next - CON_HISTORY;
 	if( historyStart < 0 )
 		historyStart = 0;
 
-	f = FS_Open( "console_history.txt", "wb", true );
+	file_t *f = FS_Open( "console_history.txt", "wb", true );
 
-	for( i = historyStart; i < self->next; i++ )
+	if( !f )
+	{
+		Con_Printf( S_ERROR "%s: can't open %s for write\n", __func__, "console_history.txt" );
+		return;
+	}
+
+	for( int i = historyStart; i < self->next; i++ )
 	{
 		const char *s = self->lines[i % CON_HISTORY].buffer;
 
@@ -1483,6 +1585,284 @@ CONSOLE LINE EDITING
 
 =============================================================================
 */
+static void Con_InputCompletion( void )
+{
+	if( !con_showcompletion.value )
+		return;
+
+	// keep a copy of console input
+	con.input_completion = con.input;
+
+	Con_CompleteCommand( &con.input_completion, false );
+}
+
+/*
+=============================================================================
+
+TEXT SELECTION
+
+=============================================================================
+*/
+/*
+================
+Con_LineWidth
+
+================
+*/
+static int Con_LineWidth( const char *s, int len )
+{
+	char buf[MAX_PRINT_MSG];
+	int width;
+
+	Q_strncpy( buf, s, Q_min( len + 1, (int)sizeof( buf )));
+	CL_DrawStringLen( con.curFont, buf, &width, NULL, FONT_DRAW_UTF8 );
+
+	return width;
+}
+
+/*
+================
+Con_LineOffsetAt
+
+================
+*/
+static int Con_LineOffsetAt( char *s, int x )
+{
+	int len = Q_strlen( s );
+	int prev = 0;
+
+	for( int i = 0; i < len; )
+	{
+		int next = IsColorString( s + i ) ? i + 2 : Con_UtfMoveRight( s, i, len );
+		int width = Con_LineWidth( s, next );
+
+		// snap to the nearest character boundary
+		if( x < ( prev + width ) / 2 )
+			return i;
+
+		prev = width;
+		i = next;
+	}
+
+	return len;
+}
+
+/*
+================
+Con_TextAt
+
+================
+*/
+static qboolean Con_TextAt( int x, int y, int *line, int *offset )
+{
+	if( !con.curFont || con.draw_lastline < 0 || con.draw_lastline >= CON_LINES_COUNT )
+		return false;
+
+	int i = con.draw_lastline;
+	int top = con.draw_y;
+
+	// walk up the same way as Con_DrawSolidConsole, notify-only lines aren't drawn
+	while( i > con.draw_firstline && ( y < top || CON_LINES( i ).start[0] == '\1' ))
+	{
+		if( CON_LINES( i ).start[0] != '\1' )
+			top -= con.curFont->charHeight;
+		i--;
+	}
+
+	*line = i;
+	*offset = Con_LineOffsetAt( CON_LINES( i ).start, x - con.draw_x );
+
+	return true;
+}
+
+/*
+================
+Con_SelectionRange
+
+================
+*/
+static qboolean Con_SelectionRange( int line, int *from, int *to )
+{
+	if( !Con_HasSelection( ))
+		return false;
+
+	qboolean forward = con.sel.anchor_line < con.sel.caret_line || ( con.sel.anchor_line == con.sel.caret_line && con.sel.anchor_offset < con.sel.caret_offset );
+	int start_line = forward ? con.sel.anchor_line : con.sel.caret_line;
+	int start_offset = forward ? con.sel.anchor_offset : con.sel.caret_offset;
+	int end_line = forward ? con.sel.caret_line : con.sel.anchor_line;
+	int end_offset = forward ? con.sel.caret_offset : con.sel.anchor_offset;
+
+	if( line < start_line || line > end_line )
+		return false;
+
+	int len = Q_strlen( CON_LINES( line ).start );
+	*from = line == start_line ? Q_min( start_offset, len ) : 0;
+	*to = line == end_line ? Q_min( end_offset, len ) : len;
+
+	return true;
+}
+
+/*
+================
+Con_CopySelection
+
+================
+*/
+static void Con_CopySelection( void )
+{
+	int first = Q_min( con.sel.anchor_line, con.sel.caret_line );
+	int last = Q_max( con.sel.anchor_line, con.sel.caret_line );
+	size_t size = 1;
+	int from, to;
+
+	if( !Con_HasSelection( ))
+		return;
+
+	// CP1251 and CP1252 characters take up to 3 bytes in UTF-8
+	for( int i = first; i <= last; i++ )
+	{
+		if( Con_SelectionRange( i, &from, &to ))
+			size += ( to - from ) * 3 + 1;
+	}
+
+	char *text = Z_Malloc( size );
+	size_t len = 0;
+
+	for( int i = first; i <= last; i++ )
+	{
+		const con_lineinfo_t *li = &CON_LINES( i );
+
+		if( li->start[0] == '\1' || !Con_SelectionRange( i, &from, &to ))
+			continue;
+
+		for( int j = from; j < to; j++ )
+		{
+			byte c = li->start[j];
+
+			if( IsColorString( li->start + j ))
+			{
+				j++;
+				continue;
+			}
+
+			// console text is either UTF-8 or in the font codepage
+			if( cls.accept_utf8 || c < 0x80 )
+				text[len++] = c;
+			else if( g_codepage == 1251 )
+				len += Q_EncodeUTF8( text + len, Q_CP1251ToUnicode( c ));
+			else
+				len += Q_EncodeUTF8( text + len, Q_CP1252ToUnicode( c ));
+		}
+
+		if( i != last && !li->wrapped )
+			text[len++] = '\n';
+	}
+
+	text[len] = '\0';
+	Platform_SetClipboardText( text );
+	Z_Free( text );
+}
+
+/*
+================
+Con_SelectAll
+
+================
+*/
+static void Con_SelectAll( void )
+{
+	if( CON_LINES_COUNT == 0 )
+		return;
+
+	con.sel.anchor_line = 0;
+	con.sel.anchor_offset = 0;
+	con.sel.caret_line = CON_LINES_COUNT - 1;
+	con.sel.caret_offset = Q_strlen( CON_LINES_LAST().start );
+	con.sel.dragging = false;
+}
+
+/*
+================
+Con_ButtonAt
+
+================
+*/
+static int Con_ButtonAt( int x, int y )
+{
+	for( int i = 0; i < CON_BUTTON_COUNT; i++ )
+	{
+		const wrect_t *rc = &con.buttons[i];
+
+		if( x >= rc->left && x < rc->right && y >= rc->top && y < rc->bottom )
+			return i;
+	}
+
+	return -1;
+}
+
+/*
+================
+Con_IsButtonAt
+
+================
+*/
+qboolean Con_IsButtonAt( int x, int y )
+{
+	return cls.key_dest == key_console && Con_ButtonAt( x, y ) >= 0;
+}
+
+/*
+================
+Con_MouseMove
+
+================
+*/
+void Con_MouseMove( int x, int y )
+{
+	con.mouse_x = x;
+	con.mouse_y = y;
+
+	if( !con.sel.dragging )
+		return;
+
+	if( Key_IsDown( K_MOUSE1 ))
+		Con_TextAt( x, y, &con.sel.caret_line, &con.sel.caret_offset );
+	else
+		con.sel.dragging = false;
+}
+
+/*
+================
+Con_MouseClick
+
+================
+*/
+static void Con_MouseClick( void )
+{
+	switch( Con_ButtonAt( con.mouse_x, con.mouse_y ))
+	{
+	case CON_BUTTON_SELECT_ALL:
+		Con_SelectAll();
+		return;
+	case CON_BUTTON_COPY:
+		Con_CopySelection();
+		return;
+	case CON_BUTTON_PASTE:
+		Field_Paste( &con.input );
+		Con_InputCompletion();
+		return;
+	}
+
+	Con_ClearSelection();
+
+	if( Con_TextAt( con.mouse_x, con.mouse_y, &con.sel.anchor_line, &con.sel.anchor_offset ))
+	{
+		con.sel.caret_line = con.sel.anchor_line;
+		con.sel.caret_offset = con.sel.anchor_offset;
+		con.sel.dragging = true;
+	}
+}
+
 /*
 ====================
 Key_Console
@@ -1497,8 +1877,18 @@ void Key_Console( int key )
 	if( key == K_BACK_BUTTON || key == K_START_BUTTON || key == K_ESCAPE )
 	{
 		if( cls.state == ca_active && !cl.background )
+		{
+			UI_SetActiveMenu( false ); // we are in game, prevent menu from drawing
 			Key_SetKeyDest( key_game );
-		else UI_SetActiveMenu( true );
+		}
+		else
+			UI_SetActiveMenu( true );
+		return;
+	}
+
+	if( key == K_MOUSE1 )
+	{
+		Con_MouseClick();
 		return;
 	}
 
@@ -1513,7 +1903,7 @@ void Key_Console( int key )
 	if( key == K_ENTER || key == K_KP_ENTER || key == K_A_BUTTON )
 	{
 		// backslash text are commands, else chat
-		if( con.input.buffer[0] == '\\' || con.input.buffer[0] == '/' )
+		if( con.input.buffer[0] == '\\' || ( con.input.buffer[0] == '/' && con.input.buffer[1] != '/' ))
 			Cbuf_AddText( con.input.buffer + 1 ); // skip backslash
 		else Cbuf_AddText( con.input.buffer ); // valid command
 		Cbuf_AddText( "\n" );
@@ -1528,8 +1918,8 @@ void Key_Console( int key )
 		Con_HistoryAppend( &con.history, &con.input );
 
 		Con_ClearField( &con.input );
-		con.input.widthInChars = con.linewidth;
 		Con_Bottom();
+		Con_ClearField( &con.input_completion );
 
 		if( cls.state == ca_disconnected )
 		{
@@ -1540,10 +1930,11 @@ void Key_Console( int key )
 	}
 
 	// command completion
-	if( key == K_TAB || key == K_L2_BUTTON )
+	if( key == K_TAB || key == K_L2_BUTTON || key == K_LTRIGGER )
 	{
-		Con_CompleteCommand( &con.input );
+		Con_CompleteCommand( &con.input, true );
 		Con_Bottom();
+		Con_ClearField( &con.input_completion );
 		return;
 	}
 
@@ -1551,12 +1942,14 @@ void Key_Console( int key )
 	if(( key == K_MWHEELUP && Key_IsDown( K_SHIFT )) || ( key == K_UPARROW ) || (( Q_tolower(key) == 'p' ) && Key_IsDown( K_CTRL )))
 	{
 		Con_HistoryUp( &con.history, &con.input );
+		Con_InputCompletion();
 		return;
 	}
 
 	if(( key == K_MWHEELDOWN && Key_IsDown( K_SHIFT )) || ( key == K_DOWNARROW ) || (( Q_tolower(key) == 'n' ) && Key_IsDown( K_CTRL )))
 	{
 		Con_HistoryDown( &con.history, &con.input );
+		Con_InputCompletion();
 		return;
 	}
 
@@ -1612,6 +2005,7 @@ void Key_Console( int key )
 
 	// pass to the normal editline routine
 	Field_KeyDownEvent( &con.input, key );
+	Con_InputCompletion();
 }
 
 /*
@@ -1665,17 +2059,63 @@ Con_DrawInput
 The input line scrolls horizontally if typing goes beyond the right edge
 ================
 */
-static void Con_DrawInput( int lines )
+static void Con_DrawInput( const wrect_t *safe )
 {
-	int	y;
-
 	// don't draw anything (always draw if not active)
 	if( cls.key_dest != key_console || !con.curFont )
 		return;
 
-	y = lines - ( con.curFont->charHeight * 2 );
-	CL_DrawCharacter( con.curFont->charWidths[' '], y, ']', g_color_table[7], con.curFont, 0 );
-	Field_DrawInputLine(  con.curFont->charWidths[' ']*2, y, &con.input );
+	int y = safe->bottom - ( con.curFont->charHeight * 2 );
+	CL_DrawCharacter( safe->left + con.curFont->charWidths[' '], y, ']', g_color_table[7], con.curFont, 0 );
+	int x = Field_DrawInputLine( safe->left + con.curFont->charWidths[' ']*2, y, &con.input, 255, true );
+
+	// HACKHACK: avoid rendering issues when scroll != 0
+	if( con_showcompletion.value && con.input.scroll == 0 )
+	{
+		int len = Q_strlen( con.input.buffer );
+
+		if( FBitSet( con_showcompletion.flags, FCVAR_CHANGED ))
+		{
+			Con_InputCompletion();
+			ClearBits( con_showcompletion.flags, FCVAR_CHANGED );
+		}
+
+		// Con_CompleteCommand destroys the buffer. Need to figure out how to make it append only
+		if( Q_strlen(con.input_completion.buffer) > len && !Q_strncmp( con.input.buffer, con.input_completion.buffer, len ))
+		{
+			con.input_completion.scroll = len;
+			Field_DrawInputLine( safe->left + con.curFont->charWidths[' ']*2 + x, y, &con.input_completion, 128, false );
+		}
+	}
+}
+
+/*
+================
+Con_DrawButtons
+
+================
+*/
+static void Con_DrawButtons( const wrect_t *safe )
+{
+	if( cls.key_dest != key_console || !con.curFont )
+		return;
+
+	Con_LayoutButtons( safe );
+
+	for( int i = 0; i < CON_BUTTON_COUNT; i++ )
+	{
+		const wrect_t *rc = &con.buttons[i];
+		rgba_t color;
+
+		memcpy( color, g_color_table[7], sizeof( color ));
+
+		// nothing to copy
+		if( i == CON_BUTTON_COPY && !Con_HasSelection( ))
+			color[3] = 96;
+
+		ref.dllFuncs.FillRGBA( kRenderTransTexture, rc->left, rc->top, rc->right - rc->left, rc->bottom - rc->top, 0, 0, 0, 160 );
+		CL_DrawString( rc->left + con.curFont->charWidths[' '], rc->top, con_buttons[i], color, con.curFont, 0 );
+	}
 }
 
 /*
@@ -1688,18 +2128,16 @@ Custom debug messages
 static int Con_DrawDebugLines( void )
 {
 	notify_t *notify = con.notify;
-	int	i, count = 0;
-	int	defaultX;
+	int	count = 0;
 	int	y = 20;
-	int	fontTall;
 
 	if( !con.curFont || !con.curFont->valid )
 		return 0;
 
-	defaultX = refState.width / 4;
-	fontTall = con.curFont->charHeight + 1;
+	int defaultX = refState.width / 4;
+	int fontTall = con.curFont->charHeight + 1;
 
-	for( i = 0; i < ARRAYSIZE( con.notify ); i++, notify++ )
+	for( int i = 0; i < ARRAYSIZE( con.notify ); i++, notify++ )
 	{
 		int x, len;
 
@@ -1733,19 +2171,18 @@ Draws the debug messages (not passed to console history)
 void Con_DrawDebug( void )
 {
 	static double	timeStart;
-	string		dlstring;
-	int		x, y;
 
 	if( scr_download.value != -1.0f )
 	{
+		string dlstring;
 		int length;
 		Q_snprintf( dlstring, sizeof( dlstring ), "Downloading [%d remaining]: ^2%s^7 %5.1f%% time %.f secs",
-			host.downloadcount, host.downloadfile, scr_download.value, Sys_DoubleTime() - timeStart );
+			host.downloadcount, host.downloadfile, scr_download.value, Platform_DoubleTime() - timeStart );
 
 		Con_DrawStringLen( dlstring, &length, NULL );
 		length = Q_max( length, 300 );
-		x = refState.width - length * 1.05f;
-		y = con.curFont->charHeight * 1.05f;
+		int x = refState.width - length * 1.05f;
+		int y = con.curFont->charHeight * 1.05f;
 		Con_DrawString( x, y, dlstring, g_color_table[7] );
 	}
 	else
@@ -1753,7 +2190,7 @@ void Con_DrawDebug( void )
 		timeStart = host.realtime;
 	}
 
-	if( !host.allow_console || Cvar_VariableInteger( "cl_background" ) || Cvar_VariableInteger( "sv_background" ))
+	if( !host.allow_console || Con_BackgroundMapActive( ))
 		return;
 
 	if( con.draw_notify && !Con_Visible( ))
@@ -1773,15 +2210,15 @@ Draws the last few lines of output transparently over the game top
 static void Con_DrawNotify( void )
 {
 	double	time = cl.time;
-	int	i, x, y = 0;
+	int	y = 0;
 
 	if( !con.curFont ) return;
 
-	x = con.curFont->charWidths[' ']; // offset one space at left screen side
+	int x = con.curFont->charWidths[' ']; // offset one space at left screen side
 
-	if( host.allow_console && ( !Cvar_VariableInteger( "cl_background" ) && !Cvar_VariableInteger( "sv_background" )))
+	if( host.allow_console && !Con_BackgroundMapActive( ))
 	{
-		for( i = Q_max( 0, CON_LINES_COUNT - con.num_times ); i < CON_LINES_COUNT; i++ )
+		for( int i = Q_max( 0, CON_LINES_COUNT - con.num_times ); i < CON_LINES_COUNT; i++ )
 		{
 			con_lineinfo_t	*l = &CON_LINES( i );
 
@@ -1807,7 +2244,7 @@ static void Con_DrawNotify( void )
 		Con_DrawStringLen( buf, &len, NULL );
 		Con_DrawString( x, y, buf, g_color_table[7] );
 
-		Field_DrawInputLine( x + len, y, &con.chat );
+		Field_DrawInputLine( x + len, y, &con.chat, 255, true );
 	}
 
 	ref.dllFuncs.Color4ub( 255, 255, 255, 255 );
@@ -1822,16 +2259,25 @@ If alpha is 0, the line is not drawn, but still wrapped and its height
 returned.
 ================
 */
-static int Con_DrawConsoleLine( int y, int lineno )
+static int Con_DrawConsoleLine( const wrect_t *safe, int y, int lineno )
 {
 	con_lineinfo_t	*li = &CON_LINES( lineno );
 
 	if( !li || !li->start || *li->start == '\1' )
 		return 0;	// this string will be shown only at notify
 
-	if( y >= con.curFont->charHeight )
+	if( y >= safe->top + con.curFont->charHeight )
 	{
-		float x = con.curFont->charWidths[' '];
+		float x = safe->left + con.curFont->charWidths[' '];
+		int from, to;
+
+		if( Con_SelectionRange( lineno, &from, &to ) && from < to )
+		{
+			int x1 = Con_LineWidth( li->start, from );
+			int x2 = Con_LineWidth( li->start, to );
+
+			ref.dllFuncs.FillRGBA( kRenderTransTexture, x + x1, y, x2 - x1, con.curFont->charHeight, 60, 100, 180, 160 );
+		}
 
 		CL_DrawString( x, y, li->start, g_color_table[7], con.curFont, FONT_DRAW_UTF8 );
 	}
@@ -1849,13 +2295,13 @@ of it based on con.backscroll.
 */
 static void Con_LastVisibleLine( int *lastline )
 {
-	int	i, lines_seen = 0;
+	int lines_seen = 0;
 
 	con.backscroll = Q_max( 0, con.backscroll );
 	*lastline = 0;
 
 	// now count until we saw con_backscroll actual lines
-	for( i = CON_LINES_COUNT - 1; i >= 0; i-- )
+	for( int i = CON_LINES_COUNT - 1; i >= 0; i-- )
 	{
 		// line is the last visible line?
 		*lastline = i;
@@ -1879,10 +2325,10 @@ Draws the console with the solid background
 */
 static void Con_DrawSolidConsole( int lines )
 {
-	int	i, x, y;
+	int	x, y;
 	float	fraction;
 	int	start;
-	int	stringLen, width = 0, charH;
+	int	stringLen, charH;
 	string	curbuild;
 	byte	color[4];
 
@@ -1898,6 +2344,9 @@ static void Con_DrawSolidConsole( int lines )
 	if( !con.curFont || !host.allow_console )
 		return; // nothing to draw
 
+	wrect_t safe;
+	Con_GetSafeArea( lines, &safe );
+
 	// draw current version
 	memcpy( color, g_color_table[7], sizeof( color ));
 
@@ -1905,16 +2354,23 @@ static void Con_DrawSolidConsole( int lines )
 
 	Con_DrawStringLen( curbuild, &stringLen, &charH );
 
-	start = refState.width - stringLen;
+	start = safe.right - stringLen;
 	fraction = lines / (float)refState.height;
 	color[3] = Q_min( fraction * 2.0f, 1.0f ) * 255; // fadeout version number
 
-	Con_DrawString( start, 0, curbuild, color );
+#if XASH_MOBILE_PLATFORM
+	// the top of the screen might be hidden by the on-screen keyboard panning
+	Con_DrawString( start, safe.bottom - charH, curbuild, color );
+#else
+	Con_DrawString( start, safe.top, curbuild, color );
+#endif
 
 	// draw the text
+	con.draw_lastline = -1;
+
 	if( CON_LINES_COUNT > 0 )
 	{
-		int	ymax = lines - (con.curFont->charHeight * 2.0f);
+		int	ymax = safe.bottom - (con.curFont->charHeight * 2.0f);
 		int	lastline;
 
 		Con_LastVisibleLine( &lastline );
@@ -1925,25 +2381,33 @@ static void Con_DrawSolidConsole( int lines )
 			start = con.curFont->charWidths[' ']; // offset one space at left screen side
 
 			// draw red arrows to show the buffer is backscrolled
+			CL_SetFontColor( con.curFont, g_color_table[1] );
 			for( x = 0; x < con.linewidth; x += 4 )
-				CL_DrawCharacter( ( x + 1 ) * start, y, '^', g_color_table[1], con.curFont, 0 );
+				CL_DrawCharacter( safe.left + ( x + 1 ) * start, y, '^', NULL, con.curFont, FONT_DRAW_NOCOLOR );
 			y -= con.curFont->charHeight;
 		}
+
+		con.draw_lastline = lastline;
+		con.draw_x = safe.left + con.curFont->charWidths[' '];
+		con.draw_y = y;
 		x = lastline;
 
 		while( 1 )
 		{
-			y -= Con_DrawConsoleLine( y, x );
+			y -= Con_DrawConsoleLine( &safe, y, x );
 
 			// top of console buffer or console window
-			if( x == 0 || y < con.curFont->charHeight )
+			if( x == 0 || y < safe.top + con.curFont->charHeight )
 				break;
 			x--;
 		}
+
+		con.draw_firstline = x;
 	}
 
 	// draw the input prompt, user text, and cursor if desired
-	Con_DrawInput( lines );
+	Con_DrawInput( &safe );
+	Con_DrawButtons( &safe );
 
 	y = lines - ( con.curFont->charHeight * 1.2f );
 	SCR_DrawFPS( Q_max( y, 4 )); // to avoid to hide fps counter
@@ -1969,7 +2433,7 @@ void Con_DrawConsole( void )
 	{
 		if( !cl_allow_levelshots.value && !cls.timedemo )
 		{
-			if( cls.key_dest != key_console && ( Cvar_VariableInteger( "cl_background" ) || Cvar_VariableInteger( "sv_background" )))
+			if( cls.key_dest != key_console && Con_BackgroundMapActive( ))
 				con.vislines = con.showlines = 0;
 			else con.vislines = con.showlines = refState.height;
 		}
@@ -2000,7 +2464,7 @@ void Con_DrawConsole( void )
 		break;
 	case ca_active:
 	case ca_cinematic:
-		if( Cvar_VariableInteger( "cl_background" ) || Cvar_VariableInteger( "sv_background" ))
+		if( Con_BackgroundMapActive( ))
 		{
 			if( cls.key_dest == key_console )
 				Con_DrawSolidConsole( refState.height );
@@ -2029,8 +2493,6 @@ void Con_DrawVersion( void )
 {
 	// draws the current build
 	byte	*color = g_color_table[7];
-	int	stringLen, charH = 0;
-	int	start, height = refState.height;
 	string	curbuild;
 
 	if( !scr_drawversion.value )
@@ -2059,11 +2521,81 @@ void Con_DrawVersion( void )
 			XASH_ENGINE_NAME " v%i/" XASH_VERSION " (%s-%s build %i)", PROTOCOL_VERSION, Q_buildos(), Q_buildarch(), Q_buildnum( ));
 	}
 
+	int stringLen, charH = 0;
 	Con_DrawStringLen( curbuild, &stringLen, &charH );
-	start = refState.width - stringLen * 1.05f;
-	height -= charH * 1.05f;
+	int start = refState.width - stringLen * 1.05f;
+	int height = refState.height - charH * 1.05f;
 
 	Con_DrawString( start, height, curbuild, color );
+}
+
+/*
+==================
+Con_DestHeight
+
+==================
+*/
+static int Con_DestHeight( void )
+{
+	if( !host.allow_console || cls.key_dest != key_console )
+		return 0; // none visible
+
+	if( cls.state < ca_active || cl.first_frame )
+		return refState.height;	// full screen
+
+	return refState.height >> 1;	// half screen
+}
+
+/*
+==================
+Con_GetInputRect
+
+Where the currently edited line is drawn, in render coordinates
+==================
+*/
+qboolean Con_GetInputRect( int *x, int *y, int *w, int *h )
+{
+	if( !con.curFont )
+		return false;
+
+	if( cls.key_dest == key_console )
+	{
+		int lines = Con_DestHeight();
+
+		if( lines <= 0 )
+			return false;
+
+		wrect_t safe;
+		Con_GetSafeArea( lines, &safe );
+
+		*x = safe.left + con.curFont->charWidths[' '];
+		*y = safe.bottom - con.curFont->charHeight * 2;
+		*w = safe.right - *x;
+		*h = con.curFont->charHeight;
+		return true;
+	}
+
+	if( cls.key_dest == key_message )
+	{
+		*x = con.curFont->charWidths[' '];
+		*y = 0;
+
+		if( clgame.dllFuncs.pfnChatInputPosition )
+		{
+			clgame.dllFuncs.pfnChatInputPosition( x, y );
+			*h = con.curFont->charHeight;
+		}
+		else
+		{
+			// chat line is pushed down by the notify lines drawn above it
+			*h = con.curFont->charHeight * ( con.num_times + 1 );
+		}
+
+		*w = refState.width - *x;
+		return true;
+	}
+
+	return false;
 }
 
 /*
@@ -2075,24 +2607,11 @@ Scroll it up or down
 */
 void Con_RunConsole( void )
 {
-	float	lines_per_frame;
-
 	Con_SetColor( );
 
-	// decide on the destination height of the console
-	if( host.allow_console && cls.key_dest == key_console )
-	{
-#if XASH_MOBILE_PLATFORM
-		con.showlines = refState.height; // always full screen on mobile devices
-#else
-		if( cls.state < ca_active || cl.first_frame )
-			con.showlines = refState.height;	// full screen
-		else con.showlines = (refState.height >> 1);	// half screen
-#endif
-	}
-	else con.showlines = 0; // none visible
+	con.showlines = Con_DestHeight();
 
-	lines_per_frame = fabs( scr_conspeed.value ) * host.realframetime;
+	float lines_per_frame = fabs( scr_conspeed.value ) * host.realframetime;
 
 	if( con.showlines < con.vislines )
 	{
@@ -2107,8 +2626,11 @@ void Con_RunConsole( void )
 			con.vislines = con.showlines;
 	}
 
-	if( FBitSet( con_charset.flags|con_fontscale.flags|con_fontnum.flags|cl_charset.flags|con_oldfont.flags,  FCVAR_CHANGED ))
+	if( FBitSet( con_charset.flags|con_fontscale.flags|con_fontnum.flags|cl_charset.flags|con_oldfont.flags, FCVAR_CHANGED ))
 	{
+		if( con_fontscale.value < 1.0f )
+			Cvar_DirectSet( &con_fontscale, "1" );
+		
 		// update codepage parameters
 		if( !Q_stricmp( con_charset.string, "cp1251" ))
 		{
@@ -2143,6 +2665,21 @@ CONSOLE INTERFACE
 */
 /*
 ================
+Con_GetEditText
+
+text being edited in the console or the chat line,
+for platforms that edit it in a system keyboard dialog
+================
+*/
+const char *Con_GetEditText( void )
+{
+	if( cls.key_dest == key_message )
+		return con.chat.buffer;
+	return con.input.buffer;
+}
+
+/*
+================
 Con_CharEvent
 
 Console input
@@ -2153,7 +2690,22 @@ void Con_CharEvent( int key )
 	// distribute the key down event to the apropriate handler
 	if( cls.key_dest == key_console )
 	{
+		// no tilda or backtick in console is supported
+		if( key == '`' || key == '~' )
+		{
+			Con_ToggleConsole_f();
+			return;
+		}
+
+		// ctrl-c copies the selection, without it clears the input line
+		if( key == 'c' - 'a' + 1 && Con_HasSelection( ))
+		{
+			Con_CopySelection();
+			return;
+		}
+
 		Field_CharEvent( &con.input, key );
+		Con_InputCompletion();
 	}
 	else if( cls.key_dest == key_message )
 	{
@@ -2163,9 +2715,7 @@ void Con_CharEvent( int key )
 
 static int Con_LoadSimpleConback( const char *name, int flags )
 {
-	int i;
-
-	for( i = 0; i < 5; i++ )
+	for( int i = 0; i < 5; i++ )
 	{
 		string path;
 
@@ -2231,34 +2781,23 @@ void Con_VidInit( void )
 
 	if( !con.background ) // last chance - quake conback image
 	{
-		qboolean		draw_to_console = false;
-		fs_offset_t		length = 0;
+		fs_offset_t length = 0;
 		const byte *buf;
 
-		// NOTE: only these games want to draw build number into console background
-		if( !Q_stricmp( FS_Gamedir(), "id1" ))
-			draw_to_console = true;
-
-		if( !Q_stricmp( FS_Gamedir(), "hipnotic" ))
-			draw_to_console = true;
-
-		if( !Q_stricmp( FS_Gamedir(), "rogue" ))
-			draw_to_console = true;
-
-		if( draw_to_console && con.curFont &&
-			( buf = ref.dllFuncs.R_GetTextureOriginalBuffer( con.curFont->hFontTexture )) != NULL )
+		// quake games always use fixed width fonts, hl games only use variable width
+		// and we want to store buildnumber only in quake
+		if( con.curFont && con.curFont->type == FONT_FIXED && ( buf = ref.dllFuncs.R_GetTextureOriginalBuffer( con.curFont->hFontTexture )) != NULL )
 		{
 			lmp_t	*cb = (lmp_t *)FS_LoadFile( "gfx/conback.lmp", &length, false );
-			char	ver[64];
-			byte	*dest;
-			int	x, y, len;
 
+			// another sanity test, quake background is always 320x200
 			if( cb && cb->width == 320 && cb->height == 200 )
 			{
-				len = Q_snprintf( ver, 64, "%i", Q_buildnum( )); // can store only buildnum
-				dest = (byte *)(cb + 1) + 320 * 186 + 320 - 11 - 8 * len;
-				y = len;
-				for( x = 0; x < y; x++ )
+				char ver[64];
+				int len = Q_snprintf( ver, 64, "%i", Q_buildnum( )); // can store only buildnum
+				byte *dest = (byte *)(cb + 1) + 320 * 186 + 320 - 11 - 8 * len;
+				int y = len;
+				for( int x = 0; x < y; x++ )
 					Con_DrawCharToConback( ver[x], buf, dest + (x << 3));
 				con.background = ref.dllFuncs.GL_LoadTexture( "#gfx/conback.lmp", (byte *)cb, length, TF_IMAGE );
 			}
@@ -2283,8 +2822,7 @@ Con_InvalidateFonts
 */
 void Con_InvalidateFonts( void )
 {
-	int i;
-	for( i = 0; i < ARRAYSIZE( con.chars ); i++ )
+	for( int i = 0; i < ARRAYSIZE( con.chars ); i++ )
 		CL_FreeFont( &con.chars[i] );
 	con.curFont = NULL;
 }
@@ -2338,9 +2876,8 @@ static void Test_RunConHistory( void )
 	const char *strs1[] = { "map t0a0", "quit", "wtf", "wtf", "", "nyan" };
 	const char *strs2[] = { "nyan", "wtf", "quit", "map t0a0" };
 	const char *testbackup = "unfinished_edit";
-	int i;
 
-	for( i = 0; i < ARRAYSIZE( strs1 ); i++ )
+	for( int i = 0; i < ARRAYSIZE( strs1 ); i++ )
 	{
 		Field_Set( &input, strs1[i] );
 		Con_HistoryAppend( &hist, &input );
@@ -2348,7 +2885,7 @@ static void Test_RunConHistory( void )
 
 	Field_Set( &input, testbackup );
 
-	for( i = 0; i < ARRAYSIZE( strs2 ); i++ )
+	for( int i = 0; i < ARRAYSIZE( strs2 ); i++ )
 	{
 		Con_HistoryUp( &hist, &input );
 		TASSERT_STR( input.buffer, strs2[i] );
@@ -2357,7 +2894,7 @@ static void Test_RunConHistory( void )
 	// check for overrun
 	Con_HistoryUp( &hist, &input );
 
-	for( i = ARRAYSIZE( strs2 ) - 1; i >= 0; i-- )
+	for( int i = ARRAYSIZE( strs2 ) - 1; i >= 0; i-- )
 	{
 		TASSERT_STR( input.buffer, strs2[i] );
 		Con_HistoryDown( &hist, &input );

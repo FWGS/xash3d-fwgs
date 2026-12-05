@@ -41,8 +41,8 @@ static const engineAxis_t g_axis_mapping[] =
 {
 	JOY_AXIS_SIDE, // SDL_CONTROLLER_AXIS_LEFTX,
 	JOY_AXIS_FWD, // SDL_CONTROLLER_AXIS_LEFTY,
-	JOY_AXIS_PITCH, // SDL_CONTROLLER_AXIS_RIGHTX,
-	JOY_AXIS_YAW, // SDL_CONTROLLER_AXIS_RIGHTY,
+	JOY_AXIS_YAW, // SDL_CONTROLLER_AXIS_RIGHTX,
+	JOY_AXIS_PITCH, // SDL_CONTROLLER_AXIS_RIGHTY,
 	JOY_AXIS_LT, // SDL_CONTROLLER_AXIS_TRIGGERLEFT,
 	JOY_AXIS_RT, // SDL_CONTROLLER_AXIS_TRIGGERRIGHT,
 };
@@ -52,14 +52,16 @@ static SDL_GameController *g_current_gamepad;
 static SDL_GameController **g_gamepads;
 static size_t g_num_gamepads;
 
-#define CALIBRATION_TIME 10.0f
+#define CALIBRATION_TIME 5.0f
 
 static struct
 {
-	float  time;
-	vec3_t data;
-	vec3_t calibrated_values;
-	int    samples;
+	float    time;
+	vec3_t   data;
+	vec3_t   calibrated_values;
+	float    data_rate;
+	int      samples;
+	qboolean continuous; // true after first successful calibration
 } gyrocal;
 
 static void SDLash_RestartCalibration( void )
@@ -70,35 +72,69 @@ static void SDLash_RestartCalibration( void )
 
 	gyrocal.time = host.realtime + CALIBRATION_TIME;
 
-	Con_Printf( "Starting gyroscope calibration...\n" );
+#if SDL_VERSION_ATLEAST( 2, 0, 16 )
+	gyrocal.data_rate = SDL_GameControllerGetSensorDataRate( g_current_gamepad, SDL_SENSOR_GYRO );
+#endif
+	if( !gyrocal.data_rate )
+		gyrocal.data_rate = 10.0f;
+
+	Con_Printf( S_NOTE "Starting gyroscope calibration at %g data rate for %g seconds...\n", gyrocal.data_rate, CALIBRATION_TIME );
 }
 
 static void SDLash_FinalizeCalibration( void )
 {
-	float data_rate = 10.0f; // let's say we're polling at 10Hz?
-	int min_samples;
-
-#if SDL_VERSION_ATLEAST( 2, 0, 16 )
-	data_rate = SDL_GameControllerGetSensorDataRate( g_current_gamepad, SDL_SENSOR_GYRO );
-	if( !data_rate )
-		data_rate = 10.0f;
-#endif
-
-	min_samples = Q_rint( CALIBRATION_TIME * data_rate * 0.75f );
+	int min_samples = Q_rint( CALIBRATION_TIME * gyrocal.data_rate * 0.5f );
 
 	// we waited for few seconds and got too few samples
 	if( gyrocal.samples <= min_samples )
 	{
-		Joy_SetCalibrationState( JOY_FAILED_TO_CALIBRATE );
-		return;
+		if( !gyrocal.continuous )
+		{
+			Joy_SetCalibrationState( JOY_FAILED_TO_CALIBRATE );
+			Con_Printf( S_ERROR "Calibration failed, got samples %d < %d\n", gyrocal.samples, min_samples );
+			gyrocal.time = 0.0f;
+			return;
+		}
+		// Con_Reportf( S_WARN "Continuous calibration: too few samples (%d < %d), retrying\n", gyrocal.samples, min_samples );
+	}
+	else
+	{
+		VectorScale( gyrocal.data, 1.0f / gyrocal.samples, gyrocal.calibrated_values );
+		Joy_SetCalibrationState( JOY_CALIBRATED );
+		if( !gyrocal.continuous )
+			Con_Printf( "Calibration done. Result: %f %f %f at %d samples\n", gyrocal.calibrated_values[0], gyrocal.calibrated_values[1], gyrocal.calibrated_values[2], gyrocal.samples );
+		// else
+		//	Con_Reportf( "Continuous calibration done. Result: %f %f %f at %d samples\n", gyrocal.calibrated_values[0], gyrocal.calibrated_values[1], gyrocal.calibrated_values[2], gyrocal.samples );
+		gyrocal.continuous = true;
 	}
 
-	VectorScale( gyrocal.data, 1.0f / gyrocal.samples, gyrocal.calibrated_values );
-	Joy_SetCalibrationState( JOY_CALIBRATED );
+	// schedule next calibration window
+	VectorClear( gyrocal.data );
+	gyrocal.samples = 0;
+	gyrocal.time = host.realtime + CALIBRATION_TIME;
+}
 
-	Con_Printf( "Calibration done. Result: %f %f %f\n", gyrocal.calibrated_values[0], gyrocal.calibrated_values[1], gyrocal.calibrated_values[2] );
+static void SDLash_AccumulateCalibrationData( vec3_t data )
+{
+	// for continuous background calibration only listen for noise
+	// by comparing it with calibrated values
+	//
+	// for first calibration this might be hurtful as device might
+	// output offset data
+	if( gyrocal.continuous )
+	{
+		vec3_t calibrated;
+		VectorSubtract( data, gyrocal.calibrated_values, calibrated );
 
-	gyrocal.time = 0.0f;
+		if( VectorLength( calibrated ) > 0.1f )
+			return;
+	}
+
+	VectorAdd( gyrocal.data, data, gyrocal.data );
+	gyrocal.samples++;
+
+	if( !gyrocal.continuous )
+		Joy_SetCalibrationState( JOY_CALIBRATING );
 }
 
 static void SDLash_GameControllerAddMappings( const char *name )
@@ -118,6 +154,36 @@ static void SDLash_GameControllerAddMappings( const char *name )
 	Mem_Free( p );
 }
 
+static const char *SDLash_GameControllerPreset( SDL_GameController *gc )
+{
+#if XASH_PSVITA
+	return "psvita";
+#elif SDL_VERSION_ATLEAST( 2, 0, 14 )
+#if SDL_VERSION_ATLEAST( 2, 30, 0 )
+	// Steam Input virtual gamepad reports the real controller's IDs and type, but its buttons are remapped to the Xbox layout
+	if( SDL_GameControllerGetSteamHandle( gc ))
+		return "xbox";
+#endif // SDL_VERSION_ATLEAST( 2, 30, 0 )
+
+	const char *preset = Joy_SteamControllerPreset( SDL_GameControllerGetVendor( gc ), SDL_GameControllerGetProduct( gc ));
+
+	if( preset )
+		return preset;
+
+	switch( SDL_GameControllerGetType( gc ))
+	{
+	case SDL_CONTROLLER_TYPE_PS3:
+	case SDL_CONTROLLER_TYPE_PS4:
+	case SDL_CONTROLLER_TYPE_PS5:
+		return "playstation";
+	default:
+		return "xbox";
+	}
+#else
+	return NULL;
+#endif
+}
+
 static void SDLash_SetActiveGameController( SDL_JoystickID id )
 {
 	if( g_current_gamepad_id == id )
@@ -125,7 +191,8 @@ static void SDLash_SetActiveGameController( SDL_JoystickID id )
 
 #if SDL_VERSION_ATLEAST( 2, 0, 14 )
 	// going to change active controller, disable gyro events in old
-	SDL_GameControllerSetSensorEnabled( g_current_gamepad, SDL_SENSOR_GYRO, SDL_FALSE );
+	if( g_current_gamepad )
+		SDL_GameControllerSetSensorEnabled( g_current_gamepad, SDL_SENSOR_GYRO, SDL_FALSE );
 #endif // SDL_VERSION_ATLEAST( 2, 0, 14 )
 
 	g_current_gamepad_id = id;
@@ -133,17 +200,19 @@ static void SDLash_SetActiveGameController( SDL_JoystickID id )
 	if( id < 0 )
 	{
 		g_current_gamepad = NULL;
-		Joy_SetCapabilities( false );
+		Joy_SetCapabilities( false, 0, NULL );
 		Joy_SetCalibrationState( JOY_NOT_CALIBRATED );
 	}
 	else
 	{
 		qboolean have_gyro = false;
+		int num_touchpads = 0;
 
 		g_current_gamepad = SDL_GameControllerFromInstanceID( id );
 
 #if SDL_VERSION_ATLEAST( 2, 0, 14 )
 		have_gyro = SDL_GameControllerHasSensor( g_current_gamepad, SDL_SENSOR_GYRO );
+		num_touchpads = SDL_GameControllerGetNumTouchpads( g_current_gamepad );
 
 		if( have_gyro )
 		{
@@ -152,16 +221,13 @@ static void SDLash_SetActiveGameController( SDL_JoystickID id )
 		}
 #endif // SDL_VERSION_ATLEAST( 2, 0, 14 )
 
-		Joy_SetCapabilities( have_gyro );
+		Joy_SetCapabilities( have_gyro, num_touchpads, SDLash_GameControllerPreset( g_current_gamepad ));
 	}
 }
 
 static void SDLash_GameControllerAdded( int device_index )
 {
-	SDL_GameController *gc;
-	SDL_GameController **list;
-
-	gc = SDL_GameControllerOpen( device_index );
+	SDL_GameController *gc = SDL_GameControllerOpen( device_index );
 	if( !gc )
 	{
 		Con_Printf( S_ERROR "SDL_GameControllerOpen: %s\n", SDL_GetError( ));
@@ -180,7 +246,7 @@ static void SDLash_GameControllerAdded( int device_index )
 	}
 #endif // XASH_ANDROID
 
-	list = Mem_Realloc( host.mempool, g_gamepads, sizeof( *list ) * ( g_num_gamepads + 1 ));
+	SDL_GameController **list = Mem_Realloc( host.mempool, g_gamepads, sizeof( *list ) * ( g_num_gamepads + 1 ));
 	list[g_num_gamepads++] = gc;
 
 	g_gamepads = list;
@@ -199,21 +265,18 @@ static void SDLash_GameControllerAdded( int device_index )
 
 static void SDLash_GameControllerRemoved( SDL_JoystickID id )
 {
-	size_t i;
-
 	if( id == g_current_gamepad_id )
 		SDLash_SetActiveGameController( -1 );
 
 	// now close the device
-	for( i = 0; i < g_num_gamepads; i++ )
+	for( size_t i = 0; i < g_num_gamepads; i++ )
 	{
 		SDL_GameController *gc = g_gamepads[i];
-		SDL_Joystick *joy;
 
 		if( !gc )
 			continue;
 
-		joy = SDL_GameControllerGetJoystick( gc );
+		SDL_Joystick *joy = SDL_GameControllerGetJoystick( gc );
 
 		if( !joy )
 			continue;
@@ -243,18 +306,32 @@ static void SDLash_GameControllerSensorUpdate( SDL_ControllerSensorEvent sensor 
 	{
 		if( host.realtime > gyrocal.time )
 			SDLash_FinalizeCalibration();
+		else
+			SDLash_AccumulateCalibrationData( sensor.data );
 
-		VectorAdd( gyrocal.data, sensor.data, gyrocal.data );
-		gyrocal.samples++;
-
-		Joy_SetCalibrationState( JOY_CALIBRATING );
-		return;
+		// block gyro events only during initial calibration
+		if( !gyrocal.continuous )
+			return;
 	}
 
 	VectorSubtract( sensor.data, gyrocal.calibrated_values, data );
 	Joy_GyroEvent( data );
 }
 #endif
+
+#if SDL_VERSION_ATLEAST( 2, 0, 14 )
+static void SDLash_GameControllerTouchpadEvent( const SDL_ControllerTouchpadEvent *tpad, qboolean down )
+{
+	// SDL orders touchpads the way the driver reports them, for two pad devices that's left first, then right.
+	// FIXME: DualShock 4 and DualSense track two fingers on their single pad but we only care about the first one
+	if( tpad->touchpad < 0 || tpad->touchpad >= MAX_TOUCHPADS || tpad->finger != 0 )
+		return;
+
+	SDLash_SetActiveGameController( tpad->which );
+
+	Joy_TouchpadEvent( tpad->touchpad, down, tpad->x, tpad->y, tpad->pressure );
+}
+#endif // SDL_VERSION_ATLEAST( 2, 0, 14 )
 
 void SDLash_HandleGameControllerEvent( SDL_Event *ev )
 {
@@ -285,6 +362,13 @@ void SDLash_HandleGameControllerEvent( SDL_Event *ev )
 	case SDL_CONTROLLERSENSORUPDATE:
 		SDLash_GameControllerSensorUpdate( ev->csensor );
 		break;
+	case SDL_CONTROLLERTOUCHPADDOWN:
+	case SDL_CONTROLLERTOUCHPADMOTION:
+		SDLash_GameControllerTouchpadEvent( &ev->ctouchpad, true );
+		break;
+	case SDL_CONTROLLERTOUCHPADUP:
+		SDLash_GameControllerTouchpadEvent( &ev->ctouchpad, false );
+		break;
 #endif
 	}
 }
@@ -294,35 +378,33 @@ void Platform_CalibrateGamepadGyro( void )
 	SDLash_RestartCalibration();
 }
 
-void Platform_Vibrate2( float time, int val1, int val2, uint flags )
-{
-#if SDL_VERSION_ATLEAST( 2, 0, 9 )
-	SDL_GameController *gc = g_current_gamepad;
-	Uint32 ms;
-
-	if( g_current_gamepad_id < 0 || !gc )
-		return;
-
-	if( val1 < 0 )
-		val1 = COM_RandomLong( 0x7FFF, 0xFFFF );
-
-	if( val2 < 0 )
-		val2 = COM_RandomLong( 0x7FFF, 0xFFFF );
-
-	ms = (Uint32)ceil( time );
-	SDL_GameControllerRumble( gc, val1, val2, ms );
-#endif // SDL_VERSION_ATLEAST( 2, 0, 9 )
-}
-
 /*
 =============
-Platform_Vibrate
+SDLash_GamepadVibrate
 
 =============
 */
-void Platform_Vibrate( float time, char flags )
+qboolean SDLash_GamepadVibrate( float time, int low_freq, int high_freq )
 {
-	Platform_Vibrate2( time, -1, -1, flags );
+#if SDL_VERSION_ATLEAST( 2, 0, 9 )
+	SDL_GameController *gc = g_current_gamepad;
+
+	if( g_current_gamepad_id < 0 || !gc )
+		return false;
+
+	if( low_freq < 0 )
+		low_freq = COM_RandomLong( 0x7FFF, 0xFFFF );
+
+	if( high_freq < 0 )
+		high_freq = COM_RandomLong( 0x7FFF, 0xFFFF );
+
+	Uint32 ms = (Uint32)ceil( time );
+	SDL_GameControllerRumble( gc, low_freq, high_freq, ms );
+
+	return true;
+#else
+	return false;
+#endif // SDL_VERSION_ATLEAST( 2, 0, 9 )
 }
 
 /*
@@ -333,7 +415,8 @@ Platform_JoyInit
 */
 int Platform_JoyInit( void )
 {
-	int count, numJoysticks, i;
+	SDL_SetHint( SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE, "1" );
+	SDL_SetHint( SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, "1" );
 
 	Con_Reportf( "Joystick: SDL GameController API\n" );
 	if( SDL_WasInit( SDL_INIT_GAMECONTROLLER ) != SDL_INIT_GAMECONTROLLER &&
@@ -346,9 +429,9 @@ int Platform_JoyInit( void )
 	SDLash_GameControllerAddMappings( "gamecontrollerdb.txt" ); // shipped in extras.pk3
 	SDLash_GameControllerAddMappings( "controllermappings.txt" );
 
-	count = 0;
-	numJoysticks = SDL_NumJoysticks();
-	for ( i = 0; i < numJoysticks; i++ )
+	int count = 0;
+	int numJoysticks = SDL_NumJoysticks();
+	for ( int i = 0; i < numJoysticks; i++ )
 	{
 		if( SDL_IsGameController( i ))
 			++count;
@@ -365,11 +448,9 @@ Platform_JoyShutdown
 */
 void Platform_JoyShutdown( void )
 {
-	size_t i;
-
 	SDLash_SetActiveGameController( -1 );
 
-	for( i = 0; i < g_num_gamepads; i++ )
+	for( size_t i = 0; i < g_num_gamepads; i++ )
 	{
 		if( !g_gamepads[i] )
 			continue;

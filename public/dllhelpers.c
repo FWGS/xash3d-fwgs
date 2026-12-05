@@ -16,19 +16,15 @@ GNU General Public License for more details.
 
 void ClearExports( const dllfunc_t *funcs, size_t num_funcs )
 {
-	size_t i;
-
-	for( i = 0; i < num_funcs; i++ )
-		*(funcs[i].func) = NULL;
+	for( size_t i = 0; i < num_funcs; i++ )
+		*( funcs[i].func ) = NULL;
 }
 
 qboolean ValidateExports( const dllfunc_t *funcs, size_t num_funcs )
 {
-	size_t i;
-
-	for( i = 0; i < num_funcs; i++ )
+	for( size_t i = 0; i < num_funcs; i++ )
 	{
-		if( *(funcs[i].func) == NULL )
+		if( *( funcs[i].func ) == NULL )
 			return false;
 	}
 

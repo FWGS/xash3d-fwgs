@@ -18,14 +18,11 @@ GNU General Public License for more details.
 
 //#include "common.h"
 #include "edict.h"
-#include "eiface.h"
 #include "ref_api.h"
 #include "studio.h"
 
 #define LM_SAMPLE_SIZE		16
 #define LM_SAMPLE_EXTRASIZE		8
-
-#define MAX_MAP_WADS		256	// max wads that can be referenced per one map
 
 #define CHECKVISBIT( vis, b )		((b) >= 0 ? (byte)((vis)[(b) >> 3] & (1 << ((b) & 7))) : (byte)false )
 #define SETVISBIT( vis, b )( void )	((b) >= 0 ? (byte)((vis)[(b) >> 3] |= (1 << ((b) & 7))) : (byte)false )
@@ -53,13 +50,14 @@ typedef struct consistency_s
 typedef struct
 {
 	int		flags;
-	CRC32_t		initialCRC;
+	uint32_t initialCRC;
 } model_info_t;
 
 // values for model_t's needload
-#define NL_UNREFERENCED	0		// this model can be freed after sequence precaching is done
-#define NL_NEEDS_LOADED	1
-#define NL_PRESENT		2
+#define NL_UNREFERENCED 0
+#define NL_NEEDS_LOADED 1
+#define NL_PRESENT      2
+#define NL_FREE_UNUSED  3 // this model can be freed after sequence precaching is done
 
 typedef struct hullnode_s
 {
@@ -82,58 +80,63 @@ typedef struct
 	uint		num_polys;
 } hull_model_t;
 
-typedef struct wadlist_s
+typedef struct wadentry_s
 {
-	char wadnames[MAX_MAP_WADS][36]; // including .wad extension
-	int  wadusage[MAX_MAP_WADS];
-	int  count;
-} wadlist_t;
+	int    usage;
+	string name; // including .wad extension
+} wadentry_t;
 
 typedef struct world_static_s
 {
-	qboolean		loading;		// true if worldmodel is loading
-	int		flags;		// misc flags
+	qboolean     loading;		// true if worldmodel is loading
+	int          flags;		// misc flags
 
 	// mapstats info
-	char		message[2048];	// just for debug
-	char		compiler[256];	// map compiler
-	char		generator[256];	// map editor
+	char         *message;	// just for debug
+	char         *compiler;	// map compiler
+	char         *generator;	// map editor
 
-	hull_model_t	*hull_models;
-	int		num_hull_models;
+	hull_model_t *hull_models;
+	int          num_hull_models;
 
 	// out pointers to light data
-	color24		*deluxedata;	// deluxemap data pointer
-	byte		*shadowdata;	// occlusion data pointer
+	color24      *deluxedata;	// deluxemap data pointer
+	byte         *shadowdata;	// occlusion data pointer
 
 	// visibility info
-	size_t		visbytes;		// cluster size
-	size_t		fatbytes;		// fatpvs size
+	size_t       visbytes;		// cluster size
+	size_t       fatbytes;		// fatpvs size
 
 	// world bounds
-	vec3_t		mins;		// real accuracy world bounds
-	vec3_t		maxs;
-	vec3_t		size;
+	vec3_t       mins;		// real accuracy world bounds
+	vec3_t       maxs;
+	vec3_t       size;
 
 	// tree visualization stuff
-	int		recursion_level;
-	int		max_recursion;
+	int          recursion_level;
+	int          max_recursion;
 
-	uint32_t version; // BSP version
+	uint32_t     version; // BSP version
 
 	// Potentially Hearable Set
-	byte   *compressed_phs;
-	size_t *phsofs;
+	byte         *compressed_phs;
+	size_t       *phsofs;
 
-	wadlist_t wadlist;
+	wadentry_t   *wadlist;
+	int          wadcount;
+
+	// lightmapped water extra info
+	float        litwater_scale;
+	int          litwater_minlight;
 } world_static_t;
 
 #ifndef REF_DLL
-extern world_static_t	world;
-extern poolhandle_t     com_studiocache;
-extern convar_t		mod_studiocache;
-extern convar_t		r_wadtextures;
-extern convar_t		r_showhull;
+extern world_static_t world;
+extern poolhandle_t   com_studiocache;
+extern convar_t       mod_studiocache;
+extern convar_t       r_wadtextures;
+extern convar_t       r_showhull;
+extern convar_t       r_allow_wad3_luma;
 extern const mclipnode16_t box_clipnodes16[6];
 extern const mclipnode32_t box_clipnodes32[6];
 
@@ -152,22 +155,22 @@ void Mod_LoadCacheFile( const char *path, struct cache_user_s *cu );
 void *Mod_AliasExtradata( model_t *mod );
 void *Mod_StudioExtradata( model_t *mod );
 model_t *Mod_FindName( const char *name, qboolean trackCRC );
-model_t *Mod_LoadModel( model_t *mod, qboolean crash );
 model_t *Mod_ForName( const char *name, qboolean crash, qboolean trackCRC );
-qboolean Mod_ValidateCRC( const char *name, CRC32_t crc );
+qboolean Mod_ValidateCRC( const char *name, uint32_t crc );
 void Mod_NeedCRC( const char *name, qboolean needCRC );
 void Mod_FreeUnused( void );
+void Mod_LoadDetailTextures( model_t *mod );
 
 //
 // mod_alias.c
 //
-void Mod_LoadAliasModel( model_t *mod, const void *buffer, qboolean *loaded );
+void Mod_LoadAliasModel( model_t *mod, const void *buffer, size_t buffersize, qboolean *loaded );
 
 //
 // mod_bmodel.c
 //
-void Mod_LoadBrushModel( model_t *mod, const void *buffer, qboolean *loaded );
-qboolean Mod_TestBmodelLumps( file_t *f, const char *name, const byte *mod_base, qboolean silent, dlump_t *entities );
+void Mod_LoadBrushModel( model_t *mod, void *buffer, size_t buffersize, qboolean *loaded );
+qboolean Mod_TestBmodelLumps( file_t *f, const char *name, byte *mod_base, size_t buffersize, qboolean silent, dlump_t *entities );
 int Mod_FatPVS( const vec3_t org, float radius, byte *visbuffer, int visbytes, qboolean merge, qboolean fullvis, qboolean phs );
 qboolean Mod_BoxVisible( const vec3_t mins, const vec3_t maxs, const byte *visbits );
 int Mod_CheckLump( const char *filename, const int lump, int *lumpsize );
@@ -176,21 +179,12 @@ int Mod_SaveLump( const char *filename, const int lump, void *lumpdata, int lump
 mleaf_t *Mod_PointInLeaf( const vec3_t p, mnode_t *node, model_t *mod );
 int Mod_SampleSizeForFace( const msurface_t *surf );
 byte *Mod_GetPVSForPoint( const vec3_t p );
-void Mod_UnloadBrushModel( model_t *mod );
 void Mod_PrintWorldStats_f( void );
-
-//
-// mod_dbghulls.c
-//
-void R_DrawWorldHull( void );
-void R_DrawModelHull( model_t *mod );
-void Mod_ReleaseHullPolygons( void );
 
 //
 // mod_studio.c
 //
-void Mod_LoadStudioModel( model_t *mod, const void *buffer, qboolean *loaded );
-void Mod_UnloadStudioModel( model_t *mod );
+void Mod_LoadStudioModel( model_t *mod, void *buffer, size_t buffersize, qboolean *loaded );
 void Mod_InitStudioAPI( void );
 void Mod_InitStudioHull( void );
 void Mod_ResetStudioAPI( void );
@@ -200,14 +194,16 @@ void Mod_StudioGetAttachment( const edict_t *e, int iAttachment, float *org, flo
 void Mod_GetBonePosition( const edict_t *e, int iBone, float *org, float *ang );
 hull_t *Mod_HullForStudio( model_t *m, float frame, int seq, vec3_t ang, vec3_t org, vec3_t size, byte *pcnt, byte *pbl, int *hitboxes, edict_t *ed );
 void *R_StudioGetAnim( studiohdr_t *m_pStudioHeader, model_t *m_pSubModel, mstudioseqdesc_t *pseqdesc );
-void Mod_StudioComputeBounds( void *buffer, vec3_t mins, vec3_t maxs, qboolean ignore_sequences );
+void Mod_SwapStudioSeqGroupAnims( studiohdr_t *phdr, mstudioseqdesc_t *pseq, byte *buf );
 int Mod_HitgroupForStudioHull( int index );
 void Mod_ClearStudioCache( void );
 
 //
 // mod_sprite.c
 //
-void Mod_LoadSpriteModel( model_t *mod, const void *buffer, qboolean *loaded );
-#endif
+void Mod_LoadSpriteModel( model_t *mod, void *buffer, size_t buffersize, qboolean *loaded );
+void Mod_SpriteLoadTextures( model_t *mod, const void *buffer );
+void Mod_SpriteUnloadTextures( void *data );
 
+#endif
 #endif//MOD_LOCAL_H

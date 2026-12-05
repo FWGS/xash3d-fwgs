@@ -26,7 +26,7 @@ def options(opt):
 	grp.add_option('-s', '--sdl2', action='store', dest = 'SDL_PATH', default = None,
 		help = 'path to precompiled SDL library (required for Windows)')
 
-	grp.add_option('--use-sdl3', action='store_true', dest='SDL3', default = False, help = 'configure for SDL3 [default: %(default)s]')
+	grp.add_option('-3', '--use-sdl3', action='store_true', dest='SDL3', default = False, help = 'configure for SDL3 [default: %(default)s]')
 
 	grp.add_option('--skip-sdl2-sanity-check', action='store_false', default = True, dest='SDL_SANITY_CHECK',
 		help = 'skip checking SDL sanity [default: %(default)s]')
@@ -63,12 +63,18 @@ def sdl2_configure_path(conf, path, libname):
 		conf.env[LIB] = [libname]
 		conf.end_msg('yes: {0}, {1}, {2}'.format(conf.env[LIB], conf.env[LIBPATH], conf.env[INCLUDES]))
 	else:
+		if conf.env.DEST_OS == 'win32' and conf.env.COMPILER_CC != 'msvc':
+			if conf.env.DEST_CPU == 'x86':
+				triplet = 'i686-w64-mingw32'
+			else:
+				triplet = conf.env.DEST_CPU + '-w64-mingw32'
+			path = os.path.abspath(os.path.join(path, triplet))
 		conf.env[INCLUDES] = [
 			os.path.abspath(os.path.join(path, 'include')),
 			os.path.abspath(os.path.join(path, 'include/%s' % libname))
 		]
 		libpath = 'lib'
-		if conf.env.COMPILER_CC == 'msvc':
+		if conf.env.DEST_OS == 'win32' and conf.env.COMPILER_CC == 'msvc':
 			if conf.env.DEST_CPU == 'x86_64':
 				libpath = 'lib/x64'
 			else:

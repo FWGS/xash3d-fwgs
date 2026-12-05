@@ -32,31 +32,18 @@ static byte fatphs[(MAX_MAP_LEAFS+7)/8];
 static byte clientpvs[(MAX_MAP_LEAFS+7)/8];	// for find client in PVS
 
 // exports
+#if XASH_WIN32
 typedef void (__cdecl *LINK_ENTITY_FUNC)( entvars_t *pev );
-typedef void (__stdcall *GIVEFNPTRSTODLL)( enginefuncs_t* engfuncs, globalvars_t *pGlobals );
-
-#ifndef NDEBUG
-qboolean SV_CheckEdict( const edict_t *e, const char *file, const int line )
-{
-	int	n;
-
-	if( !e ) return false; // may be NULL
-
-	n = ((int)((edict_t *)(e) - svgame.edicts));
-
-	if(( n >= 0 ) && ( n < GI->max_edicts ))
-		return !e->free;
-	Con_Printf( "bad entity %i (called at %s:%i)\n", n, file, line );
-
-	return false;
-}
+#else
+typedef void (*LINK_ENTITY_FUNC)( entvars_t *pev );
 #endif
+typedef void (DLLEXPORT *GIVEFNPTRSTODLL)( enginefuncs_t* engfuncs, globalvars_t *pGlobals );
 
 static edict_t *SV_PEntityOfEntIndex( const int iEntIndex, const qboolean allentities )
 {
 	if( iEntIndex >= 0 && iEntIndex < GI->max_edicts )
 	{
-		edict_t *pEdict = EDICT_NUM( iEntIndex );
+		edict_t *pEdict = SV_EdictNum( iEntIndex );
 		qboolean player = allentities ? iEntIndex <= svs.maxclients : iEntIndex < svs.maxclients;
 
 		if( !iEntIndex || FBitSet( host.features, ENGINE_QUAKE_COMPATIBLE ))
@@ -177,12 +164,10 @@ update entity bounds, relink into world
 */
 void SV_SetMinMaxSize( edict_t *e, const float *mins, const float *maxs, qboolean relink )
 {
-	int	i;
-
 	if( !SV_IsValidEdict( e ))
 		return;
 
-	for( i = 0; i < 3; i++ )
+	for( int i = 0; i < 3; i++ )
 	{
 		if( mins[i] > maxs[i] )
 		{
@@ -260,9 +245,9 @@ void GAME_EXPORT SV_SetModel( edict_t *ent, const char *modelname )
 		return;
 	}
 
-	if( COM_CheckString( name ))
+	if( !COM_StringEmptyOrNULL( name ))
 	{
-		ent->v.model = MAKE_STRING( sv.model_precache[i] );
+		ent->v.model = SV_MakeString( sv.model_precache[i] );
 		ent->v.modelindex = i;
 		mod = sv.models[i];
 	}
@@ -314,13 +299,10 @@ Check visibility through client camera, portal camera, etc
 */
 static qboolean SV_CheckClientVisiblity( sv_client_t *cl, const byte *mask )
 {
-	int	i, clientnum;
 	vec3_t	vieworg;
 	mleaf_t	*leaf;
 
 	if( !mask ) return true; // GoldSrc rules
-
-	clientnum = cl - svs.clients;
 
 	// Invasion issues: wrong camera position received in ENGINE_SET_PVS
 	if( cl->pViewEntity )
@@ -334,7 +316,7 @@ static qboolean SV_CheckClientVisiblity( sv_client_t *cl, const byte *mask )
 		return true; // visible from player view or camera view
 
 	// now check all the portal cameras
-	for( i = 0; i < cl->num_viewents; i++ )
+	for( int i = 0; i < cl->num_viewents; i++ )
 	{
 		edict_t	*view = cl->viewentity[i];
 
@@ -453,14 +435,8 @@ static int SV_Multicast( int dest, const vec3_t origin, const edict_t *ent, qboo
 		if( filter && cl == sv.current_client && FBitSet( sv.current_client->flags, FCL_PREDICT_MOVEMENT ))
 			continue;
 
-		if( SV_IsValidEdict( ent ) && ent->v.groupinfo && cl->edict->v.groupinfo )
-		{
-			if( svs.groupop == GROUP_OP_AND && !FBitSet( cl->edict->v.groupinfo, ent->v.groupinfo ))
-				continue;
-
-			if( svs.groupop == GROUP_OP_NAND && FBitSet( cl->edict->v.groupinfo, ent->v.groupinfo ))
-				continue;
-		}
+		if( SV_IsValidEdict( ent ) && !SV_CheckGroupTrace( ent, cl->edict ))
+			continue;
 
 		if( !SV_CheckClientVisiblity( cl, mask ))
 			continue;
@@ -499,7 +475,7 @@ qboolean SV_RestoreCustomDecal( decallist_t *entry, edict_t *pEdict, qboolean ad
 {
 	if( svgame.physFuncs.pfnRestoreDecal != NULL )
 	{
-		if( !pEdict ) pEdict = EDICT_NUM( entry->entityIndex );
+		if( !pEdict ) pEdict = SV_EdictNum( entry->entityIndex );
 		// true if decal was sucessfully restored at the game-side
 		return svgame.physFuncs.pfnRestoreDecal( entry, pEdict, adjacent );
 	}
@@ -547,7 +523,6 @@ qboolean SV_CreateStaticEntity( sizebuf_t *msg, int index )
 {
 	entity_state_t	nullstate, *baseline;
 	entity_state_t	*state;
-	int		offset;
 
 	if( index >= ( MAX_STATIC_ENTITIES - 1 ))
 	{
@@ -573,12 +548,12 @@ qboolean SV_CreateStaticEntity( sizebuf_t *msg, int index )
 	baseline = &nullstate;
 
 	// restore modelindex from modelname (already precached)
-	state->modelindex = pfnModelIndex( STRING( state->messagenum ));
+	state->modelindex = pfnModelIndex( SV_GetString( state->messagenum ));
 	state->entityType = ENTITY_NORMAL; // select delta-encode
 	state->number = 0;
 
 	// trying to compress with previous delta's
-	offset = SV_FindBestBaseline( index, &baseline, state, NULL, false );
+	int offset = SV_FindBestBaseline( index, &baseline, state, NULL, false );
 
 	MSG_BeginServerCmd( msg, svc_spawnstatic );
 	MSG_WriteDeltaEntity( baseline, state, msg, true, DELTA_STATIC, sv.time, offset );
@@ -595,13 +570,11 @@ Write all the static ents into demo
 */
 void SV_RestartStaticEnts( void )
 {
-	int	i;
-
 	// remove all the static entities on the client
 	CL_ClearStaticEntities();
 
 	// resend them again
-	for( i = 0; i < sv.num_static_entities; i++ )
+	for( int i = 0; i < sv.num_static_entities; i++ )
 		SV_CreateStaticEntity( &sv.reliable_datagram, i );
 }
 
@@ -632,7 +605,7 @@ void SV_RestartAmbientSounds( void )
 #if !XASH_DEDICATED
 	soundlist_t	soundInfo[256];
 	string		curtrack, looptrack;
-	int		i, nSounds;
+	int		nSounds;
 	int		position;
 
 	if( !SV_Active( ) || Host_IsDedicated( ))
@@ -640,7 +613,7 @@ void SV_RestartAmbientSounds( void )
 
 	nSounds = S_GetCurrentStaticSounds( soundInfo, 256 );
 
-	for( i = 0; i < nSounds; i++ )
+	for( int i = 0; i < nSounds; i++ )
 	{
 		soundlist_t *si = &soundInfo[i];
 
@@ -672,10 +645,8 @@ void SV_RestartDecals( void )
 	// and better be reimplemented on client side
 #if !XASH_DEDICATED
 	decallist_t	*list;
-	int		decalIndex;
-	int		modelIndex;
 	sizebuf_t		*msg;
-	int		i, numdecals;
+	int		numdecals;
 
 	if( !SV_Active( ) || Host_IsDedicated( ))
 		return;
@@ -685,23 +656,28 @@ void SV_RestartDecals( void )
 
 	numdecals = ref.dllFuncs.R_CreateDecalList( list );
 
-	// remove decals from map
-	ref.dllFuncs.R_ClearAllDecals();
+	// remove decals from map for clean demo recording state (keep permanent)
+	ref.dllFuncs.R_ClearAllDecals( false );
 
 	// write decals into reliable datagram
 	msg = SV_GetReliableDatagram();
 
 	// restore decals and write them into network message
-	for( i = 0; i < numdecals; i++ )
+	for( int i = 0; i < numdecals; i++ )
 	{
 		decallist_t *entry = &list[i];
-		modelIndex = SV_PEntityOfEntIndex( entry->entityIndex, true )->v.modelindex;
+
+		// skip permanent decals - they're map data sent via svc_bspdecal on map load
+		if( FBitSet( entry->flags, FDECAL_PERMANENT ))
+			continue;
+
+		int modelIndex = SV_PEntityOfEntIndex( entry->entityIndex, true )->v.modelindex;
 
 		// game override
 		if( SV_RestoreCustomDecal( entry, SV_PEntityOfEntIndex( entry->entityIndex, true ), false ))
 			continue;
 
-		decalIndex = pfnDecalIndex( entry->name );
+		int decalIndex = pfnDecalIndex( entry->name );
 
 		// studiodecals will be restored at game-side
 		if( !FBitSet( entry->flags, FDECAL_STUDIO ))
@@ -742,7 +718,7 @@ void SV_QueueChangeLevel( const char *level, const char *landname )
 	Q_strncpy( mapname, level, sizeof( mapname ));
 	COM_StripExtension( mapname );
 
-	if( COM_CheckString( landname ))
+	if( !COM_StringEmptyOrNULL( landname ))
 		smooth = true;
 
 	flags = SV_MapIsValid( mapname, landname );
@@ -805,22 +781,23 @@ Create entity patch for selected map
 */
 void SV_WriteEntityPatch( const char *filename )
 {
-	int		lumpofs = 0, lumplen = 0;
-	byte		buf[MAX_TOKEN]; // 1 kb
-	string		bspfilename;
-	dlump_t entities;
-	file_t		*f;
+	int         lumpofs = 0, lumplen = 0;
+	byte        buf[MAX_TOKEN] = { 0 }; // 1 kb
+	string      bspfilename;
+	dlump_t     entities;
+	file_t      *f;
+	fs_offset_t filelen;
 
 	Q_snprintf( bspfilename, sizeof( bspfilename ), "maps/%s.bsp", filename );
 
 	f = FS_Open( bspfilename, "rb", false );
-	if( !f ) return;
+	if( !f )
+		return;
 
-	memset( buf, 0, MAX_TOKEN );
-	FS_Read( f, buf, MAX_TOKEN );
+	filelen = FS_Read( f, buf, MAX_TOKEN );
 
 	// check all the lumps and some other errors
-	if( !Mod_TestBmodelLumps( f, bspfilename, buf, true, &entities ))
+	if( !Mod_TestBmodelLumps( f, bspfilename, buf, filelen, true, &entities ))
 	{
 		FS_Close( f );
 		return;
@@ -853,27 +830,28 @@ pfnMapIsValid use this
 */
 static char *SV_ReadEntityScript( const char *filename, int *flags )
 {
-	string		bspfilename, entfilename;
-	int		lumpofs = 0, lumplen = 0;
-	byte		buf[MAX_TOKEN];
-	char		*ents = NULL;
-	dlump_t entities;
-	size_t		ft1, ft2;
-	file_t		*f;
+	string      bspfilename, entfilename;
+	int         lumpofs = 0, lumplen = 0;
+	byte        buf[MAX_TOKEN] = { 0 };
+	char        *ents = NULL;
+	dlump_t     entities;
+	size_t      ft1, ft2;
+	file_t      *f;
+	fs_offset_t filelen;
 
 	*flags = 0;
 
 	Q_snprintf( bspfilename, sizeof( bspfilename ), "maps/%s.bsp", filename );
 
 	f = FS_Open( bspfilename, "rb", false );
-	if( !f ) return NULL;
+	if( !f )
+		return NULL;
 
 	SetBits( *flags, MAP_IS_EXIST );
-	memset( buf, 0, MAX_TOKEN );
-	FS_Read( f, buf, MAX_TOKEN );
+	filelen = FS_Read( f, buf, sizeof( buf ));
 
 	// check all the lumps and some other errors
-	if( !Mod_TestBmodelLumps( f, bspfilename, buf, (host_developer.value) ? false : true, &entities ))
+	if( !Mod_TestBmodelLumps( f, bspfilename, buf, filelen, (host_developer.value) ? false : true, &entities ))
 	{
 		SetBits( *flags, MAP_INVALID_VERSION );
 		FS_Close( f );
@@ -931,7 +909,7 @@ uint SV_MapIsValid( const char *filename, const char *landmark_name )
 		char	token[MAX_TOKEN];
 		string	check_name;
 
-		need_landmark = COM_CheckString( landmark_name );
+		need_landmark = !COM_StringEmptyOrNULL( landmark_name );
 
 		if( !need_landmark )
 		{
@@ -995,8 +973,6 @@ clear edict for reuse
 */
 void SV_InitEdict( edict_t *pEdict )
 {
-	Assert( pEdict != NULL );
-
 	SV_FreePrivateData( pEdict );
 	memset( &pEdict->v, 0, sizeof( entvars_t ));
 	pEdict->v.pContainingEntity = pEdict;
@@ -1016,7 +992,6 @@ unlink edict from world and free it
 */
 void SV_FreeEdict( edict_t *pEdict )
 {
-	Assert( pEdict != NULL );
 	if( pEdict->free ) return;
 
 	// unlink from world
@@ -1058,7 +1033,7 @@ edict_t *GAME_EXPORT SV_AllocEdict( void )
 
 	for( i = svs.maxclients + 1; i < svgame.numEntities; i++ )
 	{
-		e = EDICT_NUM( i );
+		e = SV_EdictNum( i );
 		// the first couple seconds of server time can involve a lot of
 		// freeing and allocating, so relax the replacement policy
 		if( e->free && ( e->freetime < 2.0f || ( sv.time - e->freetime ) > 0.5f ))
@@ -1072,7 +1047,7 @@ edict_t *GAME_EXPORT SV_AllocEdict( void )
 		Host_Error( "%s: no free edicts (max is %d)\n", __func__, GI->max_edicts );
 
 	svgame.numEntities++;
-	e = EDICT_NUM( i );
+	e = SV_EdictNum( i );
 	SV_InitEdict( e );
 
 	return e;
@@ -1107,7 +1082,7 @@ static edict_t* SV_AllocPrivateData( edict_t *ent, string_t className, qboolean 
 	const char	*pszClassName;
 	LINK_ENTITY_FUNC	SpawnEdict;
 
-	pszClassName = STRING( className );
+	pszClassName = SV_GetString( className );
 
 	if( customentity )
 		*customentity = false;
@@ -1177,12 +1152,9 @@ release all the edicts from server
 */
 void SV_FreeEdicts( void )
 {
-	int	i = 0;
-	edict_t	*ent;
-
-	for( i = 0; i < svgame.numEntities; i++ )
+	for( int i = 0; i < svgame.numEntities; i++ )
 	{
-		ent = EDICT_NUM( i );
+		edict_t *ent = SV_EdictNum( i );
 		if( ent->free ) continue;
 		SV_FreeEdict( ent );
 	}
@@ -1229,7 +1201,7 @@ const char *SV_ClassName( const edict_t *e )
 {
 	if( !e ) return "(null)";
 	if( e->free ) return "freed";
-	return STRING( e->v.classname );
+	return SV_GetString( e->v.classname );
 }
 
 /*
@@ -1295,6 +1267,13 @@ static int GAME_EXPORT pfnPrecacheModel( const char *s )
 	qboolean	optional = false;
 	int	i;
 
+	if( COM_StringEmptyOrNULL( s ))
+	{
+		// GoldSrc does Host_Error here, we are returning world as that's safe and doesn't break existing Xash games
+		Con_Printf( S_WARN "%s: NULL pointer or empty string as model name, returning world...\n", __func__ );
+		return 0;
+	}
+
 	if( *s == '!' )
 	{
 		optional = true;
@@ -1321,16 +1300,15 @@ pfnModelIndex
 static int GAME_EXPORT pfnModelIndex( const char *m )
 {
 	char	name[MAX_QPATH];
-	int	i;
 
-	if( !COM_CheckString( m ))
+	if( COM_StringEmptyOrNULL( m ))
 		return 0;
 
 	if( *m == '\\' || *m == '/' ) m++;
 	Q_strncpy( name, m, sizeof( name ));
 	COM_FixSlashes( name );
 
-	for( i = 1; i < MAX_MODELS && sv.model_precache[i][0]; i++ )
+	for( int i = 1; i < MAX_MODELS && sv.model_precache[i][0]; i++ )
 	{
 		if( !Q_stricmp( sv.model_precache[i], name ))
 			return i;
@@ -1381,7 +1359,7 @@ static void GAME_EXPORT pfnChangeLevel( const char *level, const char *landmark 
 	char		landname[MAX_QPATH];
 	char		*text;
 
-	if( !COM_CheckString( level ) || sv.state != ss_active )
+	if( COM_StringEmptyOrNULL( level ) || sv.state != ss_active )
 		return; // ???
 
 	// make sure we don't issue two changelevels
@@ -1394,7 +1372,7 @@ static void GAME_EXPORT pfnChangeLevel( const char *level, const char *landmark 
 	// g-cont. some level-designers wrote landmark name with space
 	// and Cmd_TokenizeString separating all the after space as next argument
 	// emulate this bug for compatibility
-	if( COM_CheckString( landmark ))
+	if( !COM_StringEmptyOrNULL( landmark ))
 	{
 		text = (char *)landname;
 		while( *landmark && ((byte)*landmark) != ' ' )
@@ -1490,17 +1468,15 @@ SV_FindEntityByString
 */
 static edict_t *GAME_EXPORT SV_FindEntityByString( edict_t *pStartEdict, const char *pszField, const char *pszValue )
 {
-	int		i = 0, e = 0;
+	int		e = 0;
 	const TYPEDESCRIPTION	*desc = NULL;
-	edict_t		*ed;
-	const char	*t;
 
-	if( !COM_CheckString( pszValue ))
+	if( COM_StringEmptyOrNULL( pszValue ))
 		return svgame.edicts;
 
 	if( pStartEdict ) e = NUM_FOR_EDICT( pStartEdict );
 
-	for( i = 0; i < ARRAYSIZE( gEntvarsDescription ); i++ )
+	for( int i = 0; i < ARRAYSIZE( gEntvarsDescription ); i++ )
 	{
 		if( !Q_strcmp( pszField, gEntvarsDescription[i].fieldName ))
 		{
@@ -1517,7 +1493,9 @@ static edict_t *GAME_EXPORT SV_FindEntityByString( edict_t *pStartEdict, const c
 
 	for( e++; e < svgame.numEntities; e++ )
 	{
-		ed = EDICT_NUM( e );
+		edict_t *ed = SV_EdictNum( e );
+		const char *t;
+
 		if( !SV_IsValidEdict( ed )) continue;
 
 		if( e <= svs.maxclients && !SV_ClientFromEdict( ed, ( svs.maxclients != 1 )))
@@ -1528,7 +1506,7 @@ static edict_t *GAME_EXPORT SV_FindEntityByString( edict_t *pStartEdict, const c
 		case FIELD_STRING:
 		case FIELD_MODELNAME:
 		case FIELD_SOUNDNAME:
-			t = STRING( *(string_t *)&((byte *)&ed->v)[desc->fieldOffset] );
+			t = SV_GetString( *(string_t *)&((byte *)&ed->v)[desc->fieldOffset] );
 			if( t != NULL && t != svgame.globals->pStringBase )
 			{
 				if( !Q_strcmp( t, pszValue ))
@@ -1536,7 +1514,6 @@ static edict_t *GAME_EXPORT SV_FindEntityByString( edict_t *pStartEdict, const c
 			}
 			break;
 		default:
-			ASSERT( 0 );
 			break;
 		}
 	}
@@ -1553,12 +1530,12 @@ ripped out from the hl.dll
 */
 edict_t *SV_FindGlobalEntity( string_t classname, string_t globalname )
 {
-	edict_t *pent = SV_FindEntityByString( NULL,  "globalname", STRING( globalname ));
+	edict_t *pent = SV_FindEntityByString( NULL,  "globalname", SV_GetString( globalname ));
 
 	if( SV_IsValidEdict( pent ))
 	{
 		// don't spam about error - game code already tell us
-		if( Q_strcmp( SV_ClassName( pent ), STRING( classname )))
+		if( Q_strcmp( SV_ClassName( pent ), SV_GetString( classname )))
 			pent = NULL;
 	}
 
@@ -1574,10 +1551,7 @@ find the entity in sphere
 */
 static edict_t *GAME_EXPORT pfnFindEntityInSphere( edict_t *pStartEdict, const float *org, float flRadius )
 {
-	float	distSquared;
-	int	j, e = 0;
-	float	eorg;
-	edict_t	*ent;
+	int	e = 0;
 
 	flRadius *= flRadius;
 
@@ -1586,7 +1560,8 @@ static edict_t *GAME_EXPORT pfnFindEntityInSphere( edict_t *pStartEdict, const f
 
 	for( e++; e < svgame.numEntities; e++ )
 	{
-		ent = EDICT_NUM( e );
+		edict_t *ent = SV_EdictNum( e );
+		float distSquared = 0.0f;
 
 		if( !SV_IsValidEdict( ent ))
 			continue;
@@ -1595,10 +1570,10 @@ static edict_t *GAME_EXPORT pfnFindEntityInSphere( edict_t *pStartEdict, const f
 		if( e <= svs.maxclients && !SV_ClientFromEdict( ent, true ))
 			continue;
 
-		distSquared = 0.0f;
-
-		for( j = 0; j < 3 && distSquared <= flRadius; j++ )
+		for( int j = 0; j < 3 && distSquared <= flRadius; j++ )
 		{
+			float eorg;
+
 			if( org[j] < ent->v.absmin[j] )
 				eorg = org[j] - ent->v.absmin[j];
 			else if( org[j] > ent->v.absmax[j] )
@@ -1627,7 +1602,7 @@ static int SV_CheckClientPVS( int check, qboolean bMergePVS )
 	byte		*pvs;
 	vec3_t		vieworg;
 	sv_client_t	*cl;
-	int		i, j, k;
+	int		i;
 	edict_t		*ent = NULL;
 
 	// cycle to the next one
@@ -1642,7 +1617,7 @@ static int SV_CheckClientPVS( int check, qboolean bMergePVS )
 		if( i == ( svs.maxclients + 1 ))
 			i = 1;
 
-		ent = EDICT_NUM( i );
+		ent = SV_EdictNum( i );
 		if( i == check ) break; // didn't find anything else
 
 		if( ent->free || !ent->pvPrivateData || FBitSet( ent->v.flags, FL_NOTARGET ))
@@ -1664,7 +1639,7 @@ static int SV_CheckClientPVS( int check, qboolean bMergePVS )
 	if( !cl ) return i;
 
 	// now merge PVS with all the portal cameras
-	for( k = 0; k < cl->num_viewents && bMergePVS; k++ )
+	for( int k = 0; k < cl->num_viewents && bMergePVS; k++ )
 	{
 		edict_t	*view = cl->viewentity[k];
 
@@ -1674,7 +1649,7 @@ static int SV_CheckClientPVS( int check, qboolean bMergePVS )
 		VectorAdd( view->v.origin, view->v.view_ofs, vieworg );
 		pvs = Mod_GetPVSForPoint( vieworg );
 
-		for( j = 0; j < world.visbytes && pvs; j++ )
+		for( int j = 0; j < world.visbytes && pvs; j++ )
 			SetBits( clientpvs[j], pvs[j] );
 	}
 
@@ -1712,7 +1687,7 @@ static edict_t* GAME_EXPORT pfnFindClientInPVS( edict_t *pEdict )
 	}
 
 	// return check if it might be visible
-	pClient = EDICT_NUM( sv.lastcheck );
+	pClient = SV_EdictNum( sv.lastcheck );
 
 	if( !SV_ClientFromEdict( pClient, true ))
 		return svgame.edicts;
@@ -1748,20 +1723,19 @@ pfnEntitiesInPVS
 */
 static edict_t *pfnEntitiesInPVS( edict_t *pview )
 {
-	edict_t	*pchain, *ptest;
+	edict_t	*pchain;
 	vec3_t	viewpoint;
-	edict_t	*pent;
-	int	i;
 
 	if( !SV_IsValidEdict( pview ))
 		return NULL;
 
 	VectorAdd( pview->v.origin, pview->v.view_ofs, viewpoint );
-	pchain = EDICT_NUM( 0 );
+	pchain = SV_EdictNum( 0 );
 
-	for( i = 1; i < svgame.numEntities; i++ )
+	for( int i = 1; i < svgame.numEntities; i++ )
 	{
-		pent = EDICT_NUM( i );
+		edict_t *pent = SV_EdictNum( i );
+		edict_t *ptest;
 
 		if( !SV_IsValidEdict( pent ))
 			continue;
@@ -1806,7 +1780,7 @@ static void GAME_EXPORT pfnRemoveEntity( edict_t *e )
 	// never free client or world entity
 	if( NUM_FOR_EDICT( e ) < ( svs.maxclients + 1 ))
 	{
-		Con_Printf( S_ERROR "can't delete %s\n", ( e == EDICT_NUM( 0 )) ? "world" : "client" );
+		Con_Printf( S_ERROR "can't delete %s\n", ( e == SV_EdictNum( 0 )) ? "world" : "client" );
 		return;
 	}
 
@@ -1875,13 +1849,12 @@ int GAME_EXPORT pfnDropToFloor( edict_t *e )
 {
 	qboolean	monsterClip;
 	trace_t	trace;
-	vec3_t	end;
 
 	if( !SV_IsValidEdict( e ))
 		return 0;
 
 	monsterClip = FBitSet( e->v.flags, FL_MONSTERCLIP ) ? true : false;
-	VectorCopy( e->v.origin, end );
+	vec3_t end = Vec3( e->v.origin );
 	end[2] -= 256.0f;
 
 	trace = SV_Move( e->v.origin, e->v.mins, e->v.maxs, end, MOVE_NORMAL, e, monsterClip );
@@ -1908,8 +1881,6 @@ pfnWalkMove
 */
 static int GAME_EXPORT pfnWalkMove( edict_t *ent, float yaw, float dist, int iMode )
 {
-	vec3_t	move;
-
 	if( !SV_IsValidEdict( ent ))
 		return 0;
 
@@ -1917,7 +1888,7 @@ static int GAME_EXPORT pfnWalkMove( edict_t *ent, float yaw, float dist, int iMo
 		return 0;
 
 	yaw = DEG2RAD( yaw );
-	VectorSet( move, cos( yaw ) * dist, sin( yaw ) * dist, 0.0f );
+	vec3_t move = { cos( yaw ) * dist, sin( yaw ) * dist, 0.0f };
 
 	switch( iMode )
 	{
@@ -1927,6 +1898,8 @@ static int GAME_EXPORT pfnWalkMove( edict_t *ent, float yaw, float dist, int iMo
 		return SV_MoveTest( ent, move, true );
 	case WALKMOVE_CHECKONLY:
 		return SV_MoveStep( ent, move, false);
+	default:
+		Host_Error( "%s: unknown mode %d\n", __func__, iMode );
 	}
 	return 0;
 }
@@ -1982,7 +1955,7 @@ int SV_BuildSoundMsg( sizebuf_t *msg, edict_t *ent, int chan, const char *sample
 		pitch = bound( 0, pitch, 255 );
 	}
 
-	if( !COM_CheckString( sample ))
+	if( COM_StringEmptyOrNULL( sample ))
 	{
 		Con_Reportf( S_ERROR "%s: passed NULL sample\n", __func__ );
 		return 0;
@@ -2274,8 +2247,7 @@ static void GAME_EXPORT pfnGetAimVector( edict_t* ent, float speed, float *rgflR
 {
 	edict_t		*check;
 	vec3_t		start, dir, end, bestdir;
-	float		dist, bestdist;
-	int		i, j;
+	float		bestdist;
 	trace_t		tr;
 
 	VectorCopy( svgame.globals->v_forward, rgflReturn );	// assume failure if it returns early
@@ -2301,9 +2273,11 @@ static void GAME_EXPORT pfnGetAimVector( edict_t* ent, float speed, float *rgflR
 		bestdist = sv_aim.value;
 	else bestdist = 0;
 
-	check = EDICT_NUM( 1 ); // start at first client
-	for( i = 1; i < svgame.numEntities; i++, check++ )
+	check = SV_EdictNum( 1 ); // start at first client
+	for( int i = 1; i < svgame.numEntities; i++, check++ )
 	{
+		float dist;
+
 		if( check->v.takedamage != DAMAGE_AIM )
 			continue;
 
@@ -2316,7 +2290,7 @@ static void GAME_EXPORT pfnGetAimVector( edict_t* ent, float speed, float *rgflR
 		if( check == ent )
 			continue;
 
-		for( j = 0; j < 3; j++ )
+		for( int j = 0; j < 3; j++ )
 			end[j] = check->v.origin[j] + 0.5f * (check->v.mins[j] + check->v.maxs[j]);
 
 		VectorSubtract( end, start, dir );
@@ -2459,12 +2433,10 @@ register decal name on client
 */
 int GAME_EXPORT pfnDecalIndex( const char *m )
 {
-	int	i;
-
-	if( !COM_CheckString( m ))
+	if( COM_StringEmptyOrNULL( m ))
 		return -1;
 
-	for( i = 1; i < MAX_DECALS && host.draw_decals[i][0]; i++ )
+	for( int i = 1; i < MAX_DECALS && host.draw_decals[i][0]; i++ )
 	{
 		if( !Q_stricmp( host.draw_decals[i], m ))
 			return i;
@@ -2516,14 +2488,14 @@ static qboolean SV_RewriteMessage( void )
 		else if( idx >= 0 && idx < MAX_SOUNDS )
 			sample = sv.sound_precache[idx];
 
-		if( !COM_CheckString( sample ))
+		if( COM_StringEmptyOrNULL( sample ))
 		{
 			Con_Printf( S_ERROR "%s: unrecognized sample in svc_spawnstaticsound, index %d, flags 0x%x\n", __func__, idx, flags );
 			return false;
 		}
 
 		MSG_SeekToBit( &sv.multicast, svgame.msg_rewrite_pos, SEEK_SET );
-		return SV_BuildSoundMsg( &sv.multicast, EDICT_NUM( ent ), CHAN_STATIC, sample, vol, attn, flags, pitch, origin );
+		return SV_BuildSoundMsg( &sv.multicast, SV_EdictNum( ent ), CHAN_STATIC, sample, vol, attn, flags, pitch, origin );
 	}
 
 	return false;
@@ -2537,7 +2509,7 @@ pfnMessageBegin
 */
 static void GAME_EXPORT pfnMessageBegin( int msg_dest, int msg_num, const float *pOrigin, edict_t *ed )
 {
-	int	i, iSize;
+	int	iSize;
 
 	if( svgame.msg_started )
 		Host_Error( "%s: New message started when msg '%s' has not been sent yet\n", __func__, svgame.msg_name );
@@ -2571,6 +2543,8 @@ static void GAME_EXPORT pfnMessageBegin( int msg_dest, int msg_num, const float 
 	}
 	else
 	{
+		int i;
+
 		// check for existing
 		for( i = 1; i < MAX_USER_MESSAGES && svgame.msg[i].name[0]; i++ )
 		{
@@ -2676,7 +2650,7 @@ static void GAME_EXPORT pfnMessageEnd( void )
 				return;
 			}
 
-			realsize = svgame.msg_realsize;
+			realsize = LittleShort( svgame.msg_realsize );
 			memcpy( &sv.multicast.pData[svgame.msg_size_index], &realsize, sizeof( realsize ));
 		}
 	}
@@ -2709,7 +2683,7 @@ static void GAME_EXPORT pfnMessageEnd( void )
 			return;
 		}
 
-		realsize = svgame.msg_realsize;
+		realsize = LittleShort( svgame.msg_realsize );
 		memcpy( &sv.multicast.pData[svgame.msg_size_index], &realsize, sizeof( realsize ));
 	}
 	else
@@ -2949,7 +2923,11 @@ pfnPvAllocEntPrivateData
 */
 static void *GAME_EXPORT pfnPvAllocEntPrivateData( edict_t *pEdict, long cb )
 {
-	Assert( pEdict != NULL );
+	if( !pEdict )
+	{
+		Con_Printf( S_ERROR "%s: NULL entity\n", __func__ );
+		return NULL;
+	}
 
 	SV_FreePrivateData( pEdict );
 
@@ -2992,7 +2970,7 @@ static struct str64_s
 	size_t numdups;
 	size_t numoverflows;
 	size_t totalalloc;
-} str64;
+} str64 MAYBE_UNUSED;
 
 /*
 ==================
@@ -3058,8 +3036,8 @@ SV_AllocStringPool
 
 alloc string pool on 32bit platforms
 alloc string array near the server library on 64bit platforms if possible
-alloc string array somewhere if not (MAKE_STRING will not work. Always call ALLOC_STRING instead, or crash)
-this case need patched game dll with MAKE_STRING checking ptrdiff size
+alloc string array somewhere if not (SV_MakeString will not work. Always call SV_AllocString instead, or crash)
+this case need patched game dll with SV_MakeString checking ptrdiff size
 ==================
 */
 static void SV_AllocStringPool( void )
@@ -3073,9 +3051,9 @@ static void SV_AllocStringPool( void )
 	{
 		str64.maxstringarray = Q_atoi( lenstr );
 		if( str64.maxstringarray < 1024 || str64.maxstringarray >= INT_MAX )
-			str64.maxstringarray = 65536 * Q_ceil( GI->max_edicts / 1024.0f );
+			str64.maxstringarray = 65536 * ceil( GI->max_edicts / 1024.0f );
 	}
-	else str64.maxstringarray = 65536 * Q_ceil( GI->max_edicts / 1024.0f );
+	else str64.maxstringarray = 65536 * ceil( GI->max_edicts / 1024.0f );
 	if( Sys_CheckParm( "-str64dup" ) )
 		str64.allowdup = true;
 
@@ -3301,11 +3279,11 @@ void SV_PrintStr64Stats_f( void )
 	Con_Printf( "====================\n" );
 	Con_Printf( "64 bit string pool statistics\n" );
 	Con_Printf( "====================\n" );
-	Con_Printf( "string array size: %lu\n", str64.maxstringarray );
-	Con_Printf( "total alloc %lu\n", str64.totalalloc );
-	Con_Printf( "maximum array usage: %lu\n", str64.maxalloc );
-	Con_Printf( "overflow counter: %lu\n", str64.numoverflows );
-	Con_Printf( "dup string counter: %lu\n", str64.numdups );
+	Con_Printf( "string array size: %zu\n", str64.maxstringarray );
+	Con_Printf( "total alloc %zu\n", str64.totalalloc );
+	Con_Printf( "maximum array usage: %zu\n", str64.maxalloc );
+	Con_Printf( "overflow counter: %zu\n", str64.numoverflows );
+	Con_Printf( "dup string counter: %zu\n", str64.numdups );
 #else // !XASH_64BIT
 	Con_Printf( "Not implemented\n" );
 #endif // !XASH_64BIT
@@ -3391,11 +3369,9 @@ pfnIndexOfEdict
 */
 int GAME_EXPORT pfnIndexOfEdict( const edict_t *pEdict )
 {
-	int	number;
-
 	if( !pEdict ) return 0; // world ?
 
-	number = NUM_FOR_EDICT( pEdict );
+	int number = NUM_FOR_EDICT( pEdict );
 	if( number < 0 || number > GI->max_edicts )
 		Host_Error( "bad entity number %d\n", number );
 	return number;
@@ -3433,15 +3409,12 @@ debug thing
 */
 static edict_t *GAME_EXPORT pfnFindEntityByVars( entvars_t *pvars )
 {
-	edict_t	*pEdict;
-	int	i;
-
 	// don't pass invalid arguments
 	if( !pvars ) return NULL;
 
-	for( i = 0; i < GI->max_edicts; i++ )
+	for( int i = 0; i < GI->max_edicts; i++ )
 	{
-		pEdict = EDICT_NUM( i );
+		edict_t *pEdict = SV_EdictNum( i );
 
 		// g-cont: we should compare pointers
 		if( &pEdict->v == pvars )
@@ -3493,7 +3466,7 @@ static int GAME_EXPORT pfnRegUserMsg( const char *pszName, int iSize )
 {
 	int	i;
 
-	if( !COM_CheckString( pszName ))
+	if( COM_StringEmptyOrNULL( pszName ))
 		return svc_bad;
 
 	if( Q_strlen( pszName ) >= sizeof( svgame.msg[0].name ))
@@ -3815,7 +3788,9 @@ static void GAME_EXPORT pfnSetClientMaxspeed( const edict_t *pEdict, float fNewM
 	// There isn't any reference to "maxspd" anywhere except some commented-out code in SDK
 	Info_SetValueForKeyf( cl->physinfo, "maxspd", MAX_INFO_STRING, "%.f", fNewMaxspeed );
 
-	cl->edict->v.maxspeed = fNewMaxspeed;
+	// cl->edict is NULL once the client has dropped, but game dlls (e.g. Marine Bot)
+	// may still call this for its edict, so write to the edict we've been given
+	((edict_t *)pEdict)->v.maxspeed = fNewMaxspeed;
 }
 
 /*
@@ -3827,7 +3802,6 @@ pfnRunPlayerMove
 static void GAME_EXPORT pfnRunPlayerMove( edict_t *pClient, const float *viewangles, float fmove, float smove, float upmove, word buttons, byte impulse, byte msec )
 {
 	sv_client_t	*cl, *oldcl;
-	usercmd_t		cmd;
 	uint		seed;
 
 	if(( cl = SV_ClientFromEdict( pClient, true )) == NULL )
@@ -3841,14 +3815,16 @@ static void GAME_EXPORT pfnRunPlayerMove( edict_t *pClient, const float *viewang
 	sv.current_client = SV_ClientFromEdict( pClient, true );
 	sv.current_client->timebase = (sv.time + sv.frametime) - ((double)msec / 1000.0);
 
-	memset( &cmd, 0, sizeof( cmd ));
-	VectorCopy( viewangles, cmd.viewangles );
-	cmd.forwardmove = fmove;
-	cmd.sidemove = smove;
-	cmd.upmove = upmove;
-	cmd.buttons = buttons;
-	cmd.impulse = impulse;
-	cmd.msec = msec;
+	usercmd_t cmd =
+	{
+		.viewangles = Vec3( viewangles ),
+		.forwardmove = fmove,
+		.sidemove = smove,
+		.upmove = upmove,
+		.buttons = buttons,
+		.impulse = impulse,
+		.msec = msec,
+	};
 
 	seed = COM_RandomLong( 0, 0x7fffffff ); // full range
 
@@ -3867,9 +3843,9 @@ returns actual entity count
 */
 int GAME_EXPORT pfnNumberOfEntities( void )
 {
-	int	i, total = 0;
+	int	total = 0;
 
-	for( i = 0; i < svgame.numEntities; i++ )
+	for( int i = 0; i < svgame.numEntities; i++ )
 	{
 		if( svgame.edicts[i].free )
 			continue;
@@ -4034,7 +4010,7 @@ void GAME_EXPORT SV_PlaybackEventFull( int flags, const edict_t *pInvoker, word 
 	event_state_t	*es;
 	event_args_t	args;
 	event_info_t	*ei = NULL;
-	int		j, slot, bestslot;
+	int		j, bestslot;
 	int		invokerIndex;
 	byte		*mask = NULL;
 	vec3_t		pvspoint;
@@ -4050,7 +4026,7 @@ void GAME_EXPORT SV_PlaybackEventFull( int flags, const edict_t *pInvoker, word 
 	}
 
 	// check event for precached
-	if( !COM_CheckString( sv.event_precache[eventindex] ))
+	if( COM_StringEmptyOrNULL( sv.event_precache[eventindex] ))
 	{
 		Con_Printf( S_ERROR "%s: event %i was not precached\n", __func__, eventindex );
 		return;
@@ -4142,19 +4118,14 @@ void GAME_EXPORT SV_PlaybackEventFull( int flags, const edict_t *pInvoker, word 
 	}
 
 	// process all the clients
-	for( slot = 0, cl = svs.clients; slot < svs.maxclients; slot++, cl++ )
+	cl = svs.clients;
+	for( int slot = 0; slot < svs.maxclients; slot++, cl++ )
 	{
 		if( cl->state != cs_spawned || !cl->edict || FBitSet( cl->flags, FCL_FAKECLIENT ))
 			continue;
 
-		if( SV_IsValidEdict( pInvoker ) && pInvoker->v.groupinfo && cl->edict->v.groupinfo )
-		{
-			if( svs.groupop == GROUP_OP_AND && !FBitSet( cl->edict->v.groupinfo, pInvoker->v.groupinfo ))
-				continue;
-
-			if( svs.groupop == GROUP_OP_NAND && FBitSet( cl->edict->v.groupinfo, pInvoker->v.groupinfo ))
-				continue;
-		}
+		if( SV_IsValidEdict( pInvoker ) && !SV_CheckGroupTrace( pInvoker, cl->edict ))
+			continue;
 
 		if( SV_IsValidEdict( pInvoker ))
 		{
@@ -4332,7 +4303,7 @@ pfnCheckVisibility
 */
 static int GAME_EXPORT pfnCheckVisibility( const edict_t *ent, byte *pset )
 {
-	int	i, leafnum;
+	int	i;
 	qboolean large_leafs = FBitSet( sv.worldmodel->flags, MODEL_QBSP2 );
 
 	if( !SV_IsValidEdict( ent ))
@@ -4365,6 +4336,8 @@ static int GAME_EXPORT pfnCheckVisibility( const edict_t *ent, byte *pset )
 	}
 	else
 	{
+		int leafnum;
+
 		for( i = 0; i < MAX_ENT_LEAFS( large_leafs ); i++ )
 		{
 			if( large_leafs )
@@ -4432,7 +4405,7 @@ static int GAME_EXPORT pfnCreateInstancedBaseline( int classname, struct entity_
 		return 0;
 
 	// g-cont. must sure that classname is really allocated
-	sv.instanced[sv.num_instanced].classname = SV_CopyString( STRING( classname ));
+	sv.instanced[sv.num_instanced].classname = SV_CopyString( SV_GetString( classname ));
 	sv.instanced[sv.num_instanced].baseline = *baseline;
 	sv.num_instanced++;
 
@@ -4500,17 +4473,14 @@ pfnForceUnmodified
 */
 static void GAME_EXPORT pfnForceUnmodified( FORCE_TYPE type, float *mins, float *maxs, const char *filename )
 {
-	consistency_t	*pc;
-	int		i;
-
-	if( !COM_CheckString( filename ))
+	if( COM_StringEmptyOrNULL( filename ))
 		return;
 
 	if( sv.state == ss_loading )
 	{
-		for( i = 0; i < MAX_MODELS; i++ )
+		for( int i = 0; i < MAX_MODELS; i++ )
 		{
-			pc = &sv.consistency_list[i];
+			consistency_t *pc = &sv.consistency_list[i];
 
 			if( !pc->filename )
 			{
@@ -4527,9 +4497,9 @@ static void GAME_EXPORT pfnForceUnmodified( FORCE_TYPE type, float *mins, float 
 	}
 	else
 	{
-		for( i = 0; i < MAX_MODELS; i++ )
+		for( int i = 0; i < MAX_MODELS; i++ )
 		{
-			pc = &sv.consistency_list[i];
+			consistency_t *pc = &sv.consistency_list[i];
 			if( !pc->filename ) continue;
 
 			if( !Q_strcmp( filename, pc->filename ))
@@ -4601,7 +4571,7 @@ static void GAME_EXPORT pfnQueryClientCvarValue( const edict_t *player, const ch
 {
 	sv_client_t *cl;
 
-	if( !COM_CheckString( cvarName ))
+	if( COM_StringEmptyOrNULL( cvarName ))
 		return;
 
 	if(( cl = SV_ClientFromEdict( player, false )) != NULL )
@@ -4628,7 +4598,7 @@ static void GAME_EXPORT pfnQueryClientCvarValue2( const edict_t *player, const c
 {
 	sv_client_t *cl;
 
-	if( !COM_CheckString( cvarName ))
+	if( COM_StringEmptyOrNULL( cvarName ))
 		return;
 
 	if(( cl = SV_ClientFromEdict( player, false )) != NULL )
@@ -4703,6 +4673,16 @@ static void GAME_EXPORT pfnGetGameDir( char *out )
 			Q_strncpy( out, GI->gamefolder, 256 );
 		}
 	}
+}
+
+static cvar_t* GAME_EXPORT SV_CvarGetPointer( const char *szVarName )
+{
+	cvar_t *result = (cvar_t *)Cvar_FindVar( szVarName );
+
+	if( !result )
+		Con_DPrintf( S_WARN "%s: server tried to get non-existent cvar \"%s\"\n", __func__, szVarName );
+	
+	return result;
 }
 
 // engine callbacks
@@ -4786,8 +4766,8 @@ static enginefuncs_t gEngfuncs =
 	pfnRegUserMsg,
 	pfnAnimationAutomove,
 	pfnGetBonePosition,
-	(void*)pfnFunctionFromName,
-	(void*)pfnNameForFunction,
+	pfnFunctionFromName,
+	pfnNameForFunction,
 	pfnClientPrintf,
 	pfnServerPrint,
 	Cmd_Args,
@@ -4801,7 +4781,7 @@ static enginefuncs_t gEngfuncs =
 	COM_RandomLong,
 	COM_RandomFloat,
 	pfnSetView,
-	pfnTime,
+	Sys_FloatTime,
 	pfnCrosshairAngle,
 	COM_LoadFileForMe,
 	COM_FreeFile,
@@ -4824,7 +4804,7 @@ static enginefuncs_t gEngfuncs =
 	pfnGetPlayerUserId,
 	pfnBuildSoundMsg,
 	pfnIsDedicatedServer,
-	pfnCVarGetPointer,
+	SV_CvarGetPointer,
 	pfnGetPlayerWONId,
 	(void*)Info_RemoveKey,
 	pfnGetPhysicsKeyValue,
@@ -4890,7 +4870,7 @@ static qboolean SV_ParseEdict( char **pfile, edict_t *ent )
 {
 	KeyValueData	pkvd[256]; // per one entity
 	qboolean		adjust_origin = false, customentity;
-	int		i, numpairs = 0;
+	int		numpairs = 0;
 	const char	*classname = NULL;
 
 	// go through all the dictionary pairs
@@ -4948,7 +4928,7 @@ static qboolean SV_ParseEdict( char **pfile, edict_t *ent )
 
 			// this lets game dll override custom entity classname
 			// to something bogus that's exported in game dll
-			classname = STRING( ent->v.classname );
+			classname = SV_GetString( ent->v.classname );
 			continue;
 		}
 
@@ -5012,7 +4992,7 @@ static qboolean SV_ParseEdict( char **pfile, edict_t *ent )
 	}
 #endif
 
-	for( i = 0; i < numpairs; i++ )
+	for( int i = 0; i < numpairs; i++ )
 	{
 		char *keyname, *value;
 		char temp[MAX_VA_STRING];
@@ -5084,15 +5064,12 @@ static void SV_LoadFromFile( const char *mapname, char *entities )
 {
 	char	token[2048];
 	qboolean	create_world = true;
-	int	inhibited;
 	edict_t	*ent;
-
-	Assert( entities != NULL );
 
 	// user dll can override spawn entities function (Xash3D extension)
 	if( !svgame.physFuncs.SV_LoadEntities || !svgame.physFuncs.SV_LoadEntities( mapname, entities ))
 	{
-		inhibited = 0;
+		int inhibited = 0;
 
 		// parse ents
 		while(( entities = COM_ParseFile( entities, token, sizeof( token ))) != NULL )
@@ -5103,12 +5080,19 @@ static void SV_LoadFromFile( const char *mapname, char *entities )
 			if( create_world )
 			{
 				create_world = false;
-				ent = EDICT_NUM( 0 ); // already initialized
+				ent = SV_EdictNum( 0 ); // already initialized
 			}
 			else ent = SV_AllocEdict();
 
 			if( !SV_ParseEdict( &entities, ent ))
 				continue;
+
+			if( deathmatch.value && FBitSet( host.bugcomp, BUGCOMP_SPAWNFLAG_NOT_DEATHMATCH ) && FBitSet( ent->v.spawnflags, SF_NOT_DEATHMATCH ))
+			{
+				SV_FreeEdict( ent );
+				inhibited++;
+				continue;
+			}
 
 			if( svgame.dllFuncs.pfnSpawn( ent ) == -1 )
 			{
@@ -5155,17 +5139,17 @@ void SV_SpawnEntities( const char *mapname )
 	Cvar_Reset( "sv_skyvec_z" );
 	Cvar_Reset( "sv_skyname" );
 
-	ent = EDICT_NUM( 0 );
+	ent = SV_EdictNum( 0 );
 	if( ent->free ) SV_InitEdict( ent );
-	ent->v.model = MAKE_STRING( sv.model_precache[1] );
+	ent->v.model = SV_MakeString( sv.model_precache[1] );
 	ent->v.modelindex = WORLD_INDEX; // world model
 	ent->v.solid = SOLID_BSP;
 	ent->v.movetype = MOVETYPE_PUSH;
 	svgame.movevars.fog_settings = 0;
 
 	svgame.globals->maxEntities = GI->max_edicts;
-	svgame.globals->mapname = MAKE_STRING( sv.name );
-	svgame.globals->startspot = MAKE_STRING( sv.startspot );
+	svgame.globals->mapname = SV_MakeString( sv.name );
+	svgame.globals->startspot = SV_MakeString( sv.startspot );
 	svgame.globals->time = sv.time;
 
 	// spawn the rest of the entities on the map
@@ -5217,7 +5201,7 @@ void SV_UnloadProgs( void )
 
 qboolean SV_LoadProgs( const char *name )
 {
-	int			i, version;
+	int			version;
 	static APIFUNCTION		GetEntityAPI;
 	static APIFUNCTION2		GetEntityAPI2;
 	static GIVEFNPTRSTODLL	GiveFnptrsToDll;
@@ -5225,7 +5209,7 @@ qboolean SV_LoadProgs( const char *name )
 	static enginefuncs_t	gpEngfuncs;
 	static globalvars_t		gpGlobals;
 	static playermove_t		gpMove;
-	edict_t			*e;
+	qboolean init_entity_api = false;
 
 	if( svgame.hInstance )
 		return true;
@@ -5262,6 +5246,7 @@ qboolean SV_LoadProgs( const char *name )
 
 	if( !GetEntityAPI && !GetEntityAPI2 )
 	{
+		COM_PushLibraryError( "missing GetEntityAPI and GetEntityAPI2 exports" );
 		COM_FreeLibrary( svgame.hInstance );
 		Con_Printf( S_ERROR "%s: failed to get address of GetEntityAPI proc\n", __func__ );
 		svgame.hInstance = NULL;
@@ -5273,6 +5258,7 @@ qboolean SV_LoadProgs( const char *name )
 
 	if( !GiveFnptrsToDll )
 	{
+		COM_PushLibraryError( "missing GiveFnptrsToDll export" );
 		COM_FreeLibrary( svgame.hInstance );
 		Con_Printf( S_ERROR "%s: failed to get address of GiveFnptrsToDll proc\n", __func__ );
 		svgame.hInstance = NULL;
@@ -5297,35 +5283,31 @@ qboolean SV_LoadProgs( const char *name )
 
 	version = INTERFACE_VERSION;
 
-	if( GetEntityAPI2 )
+	if( GetEntityAPI2 && GetEntityAPI2( &svgame.dllFuncs, &version ))
 	{
-		if( !GetEntityAPI2( &svgame.dllFuncs, &version ))
+		if( INTERFACE_VERSION == version )
 		{
-			if( INTERFACE_VERSION != version )
-				Con_Printf( S_WARN "%s: interface version %i should be %i\n", __func__, INTERFACE_VERSION, version );
-
-			// fallback to old API
-			if( GetEntityAPI && !GetEntityAPI( &svgame.dllFuncs, version ))
-			{
-				COM_FreeLibrary( svgame.hInstance );
-				Con_Printf( S_ERROR "%s: couldn't get entity API\n", __func__ );
-				svgame.hInstance = NULL;
-				Mem_FreePool( &svgame.mempool );
-				return false;
-			}
-			else Con_Reportf( "%s: ^2initailized legacy EntityAPI ^7ver. %i\n", __func__, version );
+			init_entity_api = true;
+			Con_Reportf( "%s: ^2initailized extended EntityAPI ^7ver. %i\n", __func__, version );
 		}
-		else Con_Reportf( "%s: ^2initailized extended EntityAPI ^7ver. %i\n", __func__, version );
+		else Con_Printf( S_WARN "%s: interface version %i should be %i\n", __func__, INTERFACE_VERSION, version );
 	}
-	else if( GetEntityAPI && !GetEntityAPI( &svgame.dllFuncs, version ))
+
+	if( !init_entity_api && GetEntityAPI && GetEntityAPI( &svgame.dllFuncs, version ))
 	{
+		init_entity_api = true;
+		Con_Reportf( "%s: ^2initailized legacy EntityAPI ^7ver. %i\n", __func__, version );
+	}
+
+	if( !init_entity_api )
+	{
+		COM_PushLibraryError( "can't init entity API" );
 		COM_FreeLibrary( svgame.hInstance );
 		Con_Printf( S_ERROR "%s: couldn't get entity API\n", __func__ );
 		svgame.hInstance = NULL;
 		Mem_FreePool( &svgame.mempool );
 		return false;
 	}
-	else Con_Reportf( "%s: ^2initailized legacy EntityAPI ^7ver. %i\n", __func__, version );
 
 	SV_InitOperatorCommands();
 	Mod_InitStudioAPI();
@@ -5347,8 +5329,8 @@ qboolean SV_LoadProgs( const char *name )
 	svs.baselines = Z_Calloc( sizeof( entity_state_t ) * GI->max_edicts );
 	svgame.numEntities = svs.maxclients + 1; // clients + world
 
-	for( i = 0, e = svgame.edicts; i < GI->max_edicts; i++, e++ )
-		e->free = true; // mark all edicts as freed
+	for( int i = 0; i < GI->max_edicts; i++ )
+		svgame.edicts[i].free = true; // mark all edicts as freed
 
 	Cvar_FullSet( "host_gameloaded", "1", FCVAR_READ_ONLY );
 	SV_AllocStringPool();

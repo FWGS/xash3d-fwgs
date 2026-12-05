@@ -25,13 +25,14 @@ double Platform_DoubleTime( void )
 {
 	static LARGE_INTEGER	g_PerformanceFrequency;
 	static LARGE_INTEGER	g_ClockStart;
-	LARGE_INTEGER		CurrentTime;
 
 	if( !g_PerformanceFrequency.QuadPart )
 	{
 		QueryPerformanceFrequency( &g_PerformanceFrequency );
 		QueryPerformanceCounter( &g_ClockStart );
 	}
+
+	LARGE_INTEGER CurrentTime;
 	QueryPerformanceCounter( &CurrentTime );
 
 	return (double)( CurrentTime.QuadPart - g_ClockStart.QuadPart ) / (double)( g_PerformanceFrequency.QuadPart );
@@ -42,6 +43,22 @@ void Platform_Sleep( int msec )
 	Sleep( msec );
 }
 #endif // XASH_TIMER == TIMER_WIN32
+
+double Win32_GetCPUTime( void )
+{
+	FILETIME createTime, exitTime, kernelTime, userTime;
+	ULARGE_INTEGER k, u;
+
+	if( !GetProcessTimes( GetCurrentProcess(), &createTime, &exitTime, &kernelTime, &userTime ))
+		return 0.0;
+
+	k.LowPart = kernelTime.dwLowDateTime;
+	k.HighPart = kernelTime.dwHighDateTime;
+	u.LowPart = userTime.dwLowDateTime;
+	u.HighPart = userTime.dwHighDateTime;
+
+	return (k.QuadPart + u.QuadPart) * 1e-7; // 100ns units to seconds
+}
 
 void Win32_Init( qboolean con_showalways )
 {
@@ -84,11 +101,10 @@ void Win32_Shutdown( void )
 
 qboolean Win32_NanoSleep( int nsec )
 {
-	LARGE_INTEGER ts;
-
 	if( !g_waitable_timer )
 		return false;
 
+	LARGE_INTEGER ts;
 	ts.QuadPart = -nsec / 100;
 
 	if( !SetWaitableTimer( g_waitable_timer, &ts, 0, NULL, NULL, FALSE ))

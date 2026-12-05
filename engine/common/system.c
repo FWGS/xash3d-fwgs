@@ -68,6 +68,49 @@ double GAME_EXPORT Sys_DoubleTime( void )
 }
 
 /*
+===============
+Sys_FloatTime
+===============
+*/
+float GAME_EXPORT Sys_FloatTime( void )
+{
+	return (float)Platform_DoubleTime();
+}
+
+/*
+===============
+Sys_GetCPUUsage
+
+returns this process CPU usage as a fraction of a single core,
+clamped to 0.0 .. 0.999. Returns 0.0 on platforms without
+process CPU accounting (Platform_GetCPUTime() returns 0.0 there).
+===============
+*/
+double Sys_GetCPUUsage( void )
+{
+	static double lastcputime = 0.0;
+	static double lastrealtime = 0.0;
+	static double cpuPercent = 0.0;
+	double cputime = Platform_GetCPUTime();
+	double realtime = Sys_DoubleTime();
+	double dt = realtime - lastrealtime;
+	double dcpu = cputime - lastcputime;
+
+	if( dt > 0.0 && dcpu >= 0.0 )
+		cpuPercent = ( dcpu / dt ) * 0.6 + cpuPercent * 0.4;
+
+	lastrealtime = realtime;
+	lastcputime = cputime;
+
+	if( cpuPercent > 0.999 )
+		cpuPercent = 0.999;
+	else if( cpuPercent < 0.0 )
+		cpuPercent = 0.0;
+
+	return cpuPercent;
+}
+
+/*
 ================
 Sys_DebugBreak
 ================
@@ -85,7 +128,7 @@ void Sys_DebugBreak( void )
 		Platform_SetMouseGrab( false );
 	}
 
-#if _MSC_VER
+#if XASH_WIN32 // both MSVC and MinGW support it
 	__debugbreak();
 #else // !_MSC_VER
 	INLINE_RAISE( SIGINT );
@@ -141,14 +184,14 @@ const char *Sys_GetCurrentUser( void )
 #elif XASH_PSVITA
 	static string username;
 	sceAppUtilSystemParamGetString( SCE_SYSTEM_PARAM_ID_USERNAME, username, sizeof( username ) - 1 );
-	if( COM_CheckStringEmpty( username ))
+	if( !COM_StringEmpty( username ))
 		return username;
 #elif XASH_POSIX && !XASH_ANDROID && !XASH_NSWITCH
 	static string username;
 	struct passwd *pw = getpwuid( geteuid( ));
 
 	// POSIX standard says pw _might_ point to static area, so let's make a copy
-	if( pw && COM_CheckString( pw->pw_name ))
+	if( pw && !COM_StringEmptyOrNULL( pw->pw_name ))
 	{
 		Q_strncpy( username, pw->pw_name, sizeof( username ));
 		return username;
@@ -163,28 +206,27 @@ Sys_ParseCommandLine
 
 ==================
 */
-void Sys_ParseCommandLine( int argc, char** argv )
+void Sys_ParseCommandLine( int argc, const char **argv )
 {
 	const char	*blank = "censored";
-	int		i;
 
 	host.argc = argc;
 	host.argv = argv;
 
 	if( !host.change_game ) return;
 
-	for( i = 0; i < host.argc; i++ )
+	for( int i = 0; i < host.argc; i++ )
 	{
 		// we don't want to return to first game
-			 if( !Q_stricmp( "-game", host.argv[i] )) host.argv[i] = (char *)blank;
+			 if( !Q_stricmp( "-game", host.argv[i] )) host.argv[i] = blank;
 		// probably it's timewaster, because engine rejected second change
-		else if( !Q_stricmp( "+game", host.argv[i] )) host.argv[i] = (char *)blank;
+		else if( !Q_stricmp( "+game", host.argv[i] )) host.argv[i] = blank;
 		// you sure that map exists in new game?
-		else if( !Q_stricmp( "+map", host.argv[i] )) host.argv[i] = (char *)blank;
+		else if( !Q_stricmp( "+map", host.argv[i] )) host.argv[i] = blank;
 		// just stupid action
-		else if( !Q_stricmp( "+load", host.argv[i] )) host.argv[i] = (char *)blank;
+		else if( !Q_stricmp( "+load", host.argv[i] )) host.argv[i] = blank;
 		// changelevel beetwen games? wow it's great idea!
-		else if( !Q_stricmp( "+changelevel", host.argv[i] )) host.argv[i] = (char *)blank;
+		else if( !Q_stricmp( "+changelevel", host.argv[i] )) host.argv[i] = blank;
 	}
 }
 
@@ -198,9 +240,7 @@ where the given parameter apears, or 0 if not present
 */
 int Sys_CheckParm( const char *parm )
 {
-	int	i;
-
-	for( i = 1; i < host.argc; i++ )
+	for( int i = 1; i < host.argc; i++ )
 	{
 		if( !host.argv[i] )
 			continue;
@@ -249,7 +289,6 @@ qboolean Sys_GetIntFromCmdLine( const char* argName, int *out )
 //=======================================================================
 qboolean Sys_LoadLibrary( dll_info_t *dll )
 {
-	size_t i;
 	string		errorstring;
 
 	// check errors
@@ -275,7 +314,7 @@ qboolean Sys_LoadLibrary( dll_info_t *dll )
 	}
 
 	// Get the function adresses
-	for( i = 0; i < dll->num_fcts; i++ )
+	for( size_t i = 0; i < dll->num_fcts; i++ )
 	{
 		const dllfunc_t *func = &dll->fcts[i];
 		if( !( *func->func = COM_GetProcAddress( dll->link, func->name )))
@@ -362,7 +401,7 @@ void Sys_Warn( const char *format, ... )
 
 	Sys_DebugBreak();
 
-	Msg( "%s: %s\n", __func__, text );
+	Con_Printf( "%s: %s\n", __func__, text );
 
 	if( !Host_IsDedicated() ) // dedicated server should not hang on messagebox
 		Platform_MessageBox( "Xash Warning", text, true );
@@ -378,6 +417,7 @@ before call this
 */
 void Sys_Error( const char *error, ... )
 {
+	static char s_fatal_error[MAX_PRINT_MSG];
 	va_list	argptr;
 	char	text[MAX_PRINT_MSG];
 
@@ -385,17 +425,32 @@ void Sys_Error( const char *error, ... )
 	if( !Host_IsDedicated( ))
 		Platform_SetCursorType( dc_arrow );
 
+	va_start( argptr, error );
+	Q_vsnprintf( text, MAX_PRINT_MSG, error, argptr );
+	va_end( argptr );
+
+	error_on_exit = 1;
+
+	// the first error may not be printed yet, e.g. when the game dll fails in SV_SysError
 	if( host.status == HOST_ERR_FATAL )
-		return; // don't multiple executes
+	{
+		Sys_Print( s_fatal_error );
+		Sys_Print( "During handling of the error above, another error occurred:\n" );
+		Sys_Print( text );
+		Sys_QuitImmediately( "another error occurred while handling an error" );
+	}
+
+	if( host.shutdown_issued )
+	{
+		Sys_Print( text );
+		Sys_QuitImmediately( "an error occurred during shutdown" );
+	}
 
 	// make sure that console received last message
 	if( host.change_game ) Platform_Sleep( 200 );
 
-	error_on_exit = 1;
 	host.status = HOST_ERR_FATAL;
-	va_start( argptr, error );
-	Q_vsnprintf( text, MAX_PRINT_MSG, error, argptr );
-	va_end( argptr );
+	Q_strncpy( s_fatal_error, text, sizeof( s_fatal_error ));
 
 	Sys_DebugBreak();
 
@@ -434,6 +489,35 @@ void Sys_Quit( const char *reason )
 {
 	Host_ShutdownWithReason( reason );
 	Host_ExitInMain();
+}
+
+/*
+================
+Sys_QuitImmediately
+
+for errors raised while the engine goes down, skips the rest of the shutdown
+================
+*/
+void Sys_QuitImmediately( const char *reason )
+{
+	static qboolean s_quitting;
+
+	error_on_exit = 1;
+
+	if( !s_quitting )
+	{
+		s_quitting = true;
+		Con_Printf( S_NOTE "Quitting immediately due to reason \"%s\"\n", reason );
+		Sys_CloseLog( reason );
+	}
+
+#if XASH_ENABLE_MAIN
+	Host_ExitInMain();
+#else
+	// external launcher like game_launch unloads the engine once Host_Main returns,
+	// while threads and libraries that weren't shut down still run its code
+	_exit( error_on_exit );
+#endif
 }
 
 /*
@@ -515,7 +599,70 @@ void Sys_Print( const char *pMsg )
 
 /*
 ==================
-Sys_ChangeGame
+Sys_CanRestart
+
+Returns true if execv-like syscall is available
+==================
+*/
+qboolean Sys_CanRestart( void )
+{
+#if XASH_NSWITCH || XASH_PSVITA
+	return true;
+#elif XASH_IOS
+	return false;
+#else
+	int exelen = wai_getExecutablePath( NULL, 0, NULL );
+
+	return exelen > 0;
+#endif
+}
+
+/*
+==================
+Sys_NewInstanceArgs
+
+newargs must have space for argc + 4 pointers
+==================
+*/
+static int Sys_NewInstanceArgs( char **newargs, int argc, const char **argv, const char *gamedir )
+{
+	qboolean replaced_arg = false;
+	int count = 0;
+
+	for( int i = 0; i < argc; i++ )
+	{
+		// library overrides belong to the previous game
+		if( !Q_stricmp( argv[i], "-dll" ) || !Q_stricmp( argv[i], "-clientlib" ) || !Q_stricmp( argv[i], "-menulib" ))
+		{
+			i++;
+			continue;
+		}
+
+		newargs[count++] = strdup( argv[i] );
+
+		if( !Q_stricmp( argv[i], "-game" ))
+		{
+			newargs[count++] = strdup( gamedir );
+			replaced_arg = true;
+			i++;
+		}
+	}
+
+	if( !replaced_arg )
+	{
+		newargs[count++] = strdup( "-game" );
+		newargs[count++] = strdup( gamedir );
+	}
+
+	newargs[count++] = strdup( "-changegame" );
+	newargs[count] = NULL;
+
+	return count;
+}
+
+/*
+==================
+Sys_NewInstance
 
 This is a special function
 
@@ -526,70 +673,54 @@ it explicitly doesn't use internal allocation or string copy utils
 */
 qboolean Sys_NewInstance( const char *gamedir, const char *finalmsg )
 {
-#if XASH_NSWITCH
-	char newargs[4096];
-	const char *exe = host.argv[0]; // arg 0 is always the full NRO path
-
-	// TODO: carry over the old args (assuming you can even pass any)
-	Q_snprintf( newargs, sizeof( newargs ), "%s -game %s", exe, gamedir );
-	// just restart the entire thing
-	printf( "envSetNextLoad exe: `%s`\n", exe );
-	printf( "envSetNextLoad argv:\n`%s`\n", newargs );
-	Host_ShutdownWithReason( finalmsg );
-	envSetNextLoad( exe, newargs );
-	exit( 0 );
-#else
-	int i = 0;
-	qboolean replacedArg = false;
-	size_t exelen;
-	char *exe, **newargs;
-
 	// don't use engine allocation utils here
 	// they will be freed after Host_Shutdown
-	newargs = calloc( host.argc + 4, sizeof( *newargs ));
-	while( i < host.argc )
-	{
-		newargs[i] = strdup( host.argv[i] );
+	char **newargs = calloc( host.argc + 4, sizeof( *newargs ));
+	int count = Sys_NewInstanceArgs( newargs, host.argc, host.argv, gamedir );
 
-		// replace existing -game argument
-		if( !Q_stricmp( newargs[i], "-game" ))
-		{
-			newargs[i + 1] = strdup( gamedir );
-			replacedArg = true;
-			i += 2;
-		}
-		else i++;
+#if XASH_NSWITCH
+	char cmdline[4096] = "";
+	const char *exe = host.argv[0]; // arg 0 is always the full NRO path
+
+	for( int i = 0; i < count; i++ )
+	{
+		if( i > 0 )
+			Q_strncat( cmdline, " ", sizeof( cmdline ));
+		Q_strncat( cmdline, newargs[i], sizeof( cmdline ));
 	}
 
-	if( !replacedArg )
-	{
-		newargs[i++] = strdup( "-game" );
-		newargs[i++] = strdup( gamedir );
-	}
+	// just restart the entire thing
+	printf( "envSetNextLoad exe: `%s`\n", exe );
+	printf( "envSetNextLoad argv:\n`%s`\n", cmdline );
 
-	newargs[i++] = strdup( "-changegame" );
-	newargs[i] = NULL;
+	Host_ShutdownWithReason( finalmsg );
+	envSetNextLoad( exe, cmdline );
+	exit( 0 );
+#else
+	char *exe = NULL;
+
+	Host_ShutdownWithReason( finalmsg );
 
 #if XASH_PSVITA
 	// under normal circumstances it's always going to be the same path
 	exe = strdup( "app0:/eboot.bin" );
-	Host_ShutdownWithReason( finalmsg );
 	sceAppMgrLoadExec( exe, newargs, NULL );
 #else
-	exelen = wai_getExecutablePath( NULL, 0, NULL );
-	exe = malloc( exelen + 1 );
-	wai_getExecutablePath( exe, exelen, NULL );
-	exe[exelen] = 0;
+	int exelen = wai_getExecutablePath( NULL, 0, NULL );
+	if( exelen >= 0 )
+	{
+		exe = malloc( exelen + 1 );
+		wai_getExecutablePath( exe, exelen, NULL );
+		exe[exelen] = 0;
 
-	Host_ShutdownWithReason( finalmsg );
+		execv( exe, newargs );
 
-	execv( exe, newargs );
+		// if execv returned, it's probably an error
+		printf( "execv failed: %s", strerror( errno ));
+	}
 #endif
 
-	// if execv returned, it's probably an error
-	printf( "execv failed: %s", strerror( errno ));
-
-	for( ; i >= 0; i-- )
+	for( int i = 0; i < count; i++ )
 		free( newargs[i] );
 	free( newargs );
 	free( exe );
@@ -608,12 +739,16 @@ Get platform-specific native object
 */
 void *Sys_GetNativeObject( const char *obj )
 {
-	void *ptr;
-
-	if( !COM_CheckString( obj ))
+	if( COM_StringEmptyOrNULL( obj ))
 		return NULL;
 
-	ptr = FS_GetNativeObject( obj );
+	if( !Q_strcmp( obj, "WindowInsets" ))
+		return host.window_insets;
+
+	if( !Q_strcmp( obj, "MenuFactory" ))
+		return UI_GetMenuFactory();
+
+	void *ptr = FS_GetNativeObject( obj );
 
 	if( ptr )
 		return ptr;
@@ -625,3 +760,47 @@ void *Sys_GetNativeObject( const char *obj )
 
 	return ptr;
 }
+
+#if XASH_ENGINE_TESTS
+#include "tests.h"
+
+static void Test_NewInstanceArgs( void )
+{
+	const char *argv[] = { "xash3d", "-game", "bshift", "-dll", "@hl", "-clientlib", "client", "-menulib", "menu", "-dev", "1" };
+	char *newargs[ARRAYSIZE( argv ) + 4];
+	int count = Sys_NewInstanceArgs( newargs, ARRAYSIZE( argv ), argv, "gearbox" );
+
+	// library overrides are dropped, -game is replaced
+	TASSERT_EQi( count, 6 );
+	TASSERT_STR( newargs[0], "xash3d" );
+	TASSERT_STR( newargs[1], "-game" );
+	TASSERT_STR( newargs[2], "gearbox" );
+	TASSERT_STR( newargs[3], "-dev" );
+	TASSERT_STR( newargs[4], "1" );
+	TASSERT_STR( newargs[5], "-changegame" );
+	TASSERT( newargs[6] == NULL );
+
+	for( int i = 0; i < count; i++ )
+		free( newargs[i] );
+
+	// -game is added when it wasn't passed
+	const char *argv2[] = { "xash3d", "-dll", "@hl" };
+	char *newargs2[ARRAYSIZE( argv2 ) + 4];
+	count = Sys_NewInstanceArgs( newargs2, ARRAYSIZE( argv2 ), argv2, "valve" );
+
+	TASSERT_EQi( count, 4 );
+	TASSERT_STR( newargs2[0], "xash3d" );
+	TASSERT_STR( newargs2[1], "-game" );
+	TASSERT_STR( newargs2[2], "valve" );
+	TASSERT_STR( newargs2[3], "-changegame" );
+	TASSERT( newargs2[4] == NULL );
+
+	for( int i = 0; i < count; i++ )
+		free( newargs2[i] );
+}
+
+void Test_RunSystem( void )
+{
+	TRUN( Test_NewInstanceArgs() );
+}
+#endif // XASH_ENGINE_TESTS

@@ -34,6 +34,7 @@ struct jnimethods_s
 	jmethodID loadAndroidID;
 	jmethodID getAndroidID;
 	jmethodID saveAndroidID;
+	jmethodID getWindowInsets;
 } jni;
 
 void Android_Init( void )
@@ -47,12 +48,7 @@ void Android_Init( void )
 	jni.loadAndroidID = (*jni.env)->GetMethodID( jni.env, jni.actcls, "loadAndroidID", "()Ljava/lang/String;" );
 	jni.getAndroidID = (*jni.env)->GetMethodID( jni.env, jni.actcls, "getAndroidID", "()Ljava/lang/String;" );
 	jni.saveAndroidID = (*jni.env)->GetMethodID( jni.env, jni.actcls, "saveAndroidID", "(Ljava/lang/String;)V" );
-
-	SDL_SetHint( SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight" );
-	SDL_SetHint( SDL_HINT_JOYSTICK_HIDAPI_STEAM, "1" );
-	SDL_SetHint( SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0" );
-	SDL_SetHint( SDL_HINT_ANDROID_BLOCK_ON_PAUSE_PAUSEAUDIO, "0" );
-	SDL_SetHint( SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1" );
+	jni.getWindowInsets = (*jni.env)->GetMethodID( jni.env, jni.actcls, "getWindowInsets", "()[F" );
 #endif // !XASH_SDL
 }
 
@@ -84,13 +80,12 @@ Android_GetAndroidID
 const char *Android_GetAndroidID( void )
 {
 	static char id[32];
-	jstring resultJNIStr;
-	const char *resultCStr;
 
-	if( COM_CheckString( id ) ) return id;
+	if( !COM_StringEmpty( id ))
+		return id;
 
-	resultJNIStr = (*jni.env)->CallObjectMethod( jni.env, jni.activity, jni.getAndroidID );
-	resultCStr = (*jni.env)->GetStringUTFChars( jni.env, resultJNIStr, NULL );
+	jstring resultJNIStr = (*jni.env)->CallObjectMethod( jni.env, jni.activity, jni.getAndroidID );
+	const char *resultCStr = (*jni.env)->GetStringUTFChars( jni.env, resultJNIStr, NULL );
 	Q_strncpy( id, resultCStr, sizeof( id ) );
 	(*jni.env)->ReleaseStringUTFChars( jni.env, resultJNIStr, resultCStr );
 	(*jni.env)->DeleteLocalRef( jni.env, resultJNIStr );
@@ -106,11 +101,8 @@ Android_LoadID
 const char *Android_LoadID( void )
 {
 	static char id[32];
-	jstring resultJNIStr;
-	const char *resultCStr;
-
-	resultJNIStr = (*jni.env)->CallObjectMethod( jni.env, jni.activity, jni.loadAndroidID );
-	resultCStr = (*jni.env)->GetStringUTFChars( jni.env, resultJNIStr, NULL );
+	jstring resultJNIStr = (*jni.env)->CallObjectMethod( jni.env, jni.activity, jni.loadAndroidID );
+	const char *resultCStr = (*jni.env)->GetStringUTFChars( jni.env, resultJNIStr, NULL );
 	Q_strncpy( id, resultCStr, sizeof( id ) );
 	(*jni.env)->ReleaseStringUTFChars( jni.env, resultJNIStr, resultCStr );
 	(*jni.env)->DeleteLocalRef( jni.env, resultJNIStr );
@@ -140,4 +132,16 @@ void Platform_ShellExecute( const char *path, const char *parms )
 #if XASH_SDL
 	SDL_OpenURL( path );
 #endif // XASH_SDL
+}
+
+/*
+========================
+Android_GetWindowInsets
+========================
+*/
+void Android_GetWindowInsets( float insets[4] )
+{
+	jfloatArray result = (*jni.env)->CallObjectMethod( jni.env, jni.activity, jni.getWindowInsets );
+	(*jni.env)->GetFloatArrayRegion( jni.env, result, 0, 4, insets );
+	(*jni.env)->DeleteLocalRef( jni.env, result );
 }

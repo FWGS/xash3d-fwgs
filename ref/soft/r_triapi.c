@@ -57,8 +57,11 @@ begin triangle sequence
 */
 void GAME_EXPORT TriBegin( int mode1 )
 {
-	if( mode1 == TRI_QUADS )
+	// a quad and a convex polygon are fans, a strip of quads is a strip of triangles
+	if( mode1 == TRI_QUADS || mode1 == TRI_POLYGON )
 		mode1 = TRI_TRIANGLE_FAN;
+	else if( mode1 == TRI_QUAD_STRIP )
+		mode1 = TRI_TRIANGLE_STRIP;
 	mode = mode1;
 	n = vertcount = 0;
 }
@@ -83,9 +86,6 @@ _TriColor4f
 void GAME_EXPORT _TriColor4f( float rr, float gg, float bb, float aa )
 {
 	// pglColor4f( r, g, b, a );
-	unsigned short r, g, b;
-	unsigned int   major, minor;
-
 	if( vid.rendermode == kRenderTransAdd || vid.rendermode == kRenderGlow )
 		rr *= aa, gg *= aa, bb *= aa;
 
@@ -107,7 +107,7 @@ void GAME_EXPORT _TriColor4f( float rr, float gg, float bb, float aa )
 		vid.color = COLOR_WHITE;
 		return;
 	}
-	r = rr * 31, g = gg * 63, b = bb * 31;
+	unsigned short r = rr * 31, g = gg * 63, b = bb * 31;
 	if( r > 31 )
 		r = 31;
 	if( g > 63 )
@@ -116,10 +116,10 @@ void GAME_EXPORT _TriColor4f( float rr, float gg, float bb, float aa )
 		b = 31;
 
 
-	major = ((( r >> 2 ) & MASK( 3 )) << 5 ) | (((( g >> 3 ) & MASK( 3 )) << 2 )) | ((( b >> 3 ) & MASK( 2 )));
+	unsigned int major = ((( r >> 2 ) & MASK( 3 )) << 5 ) | (((( g >> 3 ) & MASK( 3 )) << 2 )) | ((( b >> 3 ) & MASK( 2 )));
 
 	// save minor GBRGBRGB
-	minor = MOVE_BIT( r, 1, 5 ) | MOVE_BIT( r, 0, 2 ) | MOVE_BIT( g, 2, 7 ) | MOVE_BIT( g, 1, 4 ) | MOVE_BIT( g, 0, 1 ) | MOVE_BIT( b, 2, 6 ) | MOVE_BIT( b, 1, 3 ) | MOVE_BIT( b, 0, 0 );
+	unsigned int minor = MOVE_BIT( r, 1, 5 ) | MOVE_BIT( r, 0, 2 ) | MOVE_BIT( g, 2, 7 ) | MOVE_BIT( g, 1, 4 ) | MOVE_BIT( g, 0, 1 ) | MOVE_BIT( b, 2, 6 ) | MOVE_BIT( b, 1, 3 ) | MOVE_BIT( b, 0, 0 );
 
 	vid.color = major << 8 | ( minor & 0xFF );
 }
@@ -217,38 +217,115 @@ void GAME_EXPORT TriVertex3fv( const float *v )
 
 /*
 =============
+R_SetupFinalVert2D
+
+in 2D mode points are pixels of the screen, there is nothing to project
+=============
+*/
+static void R_SetupFinalVert2D( finalvert_t *fv, float x, float y, float z, int light, int s, int t )
+{
+	fv->xyz[0] = x;
+	fv->xyz[1] = y;
+	fv->xyz[2] = z;
+	fv->u = (int)floorf( x + 0.5f );
+	fv->v = (int)floorf( y + 0.5f );
+	fv->zi = 0x7FFF0000; // HUD, console and menu are in front of everything in the depth buffer
+	fv->l = light;
+	fv->s = s << 16;
+	fv->t = t << 16;
+	fv->flags = 0;
+
+	if( fv->u < 0 )
+		fv->flags |= ALIAS_LEFT_CLIP;
+	if( fv->v < 0 )
+		fv->flags |= ALIAS_TOP_CLIP;
+	if( fv->u > vid.width )
+		fv->flags |= ALIAS_RIGHT_CLIP;
+	if( fv->v > vid.height )
+		fv->flags |= ALIAS_BOTTOM_CLIP;
+}
+
+/*
+=============
+R_RenderTriangle2D
+
+triangles are clipped by the whole screen, not by the 3D view, and have no back side
+=============
+*/
+static void R_RenderTriangle2D( finalvert_t *fv1, finalvert_t *fv2, finalvert_t *fv3 )
+{
+	// the rasterizer draws one winding only
+	int winding = ( fv1->u - fv3->u ) * ( fv1->v - fv2->v ) - ( fv1->u - fv2->u ) * ( fv1->v - fv3->v );
+
+	if( !winding )
+		return;
+
+	const vrect_t aliasvrect = RI.aliasvrect;
+	int aliasvrectright = RI.aliasvrectright, aliasvrectbottom = RI.aliasvrectbottom;
+
+	RI.aliasvrect.x = RI.aliasvrect.y = 0;
+	RI.aliasvrect.width = RI.aliasvrectright = vid.width;
+	RI.aliasvrect.height = RI.aliasvrectbottom = vid.height;
+
+	// set by the 3D view, which may not have been drawn yet
+	d_viewbuffer = (void *)vid.buffer;
+	r_screenwidth = vid.rowbytes;
+
+	if( winding > 0 )
+		R_RenderTriangle( fv1, fv3, fv2 );
+	else
+		R_RenderTriangle( fv1, fv2, fv3 );
+
+	RI.aliasvrect = aliasvrect;
+	RI.aliasvrectright = aliasvrectright;
+	RI.aliasvrectbottom = aliasvrectbottom;
+}
+
+/*
+=============
 TriVertex3f
 
 =============
 */
 void GAME_EXPORT TriVertex3f( float x, float y, float z )
 {
+	void (*setup)( finalvert_t *fv, float x, float y, float z, int light, int s, int t ) = R_SetupFinalVert;
+	void (*render)( finalvert_t *fv1, finalvert_t *fv2, finalvert_t *fv3 ) = R_RenderTriangle;
+
+	if( vid.is2d )
+	{
+		x += vid.offset2d[0];
+		y += vid.offset2d[1];
+		setup = R_SetupFinalVert2D;
+		render = R_RenderTriangle2D;
+	}
+
 	if( mode == TRI_TRIANGLES )
 	{
-		R_SetupFinalVert( &triv[vertcount], x, y, z, light << 8, s, t );
+		setup( &triv[vertcount], x, y, z, light << 8, s, t );
 		vertcount++;
 		if( vertcount == 3 )
 		{
-			R_RenderTriangle( &triv[0], &triv[1], &triv[2] );
-			// R_RenderTriangle( &triv[2], &triv[1], &triv[0] );
+			render( &triv[0], &triv[1], &triv[2] );
+			// render( &triv[2], &triv[1], &triv[0] );
 			vertcount = 0;
 		}
 	}
 	if( mode == TRI_TRIANGLE_FAN )
 	{
-		R_SetupFinalVert( &triv[vertcount], x, y, z, light << 8, s, t );
+		setup( &triv[vertcount], x, y, z, light << 8, s, t );
 		vertcount++;
 		if( vertcount >= 3 )
 		{
-			R_RenderTriangle( &triv[0], &triv[1], &triv[2] );
-			// R_RenderTriangle( &triv[2], &triv[1], &triv[0] );
+			render( &triv[0], &triv[1], &triv[2] );
+			// render( &triv[2], &triv[1], &triv[0] );
 			triv[1] = triv[2];
 			vertcount = 2;
 		}
 	}
 	if( mode == TRI_TRIANGLE_STRIP )
 	{
-		R_SetupFinalVert( &triv[n], x, y, z, light << 8, s, t );
+		setup( &triv[n], x, y, z, light << 8, s, t );
 		n++;
 		vertcount++;
 		if( n == 3 )
@@ -256,9 +333,9 @@ void GAME_EXPORT TriVertex3f( float x, float y, float z )
 		if( vertcount >= 3 )
 		{
 			if( vertcount & 1 )
-				R_RenderTriangle( &triv[0], &triv[1], &triv[2] );
+				render( &triv[0], &triv[1], &triv[2] );
 			else
-				R_RenderTriangle( &triv[2], &triv[1], &triv[0] );
+				render( &triv[2], &triv[1], &triv[0] );
 		}
 	}
 }
@@ -286,7 +363,10 @@ int TriSpriteTexture( model_t *pSpriteModel, int frame )
 {
 	int gl_texturenum;
 
-	if(( gl_texturenum = R_GetSpriteTexture( pSpriteModel, frame )) == 0 )
+	if( !pSpriteModel || pSpriteModel->type != mod_sprite || !pSpriteModel->cache.data )
+		return 0;
+
+	if(( gl_texturenum = gEngfuncs.R_GetSpriteFrame( pSpriteModel, frame, 0.0f )->gl_texturenum ) == 0 )
 		return 0;
 
 	if( gl_texturenum <= 0 || gl_texturenum >= MAX_TEXTURES )
@@ -346,11 +426,9 @@ TriBrightness
 */
 void TriBrightness( float brightness )
 {
-	float r, g, b;
-
-	r = ds.triRGBA[0] * ds.triRGBA[3] * brightness;
-	g = ds.triRGBA[1] * ds.triRGBA[3] * brightness;
-	b = ds.triRGBA[2] * ds.triRGBA[3] * brightness;
+	float r = ds.triRGBA[0] * ds.triRGBA[3] * brightness;
+	float g = ds.triRGBA[1] * ds.triRGBA[3] * brightness;
+	float b = ds.triRGBA[2] * ds.triRGBA[3] * brightness;
 
 	_TriColor4f( r, g, b, 1.0f );
 }

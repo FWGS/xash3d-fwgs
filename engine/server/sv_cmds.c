@@ -50,8 +50,6 @@ void SV_BroadcastPrintf( sv_client_t *ignore, const char *fmt, ... )
 {
 	char		string[MAX_SYSPATH];
 	va_list		argptr;
-	sv_client_t	*cl;
-	int		i;
 
 	va_start( argptr, fmt );
 	Q_vsnprintf( string, sizeof( string ), fmt, argptr );
@@ -59,6 +57,9 @@ void SV_BroadcastPrintf( sv_client_t *ignore, const char *fmt, ... )
 
 	if( sv.state == ss_active )
 	{
+		sv_client_t	*cl;
+		int		i;
+
 		for( i = 0, cl = svs.clients; i < svs.maxclients; i++, cl++ )
 		{
 			if( FBitSet( cl->flags, FCL_FAKECLIENT ))
@@ -111,9 +112,8 @@ Sets sv_client and sv_player to the player with idnum Cmd_Argv(1)
 */
 static sv_client_t *SV_SetPlayer( void )
 {
-	const char	*s;
 	sv_client_t	*cl;
-	int		i, idnum;
+	int		i;
 
 	if( !svs.clients || sv.background )
 		return NULL;
@@ -124,12 +124,12 @@ static sv_client_t *SV_SetPlayer( void )
 		return svs.clients;
 	}
 
-	s = Cmd_Argv( 1 );
+	const char	*s = Cmd_Argv( 1 );
 
 	// numeric values are just slot numbers
 	if( Q_isdigit( s ) || (s[0] == '-' && Q_isdigit( s + 1 )))
 	{
-		idnum = Q_atoi( s );
+		int	idnum = Q_atoi( s );
 
 		if( idnum < 0 || idnum >= svs.maxclients )
 		{
@@ -169,9 +169,7 @@ check map for typically errors
 */
 static qboolean SV_ValidateMap( const char *pMapName )
 {
-	int	flags;
-
-	flags = SV_MapIsValid( pMapName, NULL );
+	int	flags = SV_MapIsValid( pMapName, NULL );
 
 	if( FBitSet( flags, MAP_INVALID_VERSION ))
 	{
@@ -230,8 +228,6 @@ static void SV_Maps_f( void )
 {
 	const char *separator = "-------------------";
 	const char *argStr = Cmd_Argv( 1 ); // Substr
-	int nummaps;
-	search_t *mapList;
 
 	if( Cmd_Argc() != 2 )
 	{
@@ -239,7 +235,7 @@ static void SV_Maps_f( void )
 		return;
 	}
 
-	mapList = FS_Search( va( "maps/*%s*.bsp", argStr ), true, true );
+	search_t *mapList = FS_Search( va( "maps/*%s*.bsp", argStr ), true, FS_SEARCH_GAMEDIRONLY | FS_SEARCH_SKIP_MOUNTED );
 
 	if( !mapList )
 	{
@@ -247,7 +243,7 @@ static void SV_Maps_f( void )
 		return;
 	}
 
-	nummaps = Cmd_ListMaps( mapList, NULL, 0 );
+	int nummaps = Cmd_ListMaps( mapList, NULL, 0, false );
 
 	Mem_Free( mapList );
 
@@ -264,6 +260,12 @@ Set background map (enable physics in menu)
 static void SV_MapBackground_f( void )
 {
 	char	mapname[MAX_QPATH];
+
+	if( Host_IsDedicated( ))
+	{
+		Con_Printf( S_ERROR "no background maps are allowed in dedicated mode" );
+		return;
+	}
 
 	if( Cmd_Argc() != 2 )
 	{
@@ -304,11 +306,11 @@ For development work
 static void SV_NextMap_f( void )
 {
 	char	nextmap[MAX_QPATH];
-	int	i, next;
-	search_t	*t;
+	// same filtering as the map list, con_mapfilter can be any float
+	int	search_flags = con_gamemaps.value ? FS_SEARCH_GAMEDIRONLY | FS_SEARCH_SKIP_MOUNTED : 0;
+	search_t	*t = FS_Search( "maps\\*.bsp", true, search_flags ); // only in gamedir
 
-	t = FS_Search( "maps\\*.bsp", true, con_gamemaps.value ); // only in gamedir
-	if( !t ) t = FS_Search( "maps/*.bsp", true, con_gamemaps.value ); // only in gamedir
+	if( !t ) t = FS_Search( "maps/*.bsp", true, search_flags ); // only in gamedir
 
 	if( !t )
 	{
@@ -316,7 +318,7 @@ static void SV_NextMap_f( void )
 		return;
 	}
 
-	for( i = 0; i < t->numfilenames; i++ )
+	for( int i = 0; i < t->numfilenames; i++ )
 	{
 		const char *ext = COM_FileExtension( t->filenames[i] );
 
@@ -327,7 +329,7 @@ static void SV_NextMap_f( void )
 		if( Q_stricmp( sv_hostmap.string, nextmap ))
 			continue;
 
-		next = ( i + 1 ) % t->numfilenames;
+		int	next = ( i + 1 ) % t->numfilenames;
 		COM_FileBase( t->filenames[next], nextmap, sizeof( nextmap ));
 		Cvar_DirectSet( &sv_hostmap, nextmap );
 
@@ -413,7 +415,7 @@ SV_QuickLoad_f
 */
 static void SV_QuickLoad_f( void )
 {
-	Cbuf_AddText( "echo Quick Loading...; wait; load quick" );
+	Cbuf_AddText( "echo Quick Loading...; wait; load quick\n" );
 }
 
 /*
@@ -451,7 +453,7 @@ SV_QuickSave_f
 */
 static void SV_QuickSave_f( void )
 {
-	Cbuf_AddText( "echo Quick Saving...; wait; save quick" );
+	Cbuf_AddText( "echo Quick Saving...; wait; save quick\n" );
 }
 
 /*
@@ -571,7 +573,6 @@ Kick a user off of the server
 static void SV_Kick_f( void )
 {
 	sv_client_t	*cl;
-	const char *param;
 
 	if( Cmd_Argc() < 2 )
 	{
@@ -579,7 +580,7 @@ static void SV_Kick_f( void )
 		return;
 	}
 
-	param = Cmd_Argv( 1 );
+	const char *param = Cmd_Argv( 1 );
 
 	if( *param == '#' && Q_isdigit( param + 1 ) )
 		cl = SV_ClientById( Q_atoi( param + 1 ) );
@@ -622,13 +623,282 @@ static void SV_EntPatch_f( void )
 
 /*
 ================
+SV_GetGameAppID
+
+maps the current game directory to an AppID,
+used by the status/stat version line
+================
+*/
+static int SV_GetGameAppID( void )
+{
+	static const struct
+	{
+		int appid;
+		const char *gamedir;
+	} map[] =
+	{
+		{ 10,  "cstrike" },
+		{ 20,  "tfc" },
+		{ 30,  "dod" },
+		{ 40,  "dmc" },
+		{ 50,  "gearbox" },
+		{ 60,  "ricochet" },
+		{ 70,  "valve" },
+		{ 80,  "czero" },
+		{ 100, "czeror" },
+		{ 130, "bshift" },
+		{ 150, "cstrike_beta" },
+	};
+	const char *gamedir = GI ? GI->gamefolder : "valve";
+
+	for( int i = 0; i < ARRAYSIZE( map ); i++ )
+	{
+		if( !Q_stricmp( map[i].gamedir, gamedir ))
+			return map[i].appid;
+	}
+
+	return 70;
+}
+
+/*
+================
+SV_StatusPrintServerInfo
+
+prints the status header
+================
+*/
+static void SV_StatusPrintServerInfo( qboolean withAppID )
+{
+	netadr_t ip4, ip6;
+	NET_GetLocalAddress( &ip4, &ip6 );
+
+	Con_Printf( "hostname:  %s\n", Cvar_VariableString( "hostname" ));
+
+	if( withAppID )
+		Con_Printf( "version :  %i/%s %d insecure (%i)\n",
+			PROTOCOL_VERSION, XASH_VERSION, Q_buildnum(), SV_GetGameAppID( ));
+	else
+		Con_Printf( "version :  %i/%s %d insecure\n",
+			PROTOCOL_VERSION, XASH_VERSION, Q_buildnum( ));
+
+	if( ip4.type == NA_IP )
+		Con_Printf( "tcp/ip  :  %s\n", NET_AdrToString( ip4 ));
+	if( ip6.type == NA_IP6 )
+		Con_Printf( "tcp/ipv6:  %s\n", NET_AdrToString( ip6 ));
+
+	Con_Printf( "map     :  %s at: %d x, %d y, %d z\n", sv.name, 0, 0, 0 );
+}
+
+/*
+================
+SV_StatusGetUniqueID
+
+returns the uniqueid column value, parsers expect a single token
+================
+*/
+static const char *SV_StatusGetUniqueID( const sv_client_t *cl )
+{
+	if( FBitSet( cl->flags, FCL_FAKECLIENT ))
+		return "BOT";
+
+	const char *uuid = Info_ValueForKey( cl->useragent, "uuid" );
+
+	return COM_StringEmpty( uuid ) ? "UNKNOWN" : uuid;
+}
+
+/*
+================
+SV_StatusGetPlaytime
+
+splits connection time into hours, minutes and seconds
+================
+*/
+static void SV_StatusGetPlaytime( const sv_client_t *cl, int *hours, int *minutes, int *seconds )
+{
+	*seconds = host.realtime - cl->netchan.connect_time;
+	*minutes = *seconds / 60;
+	*hours = 0;
+
+	if( *minutes )
+	{
+		*seconds %= 60;
+		*hours = *minutes / 60;
+		if( *hours )
+			*minutes %= 60;
+	}
+}
+
+/*
+================
+SV_StatusCanPrint
+
+common checks for status/stat/stats
+================
+*/
+static qboolean SV_StatusCanPrint( void )
+{
+#if !XASH_DEDICATED
+	if( !svs.clients && CL_Active( ))
+	{
+		Cmd_ForwardToServer();
+		return false;
+	}
+#endif // XASH_DEDICATED
+
+	if( !svs.clients || sv.background )
+	{
+		Con_Printf( "^3no server running.\n" );
+		return false;
+	}
+
+	return true;
+}
+
+/*
+================
 SV_Status_f
 ================
 */
 static void SV_Status_f( void )
 {
-	int		i;
+	if( !SV_StatusCanPrint( ))
+		return;
 
+	int players, bots;
+	SV_GetPlayerCount( &players, &bots );
+	SV_StatusPrintServerInfo( true );
+	Con_Printf( "players :  %i active (%i max)\n\n", players, svs.maxclients );
+	Con_Printf( "#      name userid uniqueid frag time ping loss adr\n" );
+
+	for( int i = 0; i < svs.maxclients; i++ )
+	{
+		const sv_client_t *cl = &svs.clients[i];
+
+		if( cl->state != cs_spawned || !cl->edict )
+			continue;
+
+		int hours, minutes, seconds;
+		SV_StatusGetPlaytime( cl, &hours, &minutes, &seconds );
+
+		string playtime;
+		if( hours )
+			Q_snprintf( playtime, sizeof( playtime ), "%2i:%02i:%02i", hours, minutes, seconds );
+		else
+			Q_snprintf( playtime, sizeof( playtime ), "%02i:%02i", minutes, seconds );
+
+		char line[512];
+		Q_snprintf( line, sizeof( line ), "#%2i %8s %i %s %3i %s %4i  %3i",
+			i + 1, va( "\"%s\"", cl->name ), cl->userid, SV_StatusGetUniqueID( cl ),
+			(int)cl->edict->v.frags, playtime, SV_CalcPing( cl ), (int)cl->packet_loss );
+
+		size_t len = Q_strlen( line );
+
+		if( cl->netchan.remote_address.type == NA_IP )
+		{
+			Q_snprintf( line + len, sizeof( line ) - len, " %s", NET_AdrToString( cl->netchan.remote_address ));
+			len = Q_strlen( line );
+		}
+
+		Q_snprintf( line + len, sizeof( line ) - len, "\n" );
+		Con_Printf( "%s", line );
+	}
+
+	Con_Printf( "%i users\n", players );
+}
+
+/*
+================
+SV_StatusFormatted_f
+
+tab-separated status variant, same data as status
+================
+*/
+static void SV_StatusFormatted_f( void )
+{
+	if( !SV_StatusCanPrint( ))
+		return;
+
+	int players, bots;
+	SV_GetPlayerCount( &players, &bots );
+	SV_StatusPrintServerInfo( false );
+	Con_Printf( "players :  %i active (%i max)\n\n", players, svs.maxclients );
+	Con_Printf( "%-2.2s\t%-9.9s\t%-7.7s\t%-20.20s\t%-4.4s\t%-8.8s\t%-4.4s\t%-4.4s\t%-21.21s\n",
+		"# ", "name", "userid   ", "uniqueid ", "frag", "time    ", "ping", "loss", "adr" );
+
+	for( int i = 0; i < svs.maxclients; i++ )
+	{
+		const sv_client_t *cl = &svs.clients[i];
+
+		if( cl->state != cs_spawned || !cl->edict )
+			continue;
+
+		int seconds = host.realtime - cl->netchan.connect_time;
+		int minutes = seconds / 60;
+		int hours = minutes / 60;
+
+		string playtime;
+		if( minutes && hours )
+			Q_snprintf( playtime, sizeof( playtime ), "%-2i:%02i:%02i", hours, minutes % 60, seconds % 60 );
+		else
+			Q_snprintf( playtime, sizeof( playtime ), "%02i:%02i", minutes, seconds % 60 );
+
+		Con_Printf( "%-2.2s\t%-9.9s\t%-7.7s\t%-20.20s\t%-4.4s\t%-8.8s\t%-4.4s\t%-4.4s\t%-21.21s\n",
+			va( "%-2i", i + 1 ), va( "\"%s\"", cl->name ), va( "%-7i", cl->userid ), SV_StatusGetUniqueID( cl ),
+			va( "%-4i", (int)cl->edict->v.frags ), playtime, va( "%-4i", SV_CalcPing( cl )),
+			va( "%-4i", (int)cl->packet_loss ), NET_AdrToString( cl->netchan.remote_address ));
+	}
+
+	Con_Printf( "%i users\n", players );
+}
+
+/*
+================
+SV_Stats_f
+
+print server statistics
+================
+*/
+static void SV_Stats_f( void )
+{
+	double avgIn = 0.0;
+	double avgOut = 0.0;
+	int players = 0;
+
+	if( svs.clients )
+	{
+		for( int i = 0; i < svs.maxclients; i++ )
+		{
+			const sv_client_t *cl = &svs.clients[i];
+
+			if( FBitSet( cl->flags, FCL_FAKECLIENT ) || cl->state < cs_connected )
+				continue;
+
+			players++;
+			avgIn += cl->netchan.flow[FLOW_INCOMING].avgkbytespersec;
+			avgOut += cl->netchan.flow[FLOW_OUTGOING].avgkbytespersec;
+		}
+	}
+
+	Con_Printf( "CPU   In    Out   Uptime  Users   FPS    Players\n" );
+	Con_Printf( "%5.2f %5.2f %5.2f %7i %5i %7.2f %7i\n",
+		100.0 * Sys_GetCPUUsage(),
+		avgIn, avgOut,
+		(int)host.realtime / 60,
+		SV_GetUserIDCount(),
+		host.frametime > 0.0 ? 1.0 / host.frametime : 0.0,
+		players );
+}
+
+/*
+================
+SV_Status2_f
+
+verbose server status, the Xash3D FWGS flavored one:
+client useragent, input devices and other per-player details
+================
+*/
+static void SV_Status2_f( void )
+{
 #if !XASH_DEDICATED
 	if( !svs.clients && CL_Active( ))
 	{
@@ -646,21 +916,14 @@ static void SV_Status_f( void )
 	Con_Printf( "map: %s\n", sv.name );
 	Con_Printf( "# score ping dev  lastmsg qport useragent\t\tname\t\taddress\n" );
 
-	for( i = 0; i < svs.maxclients; i++ )
+	for( int i = 0; i < svs.maxclients; i++ )
 	{
 		const sv_client_t *cl = &svs.clients[i];
-		int j = 0;
-		const char *s;
-		char devices[8];
-		string version;
-		string os;
-		string arch;
-		int buildnum;
-		int input_devices;
 
-		if( !cl->state )
+		if( !cl->state || !cl->edict )
 			continue;
 
+		const char *s;
 		if( cl->state == cs_connected )
 			s = "Connect ";
 		else if( cl->state == cs_spawning )
@@ -672,7 +935,9 @@ static void SV_Status_f( void )
 		else
 			s = va( "%8i", SV_CalcPing( cl ));
 
-		input_devices = Q_atoi( Info_ValueForKey( cl->useragent, "d" ));
+		int input_devices = Q_atoi( Info_ValueForKey( cl->useragent, "d" ));
+		int j = 0;
+		char devices[8];
 
 		if( FBitSet( input_devices, INPUT_DEVICE_MOUSE ))
 			devices[j++] = 'm';
@@ -691,16 +956,19 @@ static void SV_Status_f( void )
 		else
 			devices[j++] = 0;
 
+		string version;
+		string os;
+		string arch;
 		Q_strncpy( version, Info_ValueForKey( cl->useragent, "v" ), sizeof( version ));
 		Q_strncpy( os, Info_ValueForKey( cl->useragent, "o" ), sizeof( os ));
 		Q_strncpy( arch, Info_ValueForKey( cl->useragent, "a" ), sizeof( arch ));
-		buildnum = Q_atoi( Info_ValueForKey( cl->useragent, "b" ));
+		int buildnum = Q_atoi( Info_ValueForKey( cl->useragent, "b" ));
 
-		if( !COM_CheckStringEmpty( version ))
+		if( COM_StringEmpty( version ))
 			Q_strncpy( version, "n/a", sizeof( version ));
-		if( !COM_CheckStringEmpty( os ))
+		if( COM_StringEmpty( os ))
 			Q_strncpy( os, "n/a", sizeof( os ));
-		if( !COM_CheckStringEmpty( arch ))
+		if( COM_StringEmpty( arch ))
 			Q_strncpy( arch, "n/a", sizeof( arch ));
 
 		Con_Printf( "%2i %5i %4s %4s %.5f %5i %s (%s-%s %i)\t%8s\t%8s\n",
@@ -719,7 +987,6 @@ SV_ConSay_f
 */
 static void SV_ConSay_f( void )
 {
-	const char	*p;
 	char		text[MAX_SYSPATH];
 
 	if( Cmd_Argc() < 2 ) return;
@@ -730,7 +997,7 @@ static void SV_ConSay_f( void )
 		return;
 	}
 
-	p = Cmd_Args();
+	const char	*p = Cmd_Args();
 	Q_strncpy( text, *p == '"' ? p + 1 : p, sizeof( text ));
 
 	if( *p == '"' )
@@ -762,8 +1029,6 @@ Examine or change the serverinfo string
 */
 static void SV_ServerInfo_f( void )
 {
-	convar_t	*var;
-
 	if( Cmd_Argc() == 1 )
 	{
 		Con_Printf( "Server info settings:\n" );
@@ -785,7 +1050,7 @@ static void SV_ServerInfo_f( void )
 	}
 
 	// if this is a cvar, change it too
-	var = Cvar_FindVar( Cmd_Argv( 1 ));
+	convar_t	*var = Cvar_FindVar( Cmd_Argv( 1 ));
 	if( var )
 	{
 		freestring( var->string ); // free the old value string
@@ -916,15 +1181,13 @@ SV_EdictUsage_f
 */
 static void SV_EdictUsage_f( void )
 {
-	int	active;
-
 	if( sv.state != ss_active )
 	{
 		Con_Printf( "^3no server running.\n" );
 		return;
 	}
 
-	active = pfnNumberOfEntities();
+	int	active = pfnNumberOfEntities();
 	Con_Printf( "%5i edicts is used\n", active );
 	Con_Printf( "%5i edicts is free\n", GI->max_edicts - active );
 	Con_Printf( "%5i total\n", GI->max_edicts );
@@ -938,36 +1201,33 @@ SV_EntityInfo_f
 */
 static void SV_EntityInfo_f( void )
 {
-	edict_t	*ent;
-	int	i;
-
 	if( sv.state != ss_active )
 	{
 		Con_Printf( "^3no server running.\n" );
 		return;
 	}
 
-	for( i = 0; i < svgame.numEntities; i++ )
+	for( int i = 0; i < svgame.numEntities; i++ )
 	{
-		ent = EDICT_NUM( i );
+		edict_t	*ent = SV_EdictNum( i );
 		if( !SV_IsValidEdict( ent )) continue;
 
 		Con_Printf( "%5i origin: %.f %.f %.f", i, ent->v.origin[0], ent->v.origin[1], ent->v.origin[2] );
 
 		if( ent->v.classname )
-			Con_Printf( ", class: %s", STRING( ent->v.classname ));
+			Con_Printf( ", class: %s", SV_GetString( ent->v.classname ));
 
 		if( ent->v.globalname )
-			Con_Printf( ", global: %s", STRING( ent->v.globalname ));
+			Con_Printf( ", global: %s", SV_GetString( ent->v.globalname ));
 
 		if( ent->v.targetname )
-			Con_Printf( ", name: %s", STRING( ent->v.targetname ));
+			Con_Printf( ", name: %s", SV_GetString( ent->v.targetname ));
 
 		if( ent->v.target )
-			Con_Printf( ", target: %s", STRING( ent->v.target ));
+			Con_Printf( ", target: %s", SV_GetString( ent->v.target ));
 
 		if( ent->v.model )
-			Con_Printf( ", model: %s", STRING( ent->v.model ));
+			Con_Printf( ", model: %s", SV_GetString( ent->v.model ));
 
 		Con_Printf( "\n" );
 	}
@@ -1004,7 +1264,7 @@ static void SV_ListMessages_f( void )
 	Con_Printf( "num size name\n" );
 	for( i = 1; i < MAX_USER_MESSAGES; i++ )
 	{
-		if( !COM_CheckStringEmpty( svgame.msg[i].name ))
+		if( COM_StringEmpty( svgame.msg[i].name ))
 			break;
 
 		Con_Printf( "%3d\t%3d\t%s\n", svgame.msg[i].number, svgame.msg[i].size, svgame.msg[i].name );
@@ -1049,6 +1309,9 @@ void SV_InitOperatorCommands( void )
 	Cmd_AddCommand( "heartbeat", SV_Heartbeat_f, "send a heartbeat to the master server" );
 	Cmd_AddCommand( "kick", SV_Kick_f, "kick a player off the server by number or name" );
 	Cmd_AddCommand( "status", SV_Status_f, "print server status information" );
+	Cmd_AddCommand( "status2", SV_Status2_f, "print verbose server status information" );
+	Cmd_AddCommand( "stat", SV_StatusFormatted_f, "print server status information, tab-separated" );
+	Cmd_AddCommand( "stats", SV_Stats_f, "print server statistics" );
 	Cmd_AddCommand( "localinfo", SV_LocalInfo_f, "examine or change the localinfo string" );
 	Cmd_AddCommand( "serverinfo", SV_ServerInfo_f, "examine or change the serverinfo string" );
 	Cmd_AddCommand( "clientinfo", SV_ClientInfo_f, "print user infostring (player num required)" );
@@ -1089,6 +1352,9 @@ void SV_KillOperatorCommands( void )
 	Cmd_RemoveCommand( "heartbeat" );
 	Cmd_RemoveCommand( "kick" );
 	Cmd_RemoveCommand( "status" );
+	Cmd_RemoveCommand( "status2" );
+	Cmd_RemoveCommand( "stat" );
+	Cmd_RemoveCommand( "stats" );
 	Cmd_RemoveCommand( "localinfo" );
 	Cmd_RemoveCommand( "serverinfo" );
 	Cmd_RemoveCommand( "clientinfo" );

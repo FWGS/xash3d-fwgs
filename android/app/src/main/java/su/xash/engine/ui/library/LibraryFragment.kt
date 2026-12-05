@@ -35,47 +35,40 @@ class LibraryFragment : Fragment(), MenuProvider {
 
 	private val libraryViewModel: LibraryViewModel by activityViewModels()
 
-	private val startActivityForResult =
-		registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-			if (checkStoragePermissions()) {
-				libraryViewModel.reloadGames(requireContext())
-			}
-		}
-
 	private val requiredPermissions = arrayOf(
 		Manifest.permission.READ_EXTERNAL_STORAGE,
 		Manifest.permission.WRITE_EXTERNAL_STORAGE
 	)
 
+	// The outcome is picked up by onResume, which checks the permissions again.
 	private val requestPermissionLauncher = registerForActivityResult(
 		ActivityResultContracts.RequestMultiplePermissions()
-	) { permissions ->
-		val granted = permissions.entries.all { it.value }
-		if (granted) {
-			libraryViewModel.reloadGames(requireContext())
-		} else {
-			checkStoragePermissions()
-		}
-	}
+	) { }
 
 	private fun checkStoragePermissions(): Boolean {
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-			if (!Environment.isExternalStorageManager())
+			if (!Environment.isExternalStorageManager()) {
 				MaterialAlertDialogBuilder(requireContext()).apply {
 					setTitle(R.string.file_access_required)
 					setMessage(R.string.file_access_message)
-					setPositiveButton(android.R.string.ok) { _, _ ->
-						startActivityForResult.launch(
+					setPositiveButton(R.string.open_settings) { _, _ ->
+						startActivity(
 							Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).setData(
 								Uri.fromParts("package", BuildConfig.APPLICATION_ID, null)
 							)
 						)
 					}
+					setNeutralButton(R.string.done_check_permissions) { _, _ ->
+						if (checkStoragePermissions()) {
+							libraryViewModel.reloadGames()
+						}
+					}
 					setCancelable(false)
 					show()
 
 					return false
-				} else {
+				}
+			} else {
 				return true
 			}
 		} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -94,7 +87,7 @@ class LibraryFragment : Fragment(), MenuProvider {
 				MaterialAlertDialogBuilder(requireContext()).apply {
 					setTitle(R.string.external_storage_required)
 					setMessage(R.string.external_storage_message)
-					setPositiveButton(android.R.string.ok) { _, _ ->
+					setPositiveButton(R.string.open_settings) { _, _ ->
 						if (showRationale) {
 							requestPermissionLauncher.launch(permissionsNeeded)
 						} else {
@@ -104,6 +97,11 @@ class LibraryFragment : Fragment(), MenuProvider {
 										Uri.fromParts("package", requireContext().packageName, null)
 								}
 							startActivity(intent)
+						}
+					}
+					setNeutralButton(R.string.done_check_permissions) { _, _ ->
+						if (checkStoragePermissions()) {
+							libraryViewModel.reloadGames()
 						}
 					}
 					setCancelable(false)
@@ -133,7 +131,7 @@ class LibraryFragment : Fragment(), MenuProvider {
 	}
 
 	override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-		binding.swipeRefresh.setOnRefreshListener { libraryViewModel.reloadGames(requireContext()) }
+		binding.swipeRefresh.setOnRefreshListener { libraryViewModel.reloadGames() }
 
 		libraryViewModel.isReloading.observe(viewLifecycleOwner) {
 			binding.swipeRefresh.isRefreshing = it
@@ -141,10 +139,6 @@ class LibraryFragment : Fragment(), MenuProvider {
 
 		libraryViewModel.installedGames.observe(viewLifecycleOwner) {
 			(binding.gamesList.adapter as GameAdapter).submitList(it)
-		}
-
-		if (checkStoragePermissions()) {
-			libraryViewModel.reloadGames(requireContext())
 		}
 	}
 
@@ -170,8 +164,9 @@ class LibraryFragment : Fragment(), MenuProvider {
 	override fun onResume() {
 		super.onResume()
 
+		// Games could be added with a file manager
 		if (checkStoragePermissions()) {
-			libraryViewModel.reloadGames(requireContext())
+			libraryViewModel.reloadGames()
 		}
 	}
 }

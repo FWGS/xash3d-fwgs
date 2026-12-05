@@ -22,10 +22,22 @@ GNU General Public License for more details.
 // include it after because it breaks definitions in net_api.h wtf
 #include <SDL_syswm.h>
 
+#if XASH_PSVITA
+#include <vrtld.h>
+#endif // XASH_PSVITA
+
+// SDL got explicit always-on-top windows in 2.0.16; before that SetWindowFullscreen
+// raised a focused fullscreen window by itself, which is the behaviour being restored
+#if SDL_VERSION_ATLEAST( 2, 0, 16 )
+#define VID_SetWindowAlwaysOnTop( w, on ) SDL_SetWindowAlwaysOnTop( ( w ), ( on ))
+#else
+#define VID_SetWindowAlwaysOnTop( w, on )
+#endif
+
 static vidmode_t *vidmodes = NULL;
 static int num_vidmodes = 0;
 static void GL_SetupAttributes( void );
-struct
+static struct
 {
 	int prev_width, prev_height;
 } sdlState = { 640, 480 };
@@ -96,13 +108,12 @@ qboolean SW_CreateBuffer( int width, int height, uint *stride, uint *bpp, uint *
 
 			if( !SDL_LockTexture( sw.tex, NULL, &pixels, &pitch ))
 			{
-				int bits;
-				uint amask;
-
 				// lock successfull, release
 				SDL_UnlockTexture( sw.tex );
 
 				// enough for building blitter tables
+				int bits;
+				uint amask;
 				SDL_PixelFormatEnumToMasks( format, &bits, r, g, b, &amask );
 				*bpp = SDL_BYTESPERPIXEL( format );
 				*stride = pitch / *bpp;
@@ -190,11 +201,12 @@ void SW_UnlockBuffer( void )
 {
 	if( sw.renderer )
 	{
-		SDL_Rect src, dst;
-		src.x = src.y = 0;
-		src.w = sw.width;
-		src.h = sw.height;
-		dst = src;
+		SDL_Rect src =
+		{
+			.w = sw.width,
+			.h = sw.height,
+		};
+		SDL_Rect dst = src;
 		SDL_UnlockTexture(sw.tex);
 
 		SDL_SetTextureBlendMode(sw.tex, SDL_BLENDMODE_NONE);
@@ -210,11 +222,12 @@ void SW_UnlockBuffer( void )
 	// blit if blitting surface availiable
 	if( sw.surf )
 	{
-		SDL_Rect src, dst;
-		src.x = src.y = 0;
-		src.w = sw.width;
-		src.h = sw.height;
-		dst = src;
+		SDL_Rect src =
+		{
+			.w = sw.width,
+			.h = sw.height,
+		};
+		SDL_Rect dst = src;
 		SDL_UnlockSurface( sw.surf );
 		SDL_BlitSurface( sw.surf, &src, sw.win, &dst );
 		return;
@@ -243,29 +256,23 @@ vidmode_t *R_GetVideoMode( int num )
 
 static void R_InitVideoModes( void )
 {
-	char buf[MAX_VA_STRING];
-#if SDL_VERSION_ATLEAST( 2, 24, 0 )
-	SDL_Point point = { window_xpos.value, window_ypos.value };
-	int displayIndex = SDL_GetPointDisplayIndex( &point );
-#else
-	int displayIndex = 0;
-#endif
-	int i, modes;
+	int display_index = 0;
 
 	num_vidmodes = 0;
-	modes = SDL_GetNumDisplayModes( displayIndex );
+	int modes = SDL_GetNumDisplayModes( display_index );
 
 	if( !modes )
 		return;
 
 	vidmodes = Mem_Malloc( host.mempool, modes * sizeof( vidmode_t ) );
 
-	for( i = 0; i < modes; i++ )
+	char buf[MAX_VA_STRING];
+
+	for( int i = 0; i < modes; i++ )
 	{
-		int j;
 		SDL_DisplayMode mode;
 
-		if( SDL_GetDisplayMode( displayIndex, i, &mode ) < 0 )
+		if( SDL_GetDisplayMode( display_index, i, &mode ) < 0 )
 		{
 			Msg( "SDL_GetDisplayMode: %s\n", SDL_GetError() );
 			continue;
@@ -274,14 +281,13 @@ static void R_InitVideoModes( void )
 		if( mode.w < VID_MIN_WIDTH || mode.h < VID_MIN_HEIGHT )
 			continue;
 
+		int j;
 		for( j = 0; j < num_vidmodes; j++ )
 		{
-			if( mode.w == vidmodes[j].width &&
-				mode.h == vidmodes[j].height )
-			{
+			if( mode.w == vidmodes[j].width && mode.h == vidmodes[j].height )
 				break;
-			}
 		}
+
 		if( j != num_vidmodes )
 			continue;
 
@@ -297,12 +303,10 @@ static void R_InitVideoModes( void )
 
 static void R_FreeVideoModes( void )
 {
-	int i;
-
 	if( !vidmodes )
 		return;
 
-	for( i = 0; i < num_vidmodes; i++ )
+	for( int i = 0; i < num_vidmodes; i++ )
 		Mem_Free( (char*)vidmodes[i].desc );
 	Mem_Free( vidmodes );
 
@@ -310,66 +314,6 @@ static void R_FreeVideoModes( void )
 }
 
 #if XASH_WIN32
-typedef enum _XASH_DPI_AWARENESS
-{
-	XASH_DPI_UNAWARE = 0,
-	XASH_SYSTEM_DPI_AWARE = 1,
-	XASH_PER_MONITOR_DPI_AWARE = 2
-} XASH_DPI_AWARENESS;
-
-static void WIN_SetDPIAwareness( void )
-{
-	HMODULE hModule;
-	HRESULT ( __stdcall *pSetProcessDpiAwareness )( XASH_DPI_AWARENESS );
-	BOOL ( __stdcall *pSetProcessDPIAware )( void );
-	BOOL bSuccess = FALSE;
-
-	if( ( hModule = LoadLibraryW( L"shcore.dll" ) ) )
-	{
-		if( ( pSetProcessDpiAwareness = (void*)GetProcAddress( hModule, "SetProcessDpiAwareness" ) ) )
-		{
-			// I hope SDL don't handle WM_DPICHANGED message
-			HRESULT hResult = pSetProcessDpiAwareness( XASH_SYSTEM_DPI_AWARE );
-
-			if( hResult == S_OK )
-			{
-				Con_Reportf( "%s: Success\n", __func__ );
-				bSuccess = TRUE;
-			}
-			else if( hResult == E_INVALIDARG ) Con_Reportf( "%s: Invalid argument\n", __func__ );
-			else if( hResult == E_ACCESSDENIED ) Con_Reportf( "%s: Access Denied\n", __func__ );
-		}
-		else Con_Reportf( "%s: Can't get SetProcessDpiAwareness\n", __func__ );
-		FreeLibrary( hModule );
-	}
-	else Con_Reportf( "%s: Can't load shcore.dll\n", __func__ );
-
-
-	if( !bSuccess )
-	{
-		Con_Reportf( "%s: Trying SetProcessDPIAware...\n", __func__ );
-
-		if( ( hModule = LoadLibraryW( L"user32.dll" ) ) )
-		{
-			if( ( pSetProcessDPIAware = ( void* )GetProcAddress( hModule, "SetProcessDPIAware" ) ) )
-			{
-				// I hope SDL don't handle WM_DPICHANGED message
-				BOOL hResult = pSetProcessDPIAware();
-
-				if( hResult )
-				{
-					Con_Reportf( "%s: Success\n", __func__ );
-					bSuccess = TRUE;
-				}
-				else Con_Reportf( "%s: fail\n", __func__ );
-			}
-			else Con_Reportf( "%s: Can't get SetProcessDPIAware\n", __func__ );
-			FreeLibrary( hModule );
-		}
-		else Con_Reportf( "%s: Can't load user32.dll\n", __func__ );
-	}
-}
-
 static qboolean WIN_SetWindowIcon( HICON ico )
 {
 	SDL_SysWMinfo wminfo;
@@ -383,7 +327,7 @@ static qboolean WIN_SetWindowIcon( HICON ico )
 		return true;
 	}
 
-	Con_Reportf( S_ERROR "%s: %s", __func__, SDL_GetError( ));
+	Con_Reportf( S_ERROR "%s: %s\n", __func__, SDL_GetError( ));
 	return false;
 }
 #endif
@@ -397,32 +341,11 @@ GL_GetProcAddress
 void *GL_GetProcAddress( const char *name )
 {
 	void *func = SDL_GL_GetProcAddress( name );
-#if !SDL_VERSION_ATLEAST( 2, 0, 6 ) && XASH_POSIX
-	if( !func && Sys_CheckParm( "-egl" ))
-	{
-		/*
-		 * SDL2 has broken SDL_GL_GetProcAddress until this commit if using egl:
-		 * https://github.com/libsdl-org/SDL/commit/466ba57d42d244e80357e9ad3011c50af30ed225
-		 * so call eglGetProcAddress directly
-		 * */
-		static void *(*peglGetProcAddress)( const char * );
-		if( !peglGetProcAddress )
-		{
-			void *lib = dlopen( "libEGL.so", RTLD_NOW );
-			if( lib )
-				*(void**)&peglGetProcAddress = dlsym( lib, "eglGetProcAddress" );
-		}
-		if( peglGetProcAddress )
-			func = peglGetProcAddress( name );
-	}
-#endif
 
 #if XASH_PSVITA
 	// try to find in main module
 	if( !func )
-	{
-		func = dlsym( NULL, name );
-	}
+		func = vrtld_dlsym( NULL, name );
 #endif
 
 	if( !func )
@@ -456,148 +379,111 @@ GL_DeleteContext
 always return false
 =================
 */
-qboolean GL_DeleteContext( void )
+static qboolean GL_DeleteContext( void )
 {
 	if( glw_state.context )
 	{
-		SDL_GL_DeleteContext(glw_state.context);
+		SDL_GL_DeleteContext( glw_state.context );
 		glw_state.context = NULL;
 	}
 	return false;
 }
 
-/*
-=================
-GL_CreateContext
-=================
-*/
-static qboolean GL_CreateContext( void )
+static void VID_GetWindowSizeInPixels( SDL_Window *window, SDL_Renderer *renderer, int *w, int *h )
 {
-	if( ( glw_state.context = SDL_GL_CreateContext( host.hWnd ) ) == NULL)
-	{
-		Con_Reportf( S_ERROR "%s: %s\n", __func__, SDL_GetError( ));
-		return GL_DeleteContext();
-	}
-	return true;
+#if SDL_VERSION_ATLEAST( 2, 26, 0 )
+	SDL_GetWindowSizeInPixels( window, w, h );
+#else
+	if( glw_state.software )
+		SDL_GetRendererOutputSize( renderer, w, h );
+	else
+		SDL_GL_GetDrawableSize( window, w, h );
+#endif
 }
 
-/*
-=================
-GL_UpdateContext
-=================
-*/
-static qboolean GL_UpdateContext( void )
+void VID_SaveWindowSize( int width, int height )
 {
-	if( SDL_GL_MakeCurrent( host.hWnd, glw_state.context ) < 0 )
-	{
-		Con_Reportf( S_ERROR "%s: %s\n", __func__, SDL_GetError( ));
-		return GL_DeleteContext();
-	}
-	return true;
-}
-
-void VID_SaveWindowSize( int width, int height, qboolean maximized )
-{
+	qboolean maximized = FBitSet( SDL_GetWindowFlags( host.hWnd ), SDL_WINDOW_MAXIMIZED );
 	int render_w = width, render_h = height;
 
-	if( !glw_state.software )
-		SDL_GL_GetDrawableSize( host.hWnd, &render_w, &render_h );
-	else
-		SDL_RenderSetLogicalSize( sw.renderer, width, height );
-
+	VID_GetWindowSizeInPixels( host.hWnd, sw.renderer, &render_w, &render_h );
+#if XASH_SAILFISH
+	Sailfish_KeepWindowSize( &width, &height, &render_w, &render_h );
+#endif
 	VID_SetDisplayTransform( &render_w, &render_h );
 	R_SaveVideoMode( width, height, render_w, render_h, maximized );
 }
 
-static qboolean VID_SetScreenResolution( int width, int height, window_mode_t window_mode )
+static qboolean VID_GuessFullscreenMode( int display_index, const SDL_DisplayMode *want, SDL_DisplayMode *got )
 {
-	SDL_DisplayMode got;
-	Uint32 wndFlags = 0;
-
-	if( vid_highdpi.value )
-		SetBits( wndFlags, SDL_WINDOW_ALLOW_HIGHDPI );
-
-	SDL_SetWindowBordered( host.hWnd, SDL_FALSE );
-
-	if( window_mode == WINDOW_MODE_BORDERLESS )
+	if( SDL_GetClosestDisplayMode( display_index, want, got ) == NULL )
 	{
-		if( SDL_GetDesktopDisplayMode( 0, &got ) < 0 )
+		Con_Printf( S_ERROR "%s: SDL_GetClosestDisplayMode: %s\n", __func__, SDL_GetError( ));
+
+		// fall back to native mode
+		if( SDL_GetDesktopDisplayMode( display_index, got ) < 0 )
 		{
-			Con_Printf( S_ERROR "%s: SDL_GetDesktopDisplayMode: %s", __func__, SDL_GetError( ));
+			Con_Printf( S_ERROR "%s: SDL_GetDesktopDisplayMode: %s\n", __func__, SDL_GetError( ));
+
 			return false;
 		}
 
-		if( SDL_SetWindowFullscreen( host.hWnd, SDL_WINDOW_FULLSCREEN_DESKTOP ) < 0 )
-		{
-			Con_Printf( S_ERROR "%s: SDL_SetWindowFullscreen (borderless): %s", __func__, SDL_GetError( ));
-			return false;
-		}
+		if( got->w != want->w || got->h != want->h )
+			Con_Reportf( S_NOTE "Got desktop display mode: %ix%i@%i\n", got->w, got->h, got->refresh_rate );
 	}
-	else if( window_mode == WINDOW_MODE_FULLSCREEN )
+	else
 	{
-		SDL_DisplayMode want = { 0 };
-		want.w = width;
-		want.h = height;
-
-		if( SDL_GetClosestDisplayMode( 0, &want, &got ) == NULL )
-		{
-			Con_Printf( S_ERROR "%s: SDL_GetClosestDisplayMode: %s", __func__, SDL_GetError( ));
-			return false;
-		}
-
-		if( got.w != want.w || got.h != want.h )
-			Con_Reportf( S_NOTE "Got closest display mode: %ix%i@%i\n", got.w, got.h, got.refresh_rate );
-
-		if( SDL_SetWindowDisplayMode( host.hWnd, &got ) < 0 )
-		{
-			Con_Printf( S_ERROR "%s: SDL_SetWindowDisplayMode: %s", __func__, SDL_GetError( ));
-			return false;
-		}
-
-		if( SDL_SetWindowFullscreen( host.hWnd, SDL_WINDOW_FULLSCREEN ) < 0 )
-		{
-			Con_Printf( S_ERROR "%s: SDL_SetWindowFullscreen (fullscreen): %s", __func__, SDL_GetError( ));
-			return false;
-		}
+		if( got->w != want->w || got->h != want->h )
+			Con_Reportf( S_NOTE "Got closest display mode: %ix%i@%i\n", got->w, got->h, got->refresh_rate );
 	}
 
-	SDL_SetWindowSize( host.hWnd, got.w, got.h );
-	VID_SaveWindowSize( got.w, got.h, true );
 	return true;
 }
 
-void VID_RestoreScreenResolution( void )
+static int VID_GetDisplayIndex( const char *caller, SDL_Window *window )
 {
-	// on mobile platform fullscreen is designed to be always on
-	// and code below minimizes our window if we're in full screen
-	// don't do that on mobile devices
-#if !XASH_MOBILE_PLATFORM
-	switch((window_mode_t)vid_fullscreen.value )
+	if( !window )
+		return 0;
+
+	int display_index = SDL_GetWindowDisplayIndex( window );
+
+	if( display_index < 0 )
 	{
-	case WINDOW_MODE_WINDOWED:
-		// TODO: this line is from very old SDL video backend
-		// figure out why we need it, because in windowed mode we
-		// always have borders
-		SDL_SetWindowBordered( host.hWnd, SDL_TRUE );
-		break;
-	case WINDOW_MODE_BORDERLESS:
-		// in borderless fullscreen we don't change screen resolution, so no-op
-		break;
-	case WINDOW_MODE_FULLSCREEN:
-		// TODO: we might want to not minimize window if current desktop mode
-		// and window mode are the same
-		SDL_MinimizeWindow( host.hWnd );
-		SDL_SetWindowFullscreen( host.hWnd, 0 );
-		break;
+		Con_Printf( S_ERROR "%s: SDL_GetWindowDisplayIndex: %s\n", caller, SDL_GetError());
+		display_index = 0;
 	}
-#endif // !XASH_MOBILE_PLATFORM
+
+	return display_index;
 }
+
 
 static void VID_SetWindowIcon( SDL_Window *hWnd )
 {
-	rgbdata_t *icon = NULL;
 	char iconpath[MAX_STRING];
-#if XASH_WIN32 // ICO support only for Win32
+
+	Q_strncpy( iconpath, GI->iconpath, sizeof( iconpath ));
+	COM_ReplaceExtension( iconpath, ".tga", sizeof( iconpath ));
+
+	rgbdata_t *icon = FS_LoadImage( iconpath, NULL, 0 );
+
+	if( icon )
+	{
+		SDL_Surface *surface = SDL_CreateRGBSurfaceFrom( icon->buffer,
+			icon->width, icon->height, 32, 4 * icon->width,
+			0x000000ff, 0x0000ff00, 0x00ff0000, 0xff000000 );
+
+		FS_FreeImage( icon );
+
+		if( surface )
+		{
+			SDL_SetWindowIcon( hWnd, surface );
+			SDL_FreeSurface( surface );
+			return;
+		}
+	}
+
+	// ICO support only for Win32
+#if XASH_WIN32
 	const char *disk_iconpath = FS_GetDiskPath( GI->iconpath, true );
 
 	if( disk_iconpath )
@@ -618,78 +504,186 @@ static void VID_SetWindowIcon( SDL_Window *hWnd )
 				return;
 		}
 	}
-#endif // XASH_WIN32
 
-	Q_strncpy( iconpath, GI->iconpath, sizeof( iconpath ));
-	COM_ReplaceExtension( iconpath, ".tga", sizeof( iconpath ));
-	icon = FS_LoadImage( iconpath, NULL, 0 );
-
-	if( icon )
-	{
-		SDL_Surface *surface = SDL_CreateRGBSurfaceFrom( icon->buffer,
-			icon->width, icon->height, 32, 4 * icon->width,
-			0x000000ff, 0x0000ff00, 0x00ff0000, 0xff000000 );
-
-		FS_FreeImage( icon );
-
-		if( surface )
-		{
-			SDL_SetWindowIcon( host.hWnd, surface );
-			SDL_FreeSurface( surface );
-			return;
-		}
-	}
-
-#if XASH_WIN32 // ICO support only for Win32
 	WIN_SetWindowIcon( LoadIcon( GetModuleHandle( NULL ), MAKEINTRESOURCE( 101 )));
 #endif
 }
 
-static qboolean VID_CreateWindowWithSafeGL( const char *wndname, int xpos, int ypos, int w, int h, uint32_t flags )
+static qboolean VID_GetDisplayBounds( int display_index, SDL_Window *hWnd, SDL_Rect *rect )
 {
-	while( glw_state.safe >= SAFE_NO && glw_state.safe < SAFE_LAST )
+	if( SDL_GetDisplayUsableBounds( display_index, rect ) != 0 )
 	{
-		host.hWnd = SDL_CreateWindow( wndname, xpos, ypos, w, h, flags );
-
-		// we have window, exit loop
-		if( host.hWnd )
-			break;
-
-		Con_Reportf( S_ERROR "%s: couldn't create '%s' with safegl level %d: %s\n", __func__, wndname, glw_state.safe, SDL_GetError());
-
-		glw_state.safe++;
-
-		if( !gl_msaa_samples.value && glw_state.safe == SAFE_NOMSAA )
-			glw_state.safe++; // no need to skip msaa, if we already disabled it
-
-		GL_SetupAttributes(); // re-choose attributes
-
-		// try again create window
+		memset( rect, 0, sizeof( *rect ));
+		return false;
 	}
 
-	// window creation has failed...
-	if( glw_state.safe >= SAFE_LAST )
-		return false;
+	wrect_t wrc = { 0 };
+	if( hWnd )
+	{
+		SDL_GetWindowBordersSize( hWnd, &wrc.top, &wrc.left, &wrc.bottom, &wrc.right );
+	}
+	else
+	{
+#if XASH_WIN32
+		wrc.left = GetSystemMetrics( SM_CYSIZEFRAME );
+		wrc.right = wrc.bottom = wrc.left;
+		wrc.top = GetSystemMetrics( SM_CYSMCAPTION ) + wrc.left;
+#endif // XASH_WIN32
+	}
+
+	rect->x += wrc.left + wrc.right;
+	rect->y += wrc.top + wrc.bottom;
+	rect->w -= ( wrc.left + wrc.right ) * 2;
+	rect->h -= ( wrc.top + wrc.bottom ) * 2;
 
 	return true;
 }
 
-static qboolean RectFitsInDisplay( const SDL_Rect *rect, const SDL_Rect *display )
+static rserr_t VID_SetScreenResolution( int width, int height, window_mode_t window_mode, window_mode_t prev_window_mode )
 {
-	return rect->x >= display->x
-		&& rect->y >= display->y
-		&& rect->x + rect->w <= display->x + display->w
-		&& rect->y + rect->h <= display->y + display->h;
-}	
-// Function to check if the rectangle fits in any display
-static qboolean RectFitsInAnyDisplay( const SDL_Rect *rect, const SDL_Rect *display_rects, int num_displays )
-{
-	for( int i = 0; i < num_displays; i++ )
+	const int display_index = VID_GetDisplayIndex( __func__, host.hWnd );
+	int out_width, out_height;
+
+	// needed: leaving and re-entering fullscreen passes the window through a
+	// normal windowed state for a moment, and a decorated frame makes the title
+	// bar flash around the game when it is restored from minimize, so the frame
+	// is kept off in both fullscreen modes
+	if( window_mode != WINDOW_MODE_WINDOWED )
+		SDL_SetWindowBordered( host.hWnd, SDL_FALSE );
+
+	switch( window_mode )
 	{
-		if( RectFitsInDisplay( rect, &display_rects[i] ))
-			return true; // Rectangle fits in this display
+	case WINDOW_MODE_BORDERLESS:
+	{
+		if( SDL_SetWindowFullscreen( host.hWnd, SDL_WINDOW_FULLSCREEN_DESKTOP ) < 0 )
+		{
+			Con_Printf( S_ERROR "%s: SDL_SetWindowFullscreen (borderless): %s\n", __func__, SDL_GetError( ));
+
+			// there is no "invalid mode" for borderless fullscreen as there is
+			// no video mode change to begin with
+			return rserr_invalid_fullscreen;
+		}
+
+		// borderless never was always-on-top
+		VID_SetWindowAlwaysOnTop( host.hWnd, SDL_FALSE );
+		break;
 	}
-	return false; // Rectangle does not fit in any display
+	case WINDOW_MODE_FULLSCREEN:
+	{
+		const SDL_DisplayMode want = { .w = width, .h = height };
+		SDL_DisplayMode got;
+
+		// return "invalid mode" if we are switching between video modes in fullscreen mode
+		// or "invalid fullscreen" if we are switching from windowed to fullscreen
+		const rserr_t appropriate_err = prev_window_mode == WINDOW_MODE_WINDOWED ? rserr_invalid_fullscreen : rserr_invalid_mode;
+
+		if( !VID_GuessFullscreenMode( display_index, &want, &got ))
+			return appropriate_err;
+
+		if( SDL_SetWindowDisplayMode( host.hWnd, &got ) < 0 )
+		{
+			Con_Printf( S_ERROR "%s: SDL_SetWindowDisplayMode: %s\n", __func__, SDL_GetError( ));
+			return appropriate_err;
+		}
+
+		if( SDL_SetWindowFullscreen( host.hWnd, SDL_WINDOW_FULLSCREEN ) < 0 )
+		{
+			Con_Printf( S_ERROR "%s: SDL_SetWindowFullscreen (fullscreen): %s\n", __func__, SDL_GetError( ));
+			return appropriate_err;
+		}
+
+		// SDL 2.0.20's WIN_SetWindowFullscreen itself raised a focused exclusive
+		// fullscreen window to HWND_TOPMOST; SDL 2.32 does that only for
+		// SDL_WINDOW_ALWAYS_ON_TOP, so a window restored from minimize may stay
+		// composited underneath another top-level window. Native dialogs are
+		// owned windows and always stay above their owner regardless
+		VID_SetWindowAlwaysOnTop( host.hWnd, SDL_TRUE );
+
+		// SDL_SetWindowDisplayMode is broken in SDL2, it changes the display mode but doesn't change window size
+		SDL_SetWindowSize( host.hWnd, got.w, got.h );
+
+		break;
+	}
+	case WINDOW_MODE_WINDOWED:
+		if( SDL_SetWindowFullscreen( host.hWnd, 0 ) < 0 )
+		{
+			Con_Printf( S_ERROR "%s: SDL_SetWindowFullscreen (windowed): %s\n", __func__, SDL_GetError( ));
+
+			// TODO: appropriate error type when going back from fullscreen to windowed?
+			return rserr_unknown;
+		}
+
+		VID_SetWindowAlwaysOnTop( host.hWnd, SDL_FALSE );
+		SDL_SetWindowResizable( host.hWnd, SDL_TRUE );
+		SDL_SetWindowBordered( host.hWnd, SDL_TRUE );
+
+		if( !FBitSet( SDL_GetWindowFlags( host.hWnd ), SDL_WINDOW_MAXIMIZED ))
+		{
+			SDL_DisplayMode dm;
+			qboolean center_window = false;
+
+			if( SDL_GetDesktopDisplayMode( display_index, &dm ) >= 0 && width >= dm.w && height >= dm.h )
+			{
+				SDL_SetWindowSize( host.hWnd, dm.w, dm.h );
+				// Con_Printf( "%s: activating fake fullscreen mode\n", __func__ );
+				center_window = true;
+			}
+			else
+			{
+				SDL_SetWindowSize( host.hWnd, width, height );
+
+				SDL_Rect r;
+				if( VID_GetDisplayBounds( display_index, host.hWnd, &r ) >= 0 )
+				{
+					int x, y;
+					SDL_GetWindowPosition( host.hWnd, &x, &y );
+
+					if( x <= r.x || y <= r.y )
+						center_window = true;
+				}
+			}
+
+			if( center_window )
+				SDL_SetWindowPosition( host.hWnd, SDL_WINDOWPOS_CENTERED_DISPLAY( display_index ), SDL_WINDOWPOS_CENTERED_DISPLAY( display_index ));
+		}
+
+		break;
+	}
+
+	SDL_GetWindowSize( host.hWnd, &out_width, &out_height );
+
+	Con_Reportf( "%s: Setting video mode to %dx%d %s\n", __func__, out_width, out_height,
+		window_mode == WINDOW_MODE_BORDERLESS ? "borderless" :
+		window_mode == WINDOW_MODE_FULLSCREEN ? "fullscreen" : "windowed" );
+
+	VID_SaveWindowSize( out_width, out_height );
+
+	// set icon that could've been lost after changing modes
+	VID_SetWindowIcon( host.hWnd );
+
+	return rserr_ok;
+}
+
+void VID_RestoreScreenResolution( window_mode_t window_mode )
+{
+	// on mobile platform fullscreen is designed to be always on
+	// and code below minimizes our window if we're in full screen
+	// don't do that on mobile devices
+#if !XASH_MOBILE_PLATFORM
+	switch( window_mode )
+	{
+	case WINDOW_MODE_FULLSCREEN:
+		// TODO: we might want to not minimize window if current desktop mode
+		// and window mode are the same
+		SDL_MinimizeWindow( host.hWnd );
+		SDL_SetWindowFullscreen( host.hWnd, 0 );
+
+		// always-on-top belongs to the fullscreen window; a window that is about
+		// to sit in the desktop must not cover dialogs or other applications
+		VID_SetWindowAlwaysOnTop( host.hWnd, SDL_FALSE );
+		break;
+	}
+#endif // !XASH_MOBILE_PLATFORM
 }
 
 /*
@@ -697,137 +691,115 @@ static qboolean RectFitsInAnyDisplay( const SDL_Rect *rect, const SDL_Rect *disp
 VID_CreateWindow
 =================
 */
-qboolean VID_CreateWindow( int width, int height, window_mode_t window_mode )
+static rserr_t VID_CreateWindow( const int input_width, const int input_height, window_mode_t window_mode )
 {
-	string wndname;
-	qboolean maximized = vid_maximized.value != 0.0f;
-	Uint32 wndFlags = SDL_WINDOW_SHOWN | SDL_WINDOW_MOUSE_FOCUS;
-	int xpos, ypos;
-	int num_displays = SDL_GetNumVideoDisplays();
-	SDL_Rect rect = { window_xpos.value, window_ypos.value, width, height };
+	rserr_t err;
+	Uint32 flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE;
+	SDL_Rect rect = { SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, input_width, input_height };
 
-	Q_strncpy( wndname, GI->title, sizeof( wndname ));
+	// TODO: disabled for Windows for now
+#if !XASH_WIN32
+	SetBits( flags, SDL_WINDOW_ALLOW_HIGHDPI );
+#endif // !XASH_WIN32
 
-	if( vid_highdpi.value )
-		SetBits( wndFlags, SDL_WINDOW_ALLOW_HIGHDPI );
 	if( !glw_state.software )
-		SetBits( wndFlags, SDL_WINDOW_OPENGL );
+		SetBits( flags, SDL_WINDOW_OPENGL );
 
-	if( window_mode == WINDOW_MODE_WINDOWED )
+	if( vid_maximized.value )
+		SetBits( flags, SDL_WINDOW_MAXIMIZED );
+
+	// by default we create window in windowed mode because we don't know
+	// if window creation failed because of invalid video mode or any other reason
+	host.hWnd = SDL_CreateWindow( GI->title, rect.x, rect.y, rect.w, rect.h, flags );
+
+	if( !host.hWnd )
 	{
-		SDL_Rect *display_rects = ( SDL_Rect * )malloc( num_displays * sizeof( SDL_Rect ));
-
-		SetBits( wndFlags, SDL_WINDOW_RESIZABLE );
-		if( maximized )
-			SetBits( wndFlags, SDL_WINDOW_MAXIMIZED );
-
-		if( !display_rects )
-		{
-			Con_Printf( S_ERROR "Failed to allocate memory for display rects!\n" );
-			xpos = SDL_WINDOWPOS_UNDEFINED;
-			ypos = SDL_WINDOWPOS_UNDEFINED;
-		}
-		else
-		{
-			for( int i = 0; i < num_displays; i++ )
-			{
-				if( SDL_GetDisplayBounds( i, &display_rects[i] ) != 0 )
-				{
-					Con_Printf( S_ERROR "Failed to get bounds for display %d! SDL_Error: %s\n", i, SDL_GetError());
-					display_rects[i] = ( SDL_Rect ){ 0, 0, 0, 0 };
-				}
-			}
-			// Check if the rectangle fits in any display
-			if( !RectFitsInAnyDisplay( &rect, display_rects, num_displays ))
-			{
-				// Rectangle doesn't fit in any display, center it
-				xpos = SDL_WINDOWPOS_CENTERED;
-				ypos = SDL_WINDOWPOS_CENTERED;
-				Con_Printf( S_ERROR "Rectangle does not fit in any display. Centering window.\n" );
-			}
-			else
-			{
-				xpos = rect.x;
-				ypos = rect.y;
-			}
-		}
-		free( display_rects );
-	}
-	else
-	{
-		if( window_mode == WINDOW_MODE_FULLSCREEN )
-			// need input grab only in true fullscreen mode
-			SetBits( wndFlags, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_INPUT_GRABBED );
-		else
-			SetBits( wndFlags, SDL_WINDOW_FULLSCREEN_DESKTOP );
-		SetBits( wndFlags, SDL_WINDOW_BORDERLESS );
-		if ( window_xpos.value < 0 || window_ypos.value < 0 )
-		{
-			xpos = SDL_WINDOWPOS_UNDEFINED;
-			ypos = SDL_WINDOWPOS_UNDEFINED;
-		}
-		else
-		{
-			xpos = window_xpos.value;
-			ypos = window_ypos.value;
-		}
+		err = glw_state.software ? rserr_unknown : rserr_invalid_context;
+		goto cleanup;
 	}
 
-	if( !VID_CreateWindowWithSafeGL( wndname, xpos, ypos, width, height, wndFlags ))
-		return false;
-
-	// update window size if it was maximized, just in case
-	if( FBitSet( SDL_GetWindowFlags( host.hWnd ), SDL_WINDOW_MAXIMIZED|SDL_WINDOW_FULLSCREEN_DESKTOP ) != 0 )
-		SDL_GetWindowSize( host.hWnd, &width, &height );
+	SDL_SetWindowMinimumSize( host.hWnd, VID_MIN_WIDTH, VID_MIN_HEIGHT );
 
 	if( window_mode != WINDOW_MODE_WINDOWED )
 	{
-		if( !VID_SetScreenResolution( width, height, window_mode ))
-			return false;
+		err = VID_SetScreenResolution( input_width, input_height, window_mode, WINDOW_MODE_WINDOWED );
+		if( err != rserr_ok )
+			goto cleanup;
 	}
-	else VID_RestoreScreenResolution();
 
 	VID_SetWindowIcon( host.hWnd );
 	SDL_ShowWindow( host.hWnd );
+	SDL_RaiseWindow( host.hWnd );
 
 	if( glw_state.software )
 	{
-		int sdl_renderer = -2;
 		char cmd[64];
 
 		if( Sys_GetParmFromCmdLine( "-sdl_renderer", cmd ))
-			sdl_renderer = Q_atoi( cmd );
-
-		if( sdl_renderer >= -1 )
 		{
+			int sdl_renderer = Q_max( -1, Q_atoi( cmd ));
+
 			sw.renderer = SDL_CreateRenderer( host.hWnd, sdl_renderer, 0 );
+
 			if( !sw.renderer )
-				Con_Printf( S_ERROR "failed to create SDL renderer: %s\n", SDL_GetError() );
-			else
 			{
-				SDL_RendererInfo info;
-				SDL_GetRendererInfo( sw.renderer, &info );
-				Con_Printf( "SDL_Renderer %s initialized\n", info.name );
+				Con_Printf( S_ERROR "%s: SDL_CreateRenderer: %s\n", __func__, SDL_GetError( ));
+				err = rserr_unknown;
+				goto cleanup;
 			}
+
+			SDL_RendererInfo info;
+			SDL_GetRendererInfo( sw.renderer, &info );
+			Con_Printf( "SDL_Renderer %s initialized\n", info.name );
 		}
 	}
 	else
 	{
-		while( !GL_CreateContext( ))
+		glw_state.context = SDL_GL_CreateContext( host.hWnd );
+
+		if( !glw_state.context )
 		{
-			glw_state.safe++;
-			if( glw_state.safe > SAFE_DONTCARE )
-				return false;
-			GL_SetupAttributes(); // re-choose attributes
+			Con_Printf( S_ERROR "%s: SDL_GL_CreateContext: %s\n", __func__, SDL_GetError());
+			err = rserr_invalid_context;
+			goto cleanup;
 		}
 
-		if( !GL_UpdateContext( ))
-			return false;
+		if( SDL_GL_MakeCurrent( host.hWnd, glw_state.context ) < 0 )
+		{
+			Con_Printf( S_ERROR "%s: SDL_GL_MakeCurrent: %s\n", __func__, SDL_GetError( ));
+			err = rserr_invalid_context;
+			goto cleanup;
+		}
 	}
 
-	VID_SaveWindowSize( width, height, maximized );
+	// update window size if it was resized
+	SDL_GetWindowSize( host.hWnd, &rect.w, &rect.h );
+	VID_SaveWindowSize( rect.w, rect.h );
 
-	return true;
+	VID_Info_f();
+
+	return rserr_ok;
+
+cleanup:
+	if( glw_state.context )
+	{
+		SDL_GL_DeleteContext( glw_state.context );
+		glw_state.context = NULL;
+	}
+
+	if( sw.renderer )
+	{
+		SDL_DestroyRenderer( sw.renderer );
+		sw.renderer = NULL;
+	}
+
+	if( host.hWnd )
+	{
+		SDL_DestroyWindow( host.hWnd );
+		host.hWnd = NULL;
+	}
+
+	return err;
 }
 
 /*
@@ -835,21 +807,17 @@ qboolean VID_CreateWindow( int width, int height, window_mode_t window_mode )
 VID_DestroyWindow
 =================
 */
-void VID_DestroyWindow( void )
+static void VID_DestroyWindow( void )
 {
 	GL_DeleteContext();
 
-	VID_RestoreScreenResolution();
-	if( host.hWnd )
-	{
-		SDL_DestroyWindow ( host.hWnd );
-		host.hWnd = NULL;
-	}
+	VID_RestoreScreenResolution( (window_mode_t)vid_fullscreen.value );
 
-	if( refState.fullScreen )
-	{
-		refState.fullScreen = false;
-	}
+	if( host.hWnd )
+		SDL_DestroyWindow( host.hWnd );
+
+	host.hWnd = NULL;
+	refState.window_mode = WINDOW_MODE_WINDOWED;
 }
 
 /*
@@ -958,42 +926,28 @@ int GL_GetAttribute( int attr, int *val )
 R_Init_Video
 ==================
 */
-qboolean R_Init_Video( const int type )
+qboolean R_Init_Video( ref_graphic_apis_t type )
 {
 	string safe;
-	qboolean retval;
-	SDL_DisplayMode displayMode;
-#if SDL_VERSION_ATLEAST( 2, 24, 0 )
-	SDL_Point point = { window_xpos.value, window_ypos.value };
-	int displayIndex = SDL_GetPointDisplayIndex( &point );
-#else
-	int displayIndex = 0;
-#endif
-	SDL_GetCurrentDisplayMode( displayIndex, &displayMode );
+	SDL_DisplayMode display_mode;
+	SDL_GetCurrentDisplayMode( VID_GetDisplayIndex( __func__, NULL ), &display_mode );
 
-	refState.desktopBitsPixel = SDL_BITSPERPIXEL( displayMode.format );
+	refState.desktopBitsPixel = SDL_BITSPERPIXEL( display_mode.format );
 
-#ifdef SDL_HINT_QTWAYLAND_WINDOW_FLAGS
-	SDL_SetHint( SDL_HINT_QTWAYLAND_WINDOW_FLAGS, "OverridesSystemGestures" );
-#endif
-#ifdef SDL_HINT_QTWAYLAND_CONTENT_ORIENTATION
+	if( Sys_CheckParm( "-egl" ))
+	{
+		// EGL doesn't mean we want GLES context
+		// so force it only on Windows, where GL is usually created via WGL
+#if XASH_WIN32
+		SDL_SetHint( SDL_HINT_OPENGL_ES_DRIVER, "1" );
+#endif // XASH_WIN32
+
+		SDL_SetHint( SDL_HINT_VIDEO_X11_FORCE_EGL, "1" );
+	}
+
 	SDL_SetHint( SDL_HINT_QTWAYLAND_CONTENT_ORIENTATION, "landscape" );
-#endif
-
-	if( Sys_CheckParm( "-egl" ) )
-#if XASH_WIN32
-		SDL_SetHint( "SDL_OPENGL_ES_DRIVER", "1" );
-#else
-		SDL_SetHint( "SDL_VIDEO_X11_FORCE_EGL", "1" );
-
-	SDL_SetHint( "SDL_VIDEO_X11_XRANDR", "1" );
-	SDL_SetHint( "SDL_VIDEO_X11_XVIDMODE", "1" );
-#endif // !XASH_WIN32
-
-	// must be initialized before creating window
-#if XASH_WIN32
-	WIN_SetDPIAwareness();
-#endif
+	SDL_SetHint( SDL_HINT_VIDEO_X11_XRANDR, "1" );
+	SDL_SetHint( SDL_HINT_VIDEO_X11_XVIDMODE, "1" );
 
 	switch( type )
 	{
@@ -1018,10 +972,8 @@ qboolean R_Init_Video( const int type )
 		break;
 	}
 
-	if( !(retval = VID_SetMode()) )
-	{
-		return retval;
-	}
+	if( !VID_SetMode( ))
+		return false;
 
 	switch( type )
 	{
@@ -1043,53 +995,20 @@ qboolean R_Init_Video( const int type )
 
 rserr_t R_ChangeDisplaySettings( int width, int height, window_mode_t window_mode )
 {
-	SDL_DisplayMode displayMode;
-
-	if( SDL_GetCurrentDisplayMode( 0, &displayMode ) < 0 )
-	{
-		Con_Printf( S_ERROR "SDL_GetCurrentDisplayMode: %s\n", SDL_GetError( ));
-		return rserr_invalid_mode;
-	}
-
-	// check our desktop attributes
-	refState.desktopBitsPixel = SDL_BITSPERPIXEL( displayMode.format );
-	if( window_mode == WINDOW_MODE_BORDERLESS )
-	{
-		width = displayMode.w;
-		height = displayMode.h;
-	}
-
-	refState.fullScreen = window_mode != WINDOW_MODE_WINDOWED;
-	Con_Reportf( "%s: Setting video mode to %dx%d %s\n", __func__, width, height, refState.fullScreen ? "fullscreen" : "windowed" );
+	rserr_t err;
 
 	if( !host.hWnd )
-	{
-		if( !VID_CreateWindow( width, height, window_mode ))
-			return rserr_invalid_mode;
-	}
-	else if( refState.fullScreen )
-	{
-		if( !VID_SetScreenResolution( width, height, window_mode ))
-			return rserr_invalid_fullscreen;
-	}
+		err = VID_CreateWindow( width, height, window_mode );
 	else
-	{
-		VID_RestoreScreenResolution();
+		err = VID_SetScreenResolution( width, height, window_mode, refState.window_mode );
 
-		if( SDL_SetWindowFullscreen( host.hWnd, 0 ) < 0 )
-		{
-			Con_Printf( S_ERROR "SDL_SetWindowFullscreen: %s", SDL_GetError( ));
-			return rserr_invalid_fullscreen;
-		}
-#if SDL_VERSION_ATLEAST( 2, 0, 5 )
-		SDL_SetWindowResizable( host.hWnd, SDL_TRUE );
-#endif
-		SDL_SetWindowBordered( host.hWnd, SDL_TRUE );
-		SDL_SetWindowSize( host.hWnd, width, height );
+	if( err != rserr_ok )
+		return err;
 
-		VID_SaveWindowSize( width, height, true );
-	}
-
+	SDL_DisplayMode display_mode;
+	SDL_GetWindowDisplayMode( host.hWnd, &display_mode );
+	refState.desktopBitsPixel = SDL_BITSPERPIXEL( display_mode.format );
+	refState.window_mode = window_mode;
 	return rserr_ok;
 }
 
@@ -1102,26 +1021,23 @@ Set the described video mode
 */
 qboolean VID_SetMode( void )
 {
-	int iScreenWidth, iScreenHeight;
 	rserr_t	err;
-	window_mode_t window_mode;
+	int width = window_width.value;
+	int height = window_height.value;
 
-	iScreenWidth = Cvar_VariableInteger( "width" );
-	iScreenHeight = Cvar_VariableInteger( "height" );
-
-	if( iScreenWidth < VID_MIN_WIDTH ||
-		iScreenHeight < VID_MIN_HEIGHT )	// trying to get resolution automatically by default
+	// get default resolution if values aren't set
+	if( width < VID_MIN_WIDTH || height < VID_MIN_HEIGHT )
 	{
 #if !defined( DEFAULT_MODE_WIDTH ) || !defined( DEFAULT_MODE_HEIGHT )
 		SDL_DisplayMode mode;
 
 		SDL_GetDesktopDisplayMode( 0, &mode );
 
-		iScreenWidth = mode.w;
-		iScreenHeight = mode.h;
+		width = mode.w;
+		height = mode.h;
 #else
-		iScreenWidth = DEFAULT_MODE_WIDTH;
-		iScreenHeight = DEFAULT_MODE_HEIGHT;
+		width = DEFAULT_MODE_WIDTH;
+		height = DEFAULT_MODE_HEIGHT;
 #endif
 	}
 
@@ -1133,52 +1049,77 @@ qboolean VID_SetMode( void )
 	}
 #endif
 
-	window_mode = bound( 0, vid_fullscreen.value, WINDOW_MODE_COUNT - 1 );
+	window_mode_t window_mode = bound( 0, vid_fullscreen.value, WINDOW_MODE_COUNT - 1 );
 	SetBits( gl_vsync.flags, FCVAR_CHANGED );
 
-	if(( err = R_ChangeDisplaySettings( iScreenWidth, iScreenHeight, window_mode )) == rserr_ok )
-	{
-		sdlState.prev_width = iScreenWidth;
-		sdlState.prev_height = iScreenHeight;
-	}
-	else
-	{
-		if( err == rserr_invalid_fullscreen )
-		{
-			Cvar_DirectSet( &vid_fullscreen, "0" );
-			Con_Reportf( S_ERROR "%s: fullscreen unavailable in this mode\n", __func__ );
-			Sys_Warn( "fullscreen unavailable in this mode!" );
-			if(( err = R_ChangeDisplaySettings( iScreenWidth, iScreenHeight, WINDOW_MODE_WINDOWED )) == rserr_ok )
-				return true;
-		}
-		else if( err == rserr_invalid_mode )
-		{
-			Con_Reportf( S_ERROR "%s: invalid mode\n", __func__ );
-			Sys_Warn( "invalid mode, engine will run in %dx%d", sdlState.prev_width, sdlState.prev_height );
-		}
+	err = R_ChangeDisplaySettings( width, height, window_mode );
 
-		// try setting it back to something safe
-		if(( err = R_ChangeDisplaySettings( sdlState.prev_width, sdlState.prev_height, WINDOW_MODE_WINDOWED )) != rserr_ok )
+	if( err == rserr_invalid_mode )
+	{
+		Con_Reportf( S_ERROR "%s: Couldn't set video mode %dx%d, engine will run in %dx%d\n", __func__, width, height, sdlState.prev_width, sdlState.prev_height );
+		Sys_Warn( "Couldn't set video mode %dx%d, engine will run in %dx%d", width, height, sdlState.prev_width, sdlState.prev_height );
+
+		width = sdlState.prev_width;
+		height = sdlState.prev_height;
+
+		err = R_ChangeDisplaySettings( width, height, window_mode );
+	}
+
+	if( err == rserr_invalid_fullscreen )
+	{
+		Cvar_DirectSetValue( &vid_fullscreen, WINDOW_MODE_WINDOWED );
+		Con_Reportf( S_ERROR "%s: fullscreen unavailable in this mode\n", __func__ );
+		Sys_Warn( "fullscreen unavailable in this mode!" );
+		window_mode = WINDOW_MODE_WINDOWED;
+		err = R_ChangeDisplaySettings( width, height, window_mode );
+	}
+
+	while( err == rserr_invalid_context )
+	{
+		Con_Printf( S_ERROR "%s: couldn't create GL context with safegl level %d: %s\n", __func__, glw_state.safe, SDL_GetError());
+
+		glw_state.safe++;
+
+		if( !gl_msaa_samples.value && glw_state.safe == SAFE_NOMSAA )
+			glw_state.safe++; // no need to skip msaa, if we already disabled it
+
+		if( glw_state.safe >= SAFE_LAST )
 		{
-			Con_Reportf( S_ERROR "%s: could not revert to safe mode\n", __func__ );
-			Sys_Warn( "could not revert to safe mode!" );
+			// window creation has failed...
 			return false;
 		}
+
+		GL_SetupAttributes();
+
+		// try creating window again
+		err = R_ChangeDisplaySettings( width, height, window_mode );
 	}
 
-	return true;
+	if( err == rserr_ok )
+	{
+		sdlState.prev_width = width;
+		sdlState.prev_height = height;
+		return true;
+	}
+
+	Con_Printf( S_ERROR "failed to create window or change video mode: %d", err );
+
+	return false;
 }
 
 ref_window_type_t R_GetWindowHandle( void **handle, ref_window_type_t type )
 {
 	SDL_SysWMinfo wmInfo;
 
-	if( type == REF_WINDOW_TYPE_SDL )
+	if( type == REF_WINDOW_TYPE_SDL2 )
 	{
 		if( handle )
 			*handle = (void *)host.hWnd;
-		return REF_WINDOW_TYPE_SDL;
+		return REF_WINDOW_TYPE_SDL2;
 	}
+
+	if( type == REF_WINDOW_TYPE_SDL3 )
+		return REF_WINDOW_TYPE_NULL;
 
 	SDL_VERSION( &wmInfo.version );
 
@@ -1249,4 +1190,66 @@ void R_Free_Video( void )
 	R_FreeVideoModes();
 
 	ref.dllFuncs.GL_ClearExtensions();
+}
+
+void VID_Info_f( void )
+{
+	Uint32 flags = SDL_GetWindowFlags( host.hWnd );
+	int width, height;
+	int render_width, render_height;
+	int x, y;
+
+	SDL_GetWindowSize( host.hWnd, &width, &height );
+	VID_GetWindowSizeInPixels( host.hWnd, sw.renderer, &render_width, &render_height );
+	SDL_GetWindowPosition( host.hWnd, &x, &y );
+
+	Con_Printf( "Video: " S_GREEN "SDL" S_DEFAULT "\n" );
+	Con_Printf( "Video driver: " S_GREEN "%s" S_DEFAULT "\n", SDL_GetCurrentVideoDriver( ));
+	Con_Printf( "Window size: " S_GREEN "%dx%d" S_DEFAULT " (" S_YELLOW"real %dx%d" S_DEFAULT")\n", width, height, render_width, render_height );
+	Con_Printf( "Window position: " S_GREEN "%dx%d" S_DEFAULT "\n", x, y );
+	Con_Printf( "Window mode: %s" S_DEFAULT "\n",
+		FBitSet( flags, SDL_WINDOW_FULLSCREEN_DESKTOP ) ? S_GREEN "fullscreen desktop" :
+		FBitSet( flags, SDL_WINDOW_FULLSCREEN ) ? S_YELLOW "fullscreen" :
+		S_CYAN "windowed" );
+	Con_Printf( "Window bordered: %s" S_DEFAULT "\n", FBitSet( flags, SDL_WINDOW_BORDERLESS ) ? S_RED "false" : S_GREEN "true" );
+	Con_Printf( "Window resizable: %s" S_DEFAULT "\n", FBitSet( flags, SDL_WINDOW_RESIZABLE ) ? S_GREEN "true" : S_RED "false" );
+	Con_Printf( "Window maximized: %s" S_DEFAULT "\n", FBitSet( flags, SDL_WINDOW_MAXIMIZED ) ? S_GREEN "true" : S_RED "false" );
+
+	int display_index = SDL_GetWindowDisplayIndex( host.hWnd );
+	if( display_index >= 0 )
+		Con_Printf( "Window display index: " S_GREEN "%d" S_DEFAULT "\n", display_index );
+	else
+		Con_Printf( "Window display index: " S_RED "fail: " S_DEFAULT "%s\n", SDL_GetError( ));
+
+	SDL_DisplayMode dm;
+	if( SDL_GetWindowDisplayMode( host.hWnd, &dm ) >= 0 )
+		Con_Printf( "Window display mode: " S_GREEN "%dx%d@%d" S_DEFAULT "\n", dm.w, dm.h, dm.refresh_rate );
+	else
+		Con_Printf( "Window display mode: " S_RED "fail: " S_DEFAULT "%s\n", SDL_GetError( ));
+}
+
+platform_orientation_t Platform_GetDisplayOrientation( void )
+{
+	if( host.hWnd )
+	{
+		int display_index = SDL_GetWindowDisplayIndex( host.hWnd );
+		if( display_index >= 0 )
+		{
+			switch( SDL_GetDisplayOrientation( display_index ) )
+			{
+			case SDL_ORIENTATION_LANDSCAPE:
+				return ORIENTATION_LANDSCAPE;
+			case SDL_ORIENTATION_LANDSCAPE_FLIPPED:
+				return ORIENTATION_LANDSCAPE_FLIPPED;
+			case SDL_ORIENTATION_PORTRAIT:
+				return ORIENTATION_PORTRAIT;
+			case SDL_ORIENTATION_PORTRAIT_FLIPPED:
+				return ORIENTATION_PORTRAIT_FLIPPED;
+			default:
+				return ORIENTATION_UNKNOWN;
+			}
+		}
+	}
+
+	return ORIENTATION_UNKNOWN;
 }

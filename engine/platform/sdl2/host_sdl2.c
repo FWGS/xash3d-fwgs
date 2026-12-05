@@ -42,7 +42,7 @@ static void SDLash_KeyEvent( SDL_KeyboardEvent key )
 	}
 #endif
 
-	if( SDL_IsTextInputActive( ) && down )
+	if( host.textmode && down )
 	{
 		// this is how engine understands ctrl+c, ctrl+v and other hotkeys
 		if( cls.key_dest != key_game && FBitSet( SDL_GetModState(), KMOD_CTRL ))
@@ -56,10 +56,15 @@ static void SDLash_KeyEvent( SDL_KeyboardEvent key )
 			return;
 		}
 
+		// the console key closes the console regardless of the layout, everywhere else it's a character
+		qboolean console_key = keynum == SDL_SCANCODE_GRAVE && cls.key_dest == key_console;
+
 		// ignore printable keys, they are coming through SDL_TEXTINPUT
-		if(( keynum >= SDL_SCANCODE_A && keynum <= SDL_SCANCODE_Z )
-			|| ( keynum >= SDL_SCANCODE_1 && keynum <= SDL_SCANCODE_0 )
-			|| ( keynum >= SDL_SCANCODE_KP_1 && keynum <= SDL_SCANCODE_KP_0 ))
+		// printable keys have keycode equal to their Unicode value, others have SDLK_SCANCODE_MASK set
+		if( !console_key && !FBitSet( key.keysym.sym, SDLK_SCANCODE_MASK ) && key.keysym.sym >= 32 && key.keysym.sym != 127 )
+			return;
+
+		if( keynum >= SDL_SCANCODE_KP_1 && keynum <= SDL_SCANCODE_KP_0 )
 			return;
 	}
 
@@ -72,6 +77,7 @@ static void SDLash_KeyEvent( SDL_KeyboardEvent key )
 	DECLARE_KEY_RANGE( SDL_SCANCODE_A, SDL_SCANCODE_Z, 'a' )
 	else DECLARE_KEY_RANGE( SDL_SCANCODE_1, SDL_SCANCODE_9, '1' )
 	else DECLARE_KEY_RANGE( SDL_SCANCODE_F1, SDL_SCANCODE_F12, K_F1 )
+	else DECLARE_KEY_RANGE( SDL_SCANCODE_INTERNATIONAL1, SDL_SCANCODE_INTERNATIONAL9, K_INTERNATIONAL )
 	else
 	{
 		qboolean numLock = FBitSet( SDL_GetModState(), KMOD_NUM );
@@ -214,11 +220,9 @@ SDLash_InputEvent
 */
 static void SDLash_InputEvent( SDL_TextInputEvent input )
 {
-	const char *text;
-
 	VGui_ReportTextInput( input.text );
 
-	for( text = input.text; *text; text++ )
+	for( const char *text = input.text; *text; text++ )
 	{
 		int ch = (byte)*text;
 
@@ -235,6 +239,10 @@ static void SDLash_InputEvent( SDL_TextInputEvent input )
 
 static void SDLash_ActiveEvent( int gain )
 {
+#if XASH_SAILFISH
+	Sailfish_SetActive( gain );
+#endif
+
 	if( gain )
 	{
 		host.status = HOST_FRAME;
@@ -247,13 +255,6 @@ static void SDLash_ActiveEvent( int gain )
 	}
 	else
 	{
-#if TARGET_OS_IPHONE
-		{
-			// Keep running if ftp server enabled
-			void IOS_StartBackgroundTask( void );
-			IOS_StartBackgroundTask();
-		}
-#endif
 		host.status = HOST_NOFOCUS;
 
 		if( cls.key_dest == key_game )
@@ -263,7 +264,7 @@ static void SDLash_ActiveEvent( int gain )
 		}
 
 		host.force_draw_version_time = host.realtime + 2.0;
-		VID_RestoreScreenResolution();
+		VID_RestoreScreenResolution( (window_mode_t)vid_fullscreen.value );
 	}
 }
 
@@ -295,7 +296,7 @@ static void SDLash_EventHandler( SDL_Event *event )
 		break;
 
 	case SDL_QUIT:
-		Sys_Quit( "caught SDL_QUIT" );
+		CL_RequestQuit( "caught SDL_QUIT" );
 		break;
 	case SDL_MOUSEWHEEL:
 		IN_MWheelEvent( event->wheel.y );
@@ -351,6 +352,10 @@ static void SDLash_EventHandler( SDL_Event *event )
 			dy /= (float)refState.height;
 		}
 
+#if XASH_SAILFISH
+		Sailfish_MapTouch( event->tfinger.touchId, &x, &y, &dx, &dy );
+#endif
+
 		IN_TouchEvent( type, event->tfinger.fingerId, x, y, dx, dy );
 		break;
 	}
@@ -374,6 +379,11 @@ static void SDLash_EventHandler( SDL_Event *event )
 #endif
 		SDLash_HandleGameControllerEvent( event );
 		break;
+#if SDL_VERSION_ATLEAST( 2, 0, 14 )
+	case SDL_SENSORUPDATE:
+		SDLash_SensorUpdate( event->sensor );
+		break;
+#endif
 
 	case SDL_WINDOWEVENT:
 		if( event->window.windowID != SDL_GetWindowID( host.hWnd ) )
@@ -385,23 +395,13 @@ static void SDLash_EventHandler( SDL_Event *event )
 		switch( event->window.event )
 		{
 		case SDL_WINDOWEVENT_MOVED:
-		{
-			char val[32];
-
-			Q_snprintf( val, sizeof( val ), "%d", event->window.data1 );
-			Cvar_DirectSet( &window_xpos, val );
-
-			Q_snprintf( val, sizeof( val ), "%d", event->window.data2 );
-			Cvar_DirectSet( &window_ypos, val );
-
-			if ( vid_fullscreen.value == WINDOW_MODE_WINDOWED )
+			if( vid_fullscreen.value == WINDOW_MODE_WINDOWED )
 				Cvar_DirectSet( &vid_maximized, "0" );
 			break;
-		}
 		case SDL_WINDOWEVENT_MINIMIZED:
 			host.status = HOST_SLEEP;
 			Cvar_DirectSet( &vid_maximized, "0" );
-			VID_RestoreScreenResolution( );
+			VID_RestoreScreenResolution( (window_mode_t)vid_fullscreen.value );
 			break;
 		case SDL_WINDOWEVENT_RESTORED:
 			host.status = HOST_FRAME;
@@ -417,14 +417,7 @@ static void SDLash_EventHandler( SDL_Event *event )
 			SDLash_ActiveEvent( false );
 			break;
 		case SDL_WINDOWEVENT_RESIZED:
-#if !XASH_MOBILE_PLATFORM
-			if( vid_fullscreen.value == WINDOW_MODE_WINDOWED )
-#endif
-			{
-				SDL_Window *wnd = SDL_GetWindowFromID( event->window.windowID );
-				VID_SaveWindowSize( event->window.data1, event->window.data2,
-					FBitSet( SDL_GetWindowFlags( wnd ), SDL_WINDOW_MAXIMIZED ) != 0 );
-			}
+			VID_SaveWindowSize( event->window.data1, event->window.data2 );
 			break;
 		case SDL_WINDOWEVENT_MAXIMIZED:
 			Cvar_DirectSet( &vid_maximized, "1" );
@@ -450,6 +443,10 @@ void Platform_RunEvents( void )
 
 #if XASH_PSVITA
 	PSVita_InputUpdate();
+#endif
+
+#if XASH_SAILFISH
+	Sailfish_RunEvents();
 #endif
 }
 

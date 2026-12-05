@@ -39,15 +39,11 @@ int          r_currentkey;
 
 int          current_iv;
 
-int          edge_head_u_shift20, edge_tail_u_shift20;
+static int edge_head_u_shift20, edge_tail_u_shift20;
 
-static void  (*pdrawfunc)( void );
+static void (*pdrawfunc)( void );
 
-edge_t       edge_head;
-edge_t       edge_tail;
-
-edge_t       edge_aftertail;
-edge_t       edge_sentinel;
+static edge_t edge_head, edge_tail, edge_aftertail, edge_sentinel;
 
 static float fv;
 
@@ -84,8 +80,6 @@ R_BeginEdgeFrame
 */
 void R_BeginEdgeFrame( void )
 {
-	int v;
-
 	edge_p = r_edges;
 	edge_max = &r_edges[r_numallocatededges];
 
@@ -109,7 +103,7 @@ void R_BeginEdgeFrame( void )
 	}
 
 // FIXME: set with memset
-	for( v = RI.vrect.y; v < RI.vrectbottom; v++ )
+	for( int v = RI.vrect.y; v < RI.vrectbottom; v++ )
 	{
 		newedges[v] = removeedges[v] = NULL;
 	}
@@ -254,17 +248,13 @@ R_CleanupSpan
 */
 static void R_CleanupSpan( void )
 {
-	surf_t  *surf;
-	int     iu;
-	espan_t *span;
-
 // now that we've reached the right edge of the screen, we're done with any
 // unfinished surfaces, so emit a span for whatever's on top
-	surf = surfaces[1].next;
-	iu = edge_tail_u_shift20;
+	surf_t *surf = surfaces[1].next;
+	int    iu = edge_tail_u_shift20;
 	if( iu > surf->last_u )
 	{
-		span = span_p++;
+		espan_t *span = span_p++;
 		span->u = surf->last_u;
 		span->count = iu - span->u;
 		span->v = current_iv;
@@ -289,12 +279,11 @@ R_LeadingEdgeBackwards
 */
 void R_LeadingEdgeBackwards( edge_t *edge )
 {
-	espan_t *span;
-	surf_t  *surf, *surf2;
-	int     iu;
+	surf_t *surf2;
+	int    iu;
 
 // it's adding a new surface in, so find the correct place
-	surf = &surfaces[edge->surfs[1]];
+	surf_t *surf = &surfaces[edge->surfs[1]];
 
 // don't start a span if this is an inverted span, with the end
 // edge preceding the start edge (that is, we've already seen the
@@ -342,7 +331,7 @@ newtop:
 
 		if( iu > surf2->last_u )
 		{
-			span = span_p++;
+			espan_t *span = span_p++;
 			span->u = surf2->last_u;
 			span->count = iu - span->u;
 			span->v = current_iv;
@@ -370,9 +359,6 @@ R_TrailingEdge
 */
 void R_TrailingEdge( surf_t *surf, edge_t *edge )
 {
-	espan_t *span;
-	int     iu;
-
 // don't generate a span if this is an inverted span, with the end
 // edge preceding the start edge (that is, we haven't seen the
 // start edge yet)
@@ -381,10 +367,10 @@ void R_TrailingEdge( surf_t *surf, edge_t *edge )
 		if( surf == surfaces[1].next )
 		{
 			// emit a span (current top going away)
-			iu = edge->u >> 20;
+			int iu = edge->u >> 20;
 			if( iu > surf->last_u )
 			{
-				span = span_p++;
+				espan_t *span = span_p++;
 				span->u = surf->last_u;
 				span->count = iu - span->u;
 				span->v = current_iv;
@@ -534,20 +520,17 @@ R_GenerateSpans
 */
 void R_GenerateSpans( void )
 {
-	edge_t *edge;
-	surf_t *surf;
-
 // clear active surfaces to just the background surface
 	surfaces[1].next = surfaces[1].prev = &surfaces[1];
 	surfaces[1].last_u = edge_head_u_shift20;
 
 // generate spans
-	for( edge = edge_head.next; edge != &edge_tail; edge = edge->next )
+	for( edge_t *edge = edge_head.next; edge != &edge_tail; edge = edge->next )
 	{
 		if( edge->surfs[0] )
 		{
 			// it has a left surface, so a surface is going away for this span
-			surf = &surfaces[edge->surfs[0]];
+			surf_t *surf = &surfaces[edge->surfs[0]];
 
 			R_TrailingEdge( surf, edge );
 
@@ -568,14 +551,12 @@ R_GenerateSpansBackward
 */
 void R_GenerateSpansBackward( void )
 {
-	edge_t *edge;
-
 // clear active surfaces to just the background surface
 	surfaces[1].next = surfaces[1].prev = &surfaces[1];
 	surfaces[1].last_u = edge_head_u_shift20;
 
 // generate spans
-	for( edge = edge_head.next; edge != &edge_tail; edge = edge->next )
+	for( edge_t *edge = edge_head.next; edge != &edge_tail; edge = edge->next )
 	{
 		if( edge->surfs[0] )
 			R_TrailingEdge( &surfaces[edge->surfs[0]], edge );
@@ -602,13 +583,11 @@ Each surface has a linked list of its visible spans
 */
 void R_ScanEdges( void )
 {
-	int     iv, bottom;
-	byte    basespans[MAXSPANS * sizeof( espan_t ) + CACHE_SIZE];
-	espan_t *basespan_p;
-	surf_t  *s;
+	int  iv;
+	byte basespans[MAXSPANS * sizeof( espan_t ) + CACHE_SIZE];
 
-	basespan_p = (espan_t *)
-		     ((uintptr_t)( basespans + CACHE_SIZE - 1 ) & ~( CACHE_SIZE - 1 ));
+	espan_t *basespan_p = (espan_t *)
+			      ((uintptr_t)( basespans + CACHE_SIZE - 1 ) & ~( CACHE_SIZE - 1 ));
 	max_span_p = &basespan_p[MAXSPANS - RI.vrect.width];
 
 	span_p = basespan_p;
@@ -643,7 +622,7 @@ void R_ScanEdges( void )
 //
 // process all scan lines
 //
-	bottom = RI.vrectbottom - 1;
+	int bottom = RI.vrectbottom - 1;
 
 	for( iv = 0; iv < bottom; iv++ )
 	{
@@ -666,7 +645,7 @@ void R_ScanEdges( void )
 			D_DrawSurfaces();
 
 			// clear the surface span pointers
-			for( s = &surfaces[1]; s < surface_p; s++ )
+			for( surf_t *s = &surfaces[1]; s < surface_p; s++ )
 				s->spans = NULL;
 
 			span_p = basespan_p;
@@ -744,16 +723,11 @@ Simple single color fill with no texture mapping
 */
 static void D_FlatFillSurface( surf_t *surf, int color )
 {
-	espan_t *span;
-	pixel_t *pdest;
-	int     u, u2;
-
-	for( span = surf->spans; span; span = span->pnext )
+	for( espan_t *span = surf->spans; span; span = span->pnext )
 	{
-		pdest = d_viewbuffer + r_screenwidth * span->v;
-		u = span->u;
-		u2 = span->u + span->count - 1;
-		for( ; u <= u2; u++ )
+		pixel_t *pdest = d_viewbuffer + r_screenwidth * span->v;
+		int     u2 = span->u + span->count - 1;
+		for( int u = span->u; u <= u2; u++ )
 			pdest[u] = color;
 	}
 }
@@ -766,16 +740,11 @@ D_CalcGradients
 */
 static void D_CalcGradients( msurface_t *pface )
 {
-	mplane_t *pplane;
-	float    mipscale;
-	vec3_t   p_temp1;
-	vec3_t   p_saxis, p_taxis;
-	float    t;
+	vec3_t p_temp1;
+	vec3_t p_saxis, p_taxis;
+	float  t;
 
-	pplane = pface->plane;
-
-	mipscale = 1.0f / (float)( 1 << miplevel );
-
+	float mipscale = 1.0f / (float)( 1 << miplevel );
 
 	if( pface->texinfo->flags & TEX_WORLD_LUXELS )
 	{
@@ -846,6 +815,71 @@ static void D_CalcGradients( msurface_t *pface )
 
 /*
 ==============
+D_SkyboxSample
+
+Sample the loaded skybox cubemap for a world-space view direction.
+Face selection and st mapping are shared with ref_gl through
+R_SkyboxAxisFromDir/R_SkyboxProject (ref_skybox.c).
+==============
+*/
+static pixel_t D_SkyboxSample( const vec3_t dir )
+{
+	const int axis = R_SkyboxAxisFromDir( dir );
+	float s, t;
+
+	if( !R_SkyboxProject( dir, axis, &s, &t ))
+		return 0;
+
+	// ref_gl flips t because GL texcoords are bottom-up (MakeSkyVec);
+	// our pixel rows are top-down, so the same flip is needed here
+	s = ( s + 1.0f ) * 0.5f;
+	t = 1.0f - ( t + 1.0f ) * 0.5f;
+
+	s = bound( 0.0f, s, 1.0f );
+	t = bound( 0.0f, t, 1.0f );
+
+	const image_t *tex = R_GetTexture( tr.skyboxTextures[r_skyTexOrder[axis]] );
+	const int tx = Q_min((int)( s * tex->width ), tex->width - 1 );
+	const int ty = Q_min((int)( t * tex->height ), tex->height - 1 );
+
+	return tex->pixels[0][ty * tex->width + tx];
+}
+
+/*
+==============
+D_SkyboxFillSurface
+
+Fill sky spans by sampling the skybox as a cubemap: every sky pixel
+gets the texel its world-space view ray points at.
+==============
+*/
+static void D_SkyboxFillSurface( surf_t *surf )
+{
+	for( espan_t *span = surf->spans; span; span = span->pnext )
+	{
+		pixel_t *pdest = d_viewbuffer + r_screenwidth * span->v;
+		const int u2 = span->u + span->count - 1;
+		vec3_t  dir, dstep;
+
+		// sample at pixel centers, not corners
+		const float dy = ( ycenter - ( span->v + 0.5f )) * yscaleinv;
+		const float dx = (( span->u + 0.5f ) - xcenter ) * xscaleinv;
+
+		VectorCopy( RI.base_vpn, dir );
+		VectorMA( dir, dx, RI.base_vright, dir );
+		VectorMA( dir, dy, RI.base_vup, dir );
+		VectorScale( RI.base_vright, xscaleinv, dstep );
+
+		for( int u = span->u; u <= u2; u++ )
+		{
+			pdest[u] = D_SkyboxSample( dir );
+			VectorAdd( dir, dstep, dir );
+		}
+	}
+}
+
+/*
+==============
 D_BackgroundSurf
 
 The grey background filler seen when there is a hole in the map
@@ -853,13 +887,24 @@ The grey background filler seen when there is a hole in the map
 */
 static void D_BackgroundSurf( surf_t *s )
 {
+	qboolean have_skybox = true;
+
 // set up a gradient for the background surface that places it
 // effectively at infinity distance from the viewpoint
 	d_zistepu = 0;
 	d_zistepv = 0;
 	d_ziorigin = -0.9;
 
-	D_FlatFillSurface( s, (int)sw_clearcolor.value & 0xFFFF );
+	for( int i = 0; i < SKYBOX_MAX_SIDES; i++ )
+	{
+		if( !tr.skyboxTextures[i] )
+			have_skybox = false;
+	}
+
+	if( have_skybox )
+		D_SkyboxFillSurface( s );
+	else
+		D_FlatFillSurface( s, (int)sw_clearcolor.value & 0xFFFF );
 	D_DrawZSpans( s->spans );
 }
 
@@ -885,7 +930,7 @@ static void D_TurbulentSurf( surf_t *s )
 		// TODO: store once at start of frame
 		RI.currententity = s->entity; // FIXME: make this passed in to
 		// R_RotateBmodel ()
-		VectorSubtract( RI.vieworg, RI.currententity->origin,
+		VectorSubtract( RI.rvp.vieworigin, RI.currententity->origin,
 				local_modelorg );
 		TransformVector( local_modelorg, transformed_modelorg );
 
@@ -934,8 +979,6 @@ Normal surface cached, texture mapped surface
 */
 static void D_AlphaSurf( surf_t *s )
 {
-	int alpha;
-
 	d_zistepu = s->d_zistepu;
 	d_zistepv = s->d_zistepv;
 	d_ziorigin = s->d_ziorigin;
@@ -948,7 +991,7 @@ static void D_AlphaSurf( surf_t *s )
 // TODO: store once at start of frame
 	RI.currententity = s->entity; // FIXME: make this passed in to
 	// R_RotateBmodel ()
-	VectorSubtract( RI.vieworg, RI.currententity->origin, local_modelorg );
+	VectorSubtract( RI.rvp.vieworigin, RI.currententity->origin, local_modelorg );
 	TransformVector( local_modelorg, transformed_modelorg );
 
 	R_RotateBmodel(); // FIXME: don't mess with the frustum,
@@ -966,7 +1009,7 @@ static void D_AlphaSurf( surf_t *s )
 	else
 		miplevel = 0;
 
-	alpha = RI.currententity->curstate.renderamt * 7 / 255;
+	int alpha = RI.currententity->curstate.renderamt * 7 / 255;
 	if( alpha <= 0 && RI.currententity->curstate.renderamt > 0 )
 		alpha = 1;
 
@@ -1029,7 +1072,7 @@ static void D_SolidSurf( surf_t *s )
 		// TODO: store once at start of frame
 		RI.currententity = s->entity; // FIXME: make this passed in to
 		// R_RotateBmodel ()
-		VectorSubtract( RI.vieworg, RI.currententity->origin, local_modelorg );
+		VectorSubtract( RI.rvp.vieworigin, RI.currententity->origin, local_modelorg );
 		TransformVector( local_modelorg, transformed_modelorg );
 
 		R_RotateBmodel(); // FIXME: don't mess with the frustum,
@@ -1100,9 +1143,7 @@ To allow developers to see the polygon carving of the world
 */
 static void D_DrawflatSurfaces( void )
 {
-	surf_t *s;
-
-	for( s = &surfaces[1]; s < surface_p; s++ )
+	for( surf_t *s = &surfaces[1]; s < surface_p; s++ )
 	{
 		if( !s->spans )
 			continue;
@@ -1128,16 +1169,14 @@ May be called more than once a frame if the surf list overflows (higher res)
 */
 void D_DrawSurfaces( void )
 {
-	surf_t *s;
-
 //	currententity = NULL;	//&r_worldentity;
-	VectorSubtract( RI.vieworg, vec3_origin, tr.modelorg );
+	VectorSubtract( RI.rvp.vieworigin, vec3_origin, tr.modelorg );
 	TransformVector( tr.modelorg, transformed_modelorg );
 	VectorCopy( transformed_modelorg, world_transformed_modelorg );
 
 	if( !sw_drawflat.value )
 	{
-		for( s = &surfaces[1]; s < surface_p; s++ )
+		for( surf_t *s = &surfaces[1]; s < surface_p; s++ )
 		{
 			if( !s->spans )
 				continue;
@@ -1156,7 +1195,7 @@ void D_DrawSurfaces( void )
 		D_DrawflatSurfaces();
 
 	// RI.currententity = NULL;	//&r_worldentity;
-	VectorSubtract( RI.vieworg, vec3_origin, tr.modelorg );
+	VectorSubtract( RI.rvp.vieworigin, vec3_origin, tr.modelorg );
 	R_TransformFrustum();
 }
 

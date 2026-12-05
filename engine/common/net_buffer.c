@@ -197,7 +197,7 @@ static const char *const clc_strings[clc_lastmsg+1] =
 	"clc_stringcmd",
 	"clc_delta",
 	"clc_resourcelist",
-	"clc_legacy_userinfo",
+	"clc_unused6",
 	"clc_fileconsistency",
 	"clc_voicedata",
 	"clc_cvarvalue/clc_goldsrc_hltv",
@@ -269,17 +269,6 @@ const char *const svc_strings[svc_lastmsg+1] =
 	"svc_exec",
 };
 
-const char *const svc_legacy_strings[svc_lastmsg+1] =
-{
-	[svc_legacy_changing] = "svc_legacy_changing",
-	[svc_legacy_ambientsound] = "svc_legacy_ambientsound",
-	[svc_legacy_soundindex] = "svc_legacy_soundindex",
-	[svc_legacy_ambientsound] = "svc_legacy_ambientsound",
-	[svc_legacy_modelindex] = "svc_legacy_modelindex",
-	[svc_legacy_eventindex] = "svc_legacy_eventindex",
-	[svc_legacy_chokecount] = "svc_legacy_chokecount",
-};
-
 const char *const svc_goldsrc_strings[svc_lastmsg+1] =
 {
 	[svc_goldsrc_version] = "svc_goldsrc_version",
@@ -319,10 +308,9 @@ void MSG_WriteUBitLong( sizebuf_t *sb, uint curData, int numbits )
 	int	nBitsLeft = numbits;
 	int	iCurBit = sb->iCurBit;
 	uint	iDWord = iCurBit >> 5;	// Mask in a dword.
-	uint32_t	iCurBitMasked;
-	int	nBitsWritten;
 
-	Assert( numbits >= 1 && numbits <= 32 );
+	if( numbits < 1 || numbits > 32 )
+		return;
 
 	// bounds checking..
 	if( MSG_Overflow( sb, numbits ))
@@ -331,12 +319,14 @@ void MSG_WriteUBitLong( sizebuf_t *sb, uint curData, int numbits )
 		return;
 	}
 
-	iCurBitMasked = iCurBit & 31;
-	((uint32_t *)sb->pData)[iDWord] &= BitWriteMasks[iCurBitMasked][nBitsLeft-1];
-	((uint32_t *)sb->pData)[iDWord] |= curData << iCurBitMasked;
+	uint32_t iCurBitMasked = iCurBit & 31;
+	uint32_t dword = LittleLong(((uint32_t *)sb->pData)[iDWord] );
+	dword &= BitWriteMasks[iCurBitMasked][nBitsLeft-1];
+	dword |= curData << iCurBitMasked;
+	((uint32_t *)sb->pData)[iDWord] = LittleLong( dword );
 
 	// did it span a dword?
-	nBitsWritten = 32 - iCurBitMasked;
+	int nBitsWritten = 32 - iCurBitMasked;
 
 	if( nBitsWritten < nBitsLeft )
 	{
@@ -345,8 +335,10 @@ void MSG_WriteUBitLong( sizebuf_t *sb, uint curData, int numbits )
 		curData >>= nBitsWritten;
 
 		iCurBitMasked = iCurBit & 31;
-		((uint32_t *)sb->pData)[iDWord+1] &= BitWriteMasks[iCurBitMasked][nBitsLeft-1];
-		((uint32_t *)sb->pData)[iDWord+1] |= curData << iCurBitMasked;
+		uint32_t dword2 = LittleLong(((uint32_t *)sb->pData)[iDWord+1] );
+		dword2 &= BitWriteMasks[iCurBitMasked][nBitsLeft-1];
+		dword2 |= curData << iCurBitMasked;
+		((uint32_t *)sb->pData)[iDWord+1] = LittleLong( dword2 );
 	}
 	sb->iCurBit += numbits;
 }
@@ -360,8 +352,8 @@ sign bit comes first
 */
 void MSG_WriteSBitLong( sizebuf_t *sb, int data, int numbits )
 {
-	// do we have a valid # of bits to encode with?
-	Assert( numbits >= 1 && numbits <= 32 );
+	if( numbits < 1 || numbits > 32 )
+		return;
 
 	if( sb->iAlternateSign )
 	{
@@ -407,7 +399,8 @@ qboolean MSG_WriteBits( sizebuf_t *sb, const void *pData, int nBits )
 	// read dwords.
 	while( nBitsLeft >= 32 )
 	{
-		MSG_WriteUBitLong( sb, *(( uint32_t *)pOut ), 32 );
+		uint32_t dword = *((uint32_t *)pOut);
+		MSG_WriteUBitLong( sb, LittleLong( dword ), 32 );
 
 		pOut += sizeof( uint32_t );
 		nBitsLeft -= 32;
@@ -435,13 +428,9 @@ void MSG_WriteBitAngle( sizebuf_t *sb, float fAngle, int numbits )
 {
 	const uint shift = ( 1 << numbits );
 	const uint mask = shift - 1;
-	int	d;
 
-	// clamp the angle before receiving
-	fAngle = fmod( fAngle, 360.0f );
-	if( fAngle < 0 ) fAngle += 360.0f;
-
-	d = (int)(( fAngle * shift ) / 360.0f );
+	// GoldSrc truncates in double, then does integer division, so we do too
+	int64_t d = (int64_t)( shift * fmod( (double)fAngle, 360.0 )) / 360;
 	d &= mask;
 
 	MSG_WriteUBitLong( sb, (uint)d, numbits );
@@ -530,7 +519,7 @@ void MSG_WriteDword( sizebuf_t *sb, uint val )
 
 void MSG_WriteFloat( sizebuf_t *sb, float val )
 {
-	MSG_WriteBits( sb, &val, sizeof( val ) << 3 );
+	MSG_WriteUBitLong( sb, FloatAsUint( val ), sizeof( val ) << 3 );
 }
 
 qboolean MSG_WriteBytes( sizebuf_t *sb, const void *pBuf, int nBytes )
@@ -552,11 +541,10 @@ qboolean MSG_WriteString( sizebuf_t *sb, const char *pStr )
 qboolean MSG_WriteStringf( sizebuf_t *sb, const char *format, ... )
 {
 	va_list va;
-	int len;
 	char buf[MAX_VA_STRING];
 
 	va_start( va, format );
-	len = Q_vsnprintf( buf, sizeof( buf ), format, va );
+	int len = Q_vsnprintf( buf, sizeof( buf ), format, va );
 	va_end( va );
 
 	if( len < 0 )
@@ -583,8 +571,8 @@ int MSG_ReadOneBit( sizebuf_t *sb )
 
 uint MSG_ReadUBitLong( sizebuf_t *sb, int numbits )
 {
-	int	idword1;
-	uint	dword1, ret;
+	if( numbits < 1 || numbits > 32 )
+		return 0;
 
 	if( numbits == 8 )
 	{
@@ -600,15 +588,13 @@ uint MSG_ReadUBitLong( sizebuf_t *sb, int numbits )
 		return 0;
 	}
 
-	Assert( numbits > 0 && numbits <= 32 );
-
 	// Read the current dword.
-	idword1 = sb->iCurBit >> 5;
-	dword1 = ((uint *)sb->pData)[idword1];
+	int idword1 = sb->iCurBit >> 5;
+	uint dword1 = LittleLong(((uint *)sb->pData)[idword1] );
 	dword1 >>= ( sb->iCurBit & 31 );	// get the bits we're interested in.
 
 	sb->iCurBit += numbits;
-	ret = dword1;
+	uint ret = dword1;
 
 	// Does it span this dword?
 	if(( sb->iCurBit - 1 ) >> 5 == idword1 )
@@ -619,7 +605,7 @@ uint MSG_ReadUBitLong( sizebuf_t *sb, int numbits )
 	else
 	{
 		int	nExtraBits = sb->iCurBit & 31;
-		uint	dword2 = ((uint *)sb->pData)[idword1+1] & ExtraMasks[nExtraBits];
+		uint	dword2 = LittleLong(((uint *)sb->pData)[idword1+1] ) & ExtraMasks[nExtraBits];
 
 		// no need to mask since we hit the end of the dword.
 		// shift the second dword's part into the high bits.
@@ -628,40 +614,43 @@ uint MSG_ReadUBitLong( sizebuf_t *sb, int numbits )
 	return ret;
 }
 
-qboolean MSG_ReadBits( sizebuf_t *sb, void *pOutData, int nBits )
+qboolean MSG_ReadBits( sizebuf_t *sb, void *out, size_t maxBytes, int bits )
 {
-	byte	*pOut = (byte *)pOutData;
-	int	nBitsLeft = nBits;
+	byte *p = (byte *)out;
+	int left = bits;
+
+	if((size_t)bits > ( maxBytes << 3 ))
+		return false;
 
 	// get output dword-aligned.
-	while((( uintptr_t )pOut & 3) != 0 && nBitsLeft >= 8 )
+	while((( uintptr_t )p & 3) != 0 && left >= 8 )
 	{
-		*pOut = (byte)MSG_ReadUBitLong( sb, 8 );
-		++pOut;
-		nBitsLeft -= 8;
+		*p = (byte)MSG_ReadUBitLong( sb, 8 );
+		++p;
+		left -= 8;
 	}
 
 	// read dwords.
-	while( nBitsLeft >= 32 )
+	while( left >= 32 )
 	{
-		*((uint32_t *)pOut) = MSG_ReadUBitLong( sb, 32 );
-		pOut += sizeof( uint32_t );
-		nBitsLeft -= 32;
+		uint32_t dword = MSG_ReadUBitLong( sb, 32 );
+		dword = LittleLong( dword );
+		memcpy( p, &dword, sizeof( dword ));
+		p += sizeof( dword );
+		left -= 32;
 	}
 
 	// read the remaining bytes.
-	while( nBitsLeft >= 8 )
+	while( left >= 8 )
 	{
-		*pOut = MSG_ReadUBitLong( sb, 8 );
-		++pOut;
-		nBitsLeft -= 8;
+		*p = MSG_ReadUBitLong( sb, 8 );
+		++p;
+		left -= 8;
 	}
 
 	// read the remaining bits.
-	if( nBitsLeft )
-	{
-		*pOut = MSG_ReadUBitLong( sb, nBitsLeft );
-	}
+	if( left )
+		*p = MSG_ReadUBitLong( sb, left );
 
 	return !sb->bOverflow;
 }
@@ -683,6 +672,9 @@ float MSG_ReadBitAngle( sizebuf_t *sb, int numbits )
 int MSG_ReadSBitLong( sizebuf_t *sb, int numbits )
 {
 	int r;
+
+	if( numbits < 1 || numbits > 32 )
+		return 0;
 
 	if( sb->iAlternateSign )
 	{
@@ -731,10 +723,10 @@ int MSG_ReadCmd( sizebuf_t *sb, netsrc_t type )
 
 int MSG_ReadChar( sizebuf_t *sb )
 {
-	int alt = sb->iAlternateSign, ret;
+	int alt = sb->iAlternateSign;
 
 	sb->iAlternateSign = 0;
-	ret = MSG_ReadSBitLong( sb, sizeof( int8_t ) << 3 );
+	int ret = MSG_ReadSBitLong( sb, sizeof( int8_t ) << 3 );
 	sb->iAlternateSign = alt;
 
 	return ret;
@@ -747,10 +739,10 @@ int MSG_ReadByte( sizebuf_t *sb )
 
 int MSG_ReadShort( sizebuf_t *sb )
 {
-	int alt = sb->iAlternateSign, ret;
+	int alt = sb->iAlternateSign;
 
 	sb->iAlternateSign = 0;
-	ret = MSG_ReadSBitLong( sb, sizeof( int16_t ) << 3 );
+	int ret = MSG_ReadSBitLong( sb, sizeof( int16_t ) << 3 );
 	sb->iAlternateSign = alt;
 
 	return ret;
@@ -785,10 +777,10 @@ void MSG_ReadVec3Angles( sizebuf_t *sb, vec3_t fa )
 
 int MSG_ReadLong( sizebuf_t *sb )
 {
-	int alt = sb->iAlternateSign, ret;
+	int alt = sb->iAlternateSign;
 
 	sb->iAlternateSign = 0;
-	ret = MSG_ReadSBitLong( sb, sizeof( int32_t ) << 3 );
+	int ret = MSG_ReadSBitLong( sb, sizeof( int32_t ) << 3 );
 	sb->iAlternateSign = alt;
 
 	return ret;
@@ -801,16 +793,12 @@ uint MSG_ReadDword( sizebuf_t *sb )
 
 float MSG_ReadFloat( sizebuf_t *sb )
 {
-	float	ret;
-
-	MSG_ReadBits( sb, &ret, sizeof( ret ) << 3 );
-
-	return ret;
+	return UintAsFloat( MSG_ReadUBitLong( sb, sizeof( float ) << 3 ));
 }
 
-qboolean MSG_ReadBytes( sizebuf_t *sb, void *pOut, int nBytes )
+qboolean MSG_ReadBytes( sizebuf_t *sb, void *out, size_t maxBytes, int bytes )
 {
-	return MSG_ReadBits( sb, pOut, nBytes << 3 );
+	return MSG_ReadBits( sb, out, maxBytes, bytes << 3 );
 }
 
 static char *MSG_ReadStringExt( sizebuf_t *sb, qboolean bLine )
@@ -851,14 +839,20 @@ char *MSG_ReadStringLine( sizebuf_t *sb )
 
 void MSG_ExciseBits( sizebuf_t *sb, int startbit, int bitstoremove )
 {
-	int	i, endbit = startbit + bitstoremove;
-	int	remaining_to_end = sb->nDataBits - endbit;
-	sizebuf_t	temp;
+	if( startbit < 0 || bitstoremove < 0 || startbit > sb->nDataBits - bitstoremove )
+	{
+		sb->bOverflow = true;
+		return;
+	}
 
-	MSG_StartWriting( &temp, sb->pData, MSG_GetMaxBytes( sb ), startbit, -1 );
+	int endbit = startbit + bitstoremove;
+	int remaining_to_end = sb->nDataBits - endbit;
+	sizebuf_t temp;
+
+	MSG_StartWriting( &temp, sb->pData, 0, startbit, sb->nDataBits );
 	MSG_SeekToBit( sb, endbit, SEEK_SET );
 
-	for( i = 0; i < remaining_to_end; i++ )
+	for( int i = 0; i < remaining_to_end; i++ )
 	{
 		MSG_WriteOneBit( &temp, MSG_ReadOneBit( sb ));
 	}
@@ -948,7 +942,7 @@ static void Test_Buffer_Read( void )
 	TASSERT_EQp( sb.pData, (void *)g_testbuf );
 	TASSERT_EQi( sb.bOverflow, false );
 
-	MSG_ReadBytes( &sb, buf, 4 );
+	MSG_ReadBytes( &sb, buf, sizeof( buf ), 4 );
 	TASSERT( !memcmp( buf, "asdf", 4 ));
 	TASSERT_EQi( sb.iCurBit, 32 );
 	TASSERT_EQi( sb.bOverflow, false );
@@ -1010,6 +1004,138 @@ static void Test_Buffer_ExciseBits( void )
 
 	MSG_SeekToBit( &sb, 7 << 3, SEEK_SET );
 	TASSERT_EQi( MSG_ReadUBitLong( &sb, 4 ), 0xa );
+
+	// buffer isn't byte-aligned, the last bits must survive
+	memcpy( testdata, g_testbuf, BitByte( g_testbuf_bits ));
+
+	MSG_StartWriting( &sb, testdata, 0, 0, g_testbuf_bits );
+	MSG_ExciseBits( &sb, 8, 3 );
+
+	TASSERT_EQi( MSG_CheckOverflow( &sb ), false );
+	TASSERT_EQi( MSG_GetMaxBits( &sb ), g_testbuf_bits - 3 );
+
+	MSG_SeekToBit( &sb, ( g_testbuf_bits & ~7 ) - 3, SEEK_SET );
+	TASSERT_EQi( MSG_ReadUBitLong( &sb, 4 ), 0xa );
+
+	// out of range excisions must leave the buffer intact
+	memcpy( testdata, g_testbuf, BitByte( g_testbuf_bits ));
+
+	MSG_StartWriting( &sb, testdata, 0, 0, g_testbuf_bits );
+	MSG_ExciseBits( &sb, -8, 16 );
+
+	TASSERT_EQi( MSG_CheckOverflow( &sb ), true );
+	TASSERT_EQi( MSG_GetMaxBits( &sb ), g_testbuf_bits );
+
+	MSG_StartWriting( &sb, testdata, 0, 0, g_testbuf_bits );
+	MSG_ExciseBits( &sb, 80, 16 );
+
+	TASSERT_EQi( MSG_CheckOverflow( &sb ), true );
+	TASSERT_EQi( MSG_GetMaxBits( &sb ), g_testbuf_bits );
+	TASSERT( !memcmp( testdata, g_testbuf, BitByte( g_testbuf_bits )));
+}
+
+static void Test_Buffer_NegativeBit( void )
+{
+	// guard dword to detect writes before the buffer
+	uint32_t storage[2] = { 0x11223344, 0x55667788 };
+	byte *data = (byte *)&storage[1];
+	sizebuf_t sb;
+
+	MSG_StartReading( &sb, data, sizeof( storage[1] ), -8, -1 );
+	TASSERT_EQi( MSG_ReadByte( &sb ), 0 );
+	TASSERT_EQi( sb.bOverflow, true );
+
+	MSG_StartWriting( &sb, data, sizeof( storage[1] ), -8, -1 );
+	MSG_WriteByte( &sb, 0xff );
+	TASSERT_EQi( sb.bOverflow, true );
+
+	MSG_StartWriting( &sb, data, sizeof( storage[1] ), -1, -1 );
+	MSG_WriteOneBit( &sb, 1 );
+	TASSERT_EQi( sb.bOverflow, true );
+
+	TASSERT_EQi( storage[0], 0x11223344 );
+	TASSERT_EQi( storage[1], 0x55667788 );
+}
+
+static void Test_Buffer_BitAngle( void )
+{
+	// expected values are produced by GoldSrc's MSG_WriteBitAngle
+	const struct
+	{
+		float angle;
+		int numbits;
+		uint result;
+	} test_data[] =
+	{
+		{ 0.0f, 16, 0 },
+		{ 90.0f, 16, 16384 },
+		{ 180.0f, 16, 32768 },
+		{ 359.99f, 16, 65534 },
+		{ 360.0f, 16, 0 },
+		{ 720.5f, 16, 91 },
+		{ 45.123f, 16, 8214 },
+		{ -1.0f, 16, 65354 },
+		{ -90.0f, 16, 49152 },
+		{ -0.001f, 16, 0 },
+		{ -179.99f, 16, 32770 },
+		{ -360.0f, 16, 0 },
+		{ -45.123f, 16, 57322 },
+		{ -720.5f, 16, 65445 },
+		{ -1.0f, 12, 4085 },
+		{ 100.7f, 12, 1145 },
+	};
+	sizebuf_t sb;
+	char testdata[0x100];
+
+	MSG_Init( &sb, __func__, testdata, sizeof( testdata ));
+
+	for( int i = 0; i < ARRAYSIZE( test_data ); i++ )
+		MSG_WriteBitAngle( &sb, test_data[i].angle, test_data[i].numbits );
+
+	MSG_SeekToBit( &sb, 0, SEEK_SET );
+
+	for( int i = 0; i < ARRAYSIZE( test_data ); i++ )
+		TASSERT_EQi( MSG_ReadUBitLong( &sb, test_data[i].numbits ), test_data[i].result );
+}
+
+static void Test_Buffer_BadBitCount( void )
+{
+	const int bad[] = { -1, 0, 33 };
+	uint32_t storage[2];
+	sizebuf_t sb;
+
+	for( int i = 0; i < ARRAYSIZE( bad ); i++ )
+	{
+		storage[0] = storage[1] = 0xffffffff;
+
+		MSG_StartWriting( &sb, storage, sizeof( storage ), 5, -1 );
+		MSG_WriteUBitLong( &sb, 0, bad[i] );
+		MSG_WriteSBitLong( &sb, -1, bad[i] );
+		TASSERT_EQi( sb.iCurBit, 5 );
+		TASSERT_EQi( sb.bOverflow, false );
+		TASSERT_EQi( storage[0], 0xffffffff );
+		TASSERT_EQi( storage[1], 0xffffffff );
+
+		MSG_StartReading( &sb, storage, sizeof( storage ), 32, -1 );
+		TASSERT_EQi( MSG_ReadUBitLong( &sb, bad[i] ), 0 );
+		TASSERT_EQi( MSG_ReadSBitLong( &sb, bad[i] ), 0 );
+		TASSERT_EQi( sb.iCurBit, 32 );
+		TASSERT_EQi( sb.bOverflow, false );
+	}
+
+	// a signed 1-bit value is only a sign bit
+	storage[0] = storage[1] = 0;
+	MSG_StartWriting( &sb, storage, sizeof( storage ), 31, -1 );
+	MSG_WriteSBitLong( &sb, -1, 1 );
+	MSG_WriteSBitLong( &sb, 0, 1 );
+	TASSERT_EQi( sb.iCurBit, 33 );
+	TASSERT_EQi( storage[0], LittleLong( 0x80000000 ));
+	TASSERT_EQi( storage[1], 0 );
+
+	MSG_SeekToBit( &sb, 31, SEEK_SET );
+	TASSERT_EQi( MSG_ReadSBitLong( &sb, 1 ), -1 );
+	TASSERT_EQi( MSG_ReadSBitLong( &sb, 1 ), 0 );
+	TASSERT_EQi( sb.iCurBit, 33 );
 }
 
 void Test_RunBuffer( void )
@@ -1018,6 +1144,9 @@ void Test_RunBuffer( void )
 	TRUN( Test_Buffer_Write( ));
 	TRUN( Test_Buffer_Read( ));
 	TRUN( Test_Buffer_ExciseBits( ));
+	TRUN( Test_Buffer_NegativeBit( ));
+	TRUN( Test_Buffer_BitAngle( ));
+	TRUN( Test_Buffer_BadBitCount( ));
 }
 
 #endif // XASH_ENGINE_TESTS

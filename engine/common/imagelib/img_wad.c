@@ -19,6 +19,43 @@ GNU General Public License for more details.
 #include "studio.h"
 #include "sprite.h"
 #include "qfont.h"
+#include "swaplib.h"
+
+le_struct_begin( charinfo_swap )
+	le_struct_field( charinfo, startoffset )
+	le_struct_field( charinfo, charwidth )
+le_struct_end();
+
+le_struct_begin( qfont_swap )
+	le_struct_field( qfont_t, width )
+	le_struct_field( qfont_t, height )
+	le_struct_field( qfont_t, rowcount )
+	le_struct_field( qfont_t, rowheight )
+	le_struct_array_child( qfont_t, fontinfo, charinfo_swap, NUM_GLYPHS )
+le_struct_end();
+
+le_struct_begin( lmp_swap )
+	le_struct_field( lmp_t, width )
+	le_struct_field( lmp_t, height )
+le_struct_end();
+
+le_struct_begin( mip_swap )
+	le_struct_field( mip_t, width )
+	le_struct_field( mip_t, height )
+	le_struct_array( mip_t, offsets, 4 )
+le_struct_end();
+
+le_struct_begin( dwadinfo_swap )
+	le_struct_field( dwadinfo_t, ident )
+	le_struct_field( dwadinfo_t, numlumps )
+	le_struct_field( dwadinfo_t, infotableofs )
+le_struct_end();
+
+le_struct_begin( dlumpinfo_swap )
+	le_struct_field( dlumpinfo_t, filepos )
+	le_struct_field( dlumpinfo_t, disksize )
+	le_struct_field( dlumpinfo_t, size )
+le_struct_end();
 
 /*
 ============
@@ -87,9 +124,6 @@ Image_LoadFNT
 qboolean Image_LoadFNT( const char *name, const byte *buffer, fs_offset_t filesize )
 {
 	qfont_t		font;
-	const byte	*pal, *fin;
-	size_t		size;
-	int		numcolors;
 
 	if( image.hint == IL_HINT_Q1 )
 		return false; // Quake1 doesn't have qfonts
@@ -98,9 +132,10 @@ qboolean Image_LoadFNT( const char *name, const byte *buffer, fs_offset_t filesi
 		return false;
 
 	memcpy( &font, buffer, sizeof( font ));
+	le_struct_swap( qfont_swap, &font );
 
 	// last sixty four bytes - what the hell ????
-	size = sizeof( qfont_t ) - 4 + ( font.height * font.width * QCHAR_WIDTH ) + sizeof( short ) + 768 + 64;
+	size_t size = sizeof( qfont_t ) - 4 + ( font.height * font.width * QCHAR_WIDTH ) + sizeof( short ) + 768 + 64;
 
 	if( size != filesize )
 	{
@@ -118,9 +153,10 @@ qboolean Image_LoadFNT( const char *name, const byte *buffer, fs_offset_t filesi
 	if( !Image_LumpValidSize( name ))
 		return false;
 
-	fin = buffer + sizeof( font ) - 4;
-	pal = fin + (image.width * image.height);
-	numcolors = *(short *)pal, pal += sizeof( short );
+	const byte *fin = buffer + sizeof( font ) - 4;
+	const byte *pal = fin + (image.width * image.height);
+	int numcolors = pal[0] | (pal[1] << 8);
+	pal += sizeof( short );
 
 	if( numcolors == 768 || numcolors == 256 )
 	{
@@ -159,20 +195,19 @@ Image_LoadMDL
 */
 qboolean Image_LoadMDL( const char *name, const byte *buffer, fs_offset_t filesize )
 {
-	byte		*fin;
-	size_t		pixels;
-	mstudiotexture_t	*pin;
-	int		flags;
+	mstudiotexture_t *pin = (mstudiotexture_t *)buffer;
+	byte *fin = (byte *)g_mdltexdata;
 
-	pin = (mstudiotexture_t *)buffer;
-	flags = pin->flags;
+	g_mdltexdata = NULL;
+
+	if( !fin )
+		return false;
+
+	int flags = pin->flags;
 
 	image.width = pin->width;
 	image.height = pin->height;
-	pixels = image.width * image.height;
-	fin = (byte *)g_mdltexdata;
-	ASSERT(fin);
-	g_mdltexdata = NULL;
+	size_t pixels = image.width * image.height;
 
 	if( !Image_ValidSize( name ))
 		return false;
@@ -211,7 +246,6 @@ qboolean Image_LoadSPR( const char *name, const byte *buffer, fs_offset_t filesi
 {
 	dspriteframe_t	pin;	// identical for q1\hl sprites
 	qboolean		truecolor = false;
-	byte *fin;
 
 	if( image.hint == IL_HINT_HL )
 	{
@@ -232,10 +266,10 @@ qboolean Image_LoadSPR( const char *name, const byte *buffer, fs_offset_t filesi
 	image.width = pin.width;
 	image.height = pin.height;
 
-	if( filesize < image.width * image.height )
+	if( filesize < (fs_offset_t)image.width * image.height )
 		return false;
 
-	if( filesize == ( image.width * image.height * 4 ))
+	if( filesize == (fs_offset_t)image.width * image.height * 4 )
 		truecolor = true;
 
 	// sorry, can't validate palette rendermode
@@ -250,12 +284,14 @@ qboolean Image_LoadSPR( const char *name, const byte *buffer, fs_offset_t filesi
 		SetBits( image.flags, IMAGE_ONEBIT_ALPHA );
 		// intentionally fallthrough
 	case LUMP_GRADIENT:
+		SetBits( image.flags, IMAGE_HAS_ALPHA );
+		break;
 	case LUMP_QUAKE1:
 		SetBits( image.flags, IMAGE_HAS_ALPHA );
 		break;
 	}
 
-	fin =  (byte *)(buffer + sizeof(dspriteframe_t));
+	byte *fin =  (byte *)(buffer + sizeof(dspriteframe_t));
 
 	if( truecolor )
 	{
@@ -279,7 +315,6 @@ qboolean Image_LoadLMP( const char *name, const byte *buffer, fs_offset_t filesi
 	lmp_t	lmp;
 	byte	*fin, *pal;
 	int	rendermode;
-	int	i, pixels;
 
 	if( filesize < sizeof( lmp ))
 		return false;
@@ -297,19 +332,20 @@ qboolean Image_LoadLMP( const char *name, const byte *buffer, fs_offset_t filesi
 		fin = (byte *)buffer;
 
 		// need to remap transparent color from first to last entry
-		for( i = 0; i < 16384; i++ ) if( !fin[i] ) fin[i] = 0xFF;
+		for( int i = 0; i < 16384; i++ ) if( !fin[i] ) fin[i] = 0xFF;
 	}
 	else
 	{
 		fin = (byte *)buffer;
 		memcpy( &lmp, fin, sizeof( lmp ));
+		le_struct_swap( lmp_swap, &lmp );
 		image.width = lmp.width;
 		image.height = lmp.height;
 		rendermode = LUMP_NORMAL;
 		fin += sizeof( lmp );
 	}
 
-	pixels = image.width * image.height;
+	int pixels = image.width * image.height;
 
 	if( filesize < sizeof( lmp ) + pixels )
 		return false;
@@ -324,7 +360,7 @@ qboolean Image_LoadLMP( const char *name, const byte *buffer, fs_offset_t filesi
 		// HACKHACK: console background image shouldn't be transparent
 		if( !Q_stristr( name, "conback" ))
 		{
-			for( i = 0; i < pixels; i++ )
+			for( int i = 0; i < pixels; i++ )
 			{
 				if( fin[i] == 255 )
 				{
@@ -335,7 +371,7 @@ qboolean Image_LoadLMP( const char *name, const byte *buffer, fs_offset_t filesi
 			}
 		}
 		pal = fin + pixels;
-		numcolors = *(short *)pal;
+		numcolors = pal[0] | (pal[1] << 8);
 		if( numcolors != 256 ) pal = NULL; // corrupted lump ?
 		else pal += sizeof( short );
 	}
@@ -358,6 +394,25 @@ qboolean Image_LoadLMP( const char *name, const byte *buffer, fs_offset_t filesi
 	return Image_AddIndexedImageToPack( fin, image.width, image.height );
 }
 
+static int Image_FindBestBlack( const uint *pal )
+{
+	int min_color = 32;
+	int best_black = -1;
+
+	for( int i = 0; i < 256; i++ )
+	{
+		int color = pal[i] & 0xFFFFFF;
+
+		if( color < min_color )
+		{
+			min_color = color;
+			best_black = i;
+		}
+	}
+
+	return best_black;
+}
+
 /*
 =============
 Image_LoadMIP
@@ -369,13 +424,15 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 	qboolean	hl_texture;
 	byte	*fin, *pal;
 	int	ofs[4], rendermode;
-	int	i, pixels, numcolors;
+	int	numcolors;
 	uint	reflectivity[3] = { 0, 0, 0 };
 
 	if( filesize < sizeof( mip ))
 		return false;
 
 	memcpy( &mip, buffer, sizeof( mip ));
+	if( !Image_CheckFlag( IL_HOST_ENDIAN ))
+		le_struct_swap( mip_swap, &mip );
 	image.width = mip.width;
 	image.height = mip.height;
 
@@ -383,14 +440,14 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 		return false;
 
 	memcpy( ofs, mip.offsets, sizeof( ofs ));
-	pixels = image.width * image.height;
+	int pixels = image.width * image.height;
 
 	if( image.hint != IL_HINT_Q1 && filesize >= (int)sizeof(mip) + ((pixels * 85)>>6) + sizeof(short) + 768)
 	{
 		// half-life 1.0.0.1 mip version with palette
 		fin = (byte *)buffer + mip.offsets[0];
 		pal = (byte *)buffer + mip.offsets[0] + (((image.width * image.height) * 85)>>6);
-		numcolors = *(short *)pal;
+		numcolors = pal[0] | (pal[1] << 8);
 		if( numcolors != 256 ) pal = NULL; // corrupted mip ?
 		else pal += sizeof( short ); // skip colorsize
 
@@ -416,28 +473,27 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 		}
 		else
 		{
-			int	pal_type;
-
 			// NOTE: we can have luma-pixels if quake1 texture
 			// converted into the hl texture but palette leave unchanged
 			// this is a good reason for using fullbright pixels
-			pal_type = Image_ComparePalette( pal );
-
-			// check for luma pixels (but ignore liquid textures because they have no lightmap)
-			if( mip.name[0] != '*' && mip.name[0] != '!' && pal_type == PAL_QUAKE1 )
-			{
-				for( i = 0; i < image.width * image.height; i++ )
-				{
-					if( fin[i] > 224 )
-					{
-						image.flags |= IMAGE_HAS_LUMA;
-						break;
-					}
-				}
-			}
+			const int pal_type = Image_ComparePalette( pal );
 
 			if( pal_type == PAL_QUAKE1 )
 			{
+				// check for luma pixels (but ignore liquid textures because they have no lightmap)
+				if( mip.name[0] != '*' && mip.name[0] != '!' )
+				{
+					for( int i = 0; i < image.width * image.height; i++ )
+					{
+						if( fin[i] > 224 )
+						{
+							SetBits( image.flags, IMAGE_HAS_LUMA );
+							image.black_pixel = 0;
+							break;
+						}
+					}
+				}
+
 				SetBits( image.flags, IMAGE_QUAKEPAL );
 
 				// if texture was converted from quake to half-life with no palette changes
@@ -448,11 +504,30 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 			{
 				// half-life mips need texgamma applied
 				rendermode = LUMP_TEXGAMMA;
+
+				// three checks here: check if we can load luma, check the texture name and, finally,
+				// validate that palette isn't NULL
+				if( Image_CheckFlag( IL_ALLOW_WAD3_LUMA )
+					&& ( mip.name[0] == '~' || ( mip.name[0] == '+' && isdigit((byte)mip.name[1] ) && mip.name[2] == '~' ))
+					&& pal != NULL )
+				{
+					SetBits( image.flags, IMAGE_HAS_LUMA );
+				}
 			}
 		}
 
 		Image_GetPaletteLMP( pal, rendermode );
 		image.d_currentpal[255] &= 0xFFFFFF;
+
+		if( rendermode == LUMP_TEXGAMMA && FBitSet( image.flags, IMAGE_HAS_LUMA ))
+		{
+			// thanks to Unkle Mike for an idea of looking best black pixel
+			image.black_pixel = Image_FindBestBlack( image.d_currentpal );
+
+			// failed to find good pixel, refuse to load luma
+			if( image.black_pixel == -1 )
+				ClearBits( image.flags, IMAGE_HAS_LUMA );
+		}
 	}
 	else if( image.hint != IL_HINT_HL && filesize >= (int)sizeof(mip) + ((pixels * 85)>>6))
 	{
@@ -464,15 +539,15 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 		hl_texture = false;
 
 		// check for luma and alpha pixels
-		if( !image.custom_palette )
+		// don't apply luma to water surfaces because they have no lightmap
+		if( !image.custom_palette && mip.name[0] != '*' && mip.name[0] != '!' )
 		{
-			for( i = 0; i < image.width * image.height; i++ )
+			for( int i = 0; i < image.width * image.height; i++ )
 			{
 				if( fin[i] > 224 && fin[i] != 255 )
 				{
-					// don't apply luma to water surfaces because they have no lightmap
-					if( mip.name[0] != '*' && mip.name[0] != '!' )
-						image.flags |= IMAGE_HAS_LUMA;
+					SetBits( image.flags, IMAGE_HAS_LUMA );
+					image.black_pixel = 0;
 					break;
 				}
 			}
@@ -481,7 +556,7 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 		// Arcane Dimensions has the transparent textures
 		if( Q_strrchr( name, '{' ))
 		{
-			for( i = 0; i < image.width * image.height; i++ )
+			for( int i = 0; i < image.width * image.height; i++ )
 			{
 				if( fin[i] == 255 )
 				{
@@ -533,7 +608,7 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 		else
 		{
 			// calc texture reflectivity
-			for( i = 0; i < 256; i++ )
+			for( int i = 0; i < 256; i++ )
 			{
 				reflectivity[0] += pal[i*3+0];
 				reflectivity[1] += pal[i*3+1];
@@ -557,105 +632,99 @@ Image_LoadWAD
 */
 qboolean Image_LoadWAD( const char *name, const byte *buffer, fs_offset_t filesize )
 {
-	const dwadinfo_t    *header;
-	const dlumpinfo_t   *lumps;
-	const unsigned char *mipdata;
-	int i, j;
+	dwadinfo_t whdr;
+
+	// only used for player decals in tempdecal.wad: a single lump laid out like Image_SaveWAD and GoldSrc write it, reject anything else
+	if( !Image_CheckFlag( IL_LOAD_PLAYER_DECAL ))
+		return false;
 
 	if( !buffer || filesize < sizeof( dwadinfo_t ))
 		return false;
 
-	header = (const dwadinfo_t *)buffer;
-	if( header->numlumps <= 0 || header->infotableofs <= 0 || header->infotableofs >= (int)filesize )
+	memcpy( &whdr, buffer, sizeof( whdr ));
+	le_struct_swap( dwadinfo_swap, &whdr );
+	if( whdr.ident != IDWAD3HEADER || whdr.numlumps != 1 )
 		return false;
 
-	lumps = (const dlumpinfo_t *)((const unsigned char *)buffer + header->infotableofs );
+	if( whdr.infotableofs < (int)sizeof( dwadinfo_t ) || whdr.infotableofs > filesize - (fs_offset_t)sizeof( dlumpinfo_t ))
+		return false;
 
-	for( i = 0; i < header->numlumps; ++i )
+	dlumpinfo_t lump;
+	memcpy( &lump, buffer + whdr.infotableofs, sizeof( lump ));
+	le_struct_swap( dlumpinfo_swap, &lump );
+
+	if( lump.type != TYP_MIPTEX && lump.type != TYP_PALETTE )
+		return false;
+
+	if( lump.filepos < 0 || lump.disksize < (int)sizeof( mip_t ) || lump.filepos > filesize - lump.disksize )
+		return false;
+
+	const byte *mipdata = buffer + lump.filepos;
+
+	mip_t mip;
+	memcpy( &mip, mipdata, sizeof( mip ));
+	le_struct_swap( mip_swap, &mip );
+	uint32_t width = mip.width;
+	uint32_t height = mip.height;
+
+	if( width <= 0 || height <= 0 || width > 256 || height > 256 )
+		return false;
+
+	// four mips right after the header, then palette size and the palette itself
+	uint32_t m0size = width * height;
+	uint32_t mipsize = m0size + m0size / 4 + m0size / 16 + m0size / 64;
+
+	if( mip.offsets[0] != sizeof( mip_t ) || (uint32_t)lump.disksize < sizeof( mip_t ) + mipsize + sizeof( short ) + 768 )
+		return false;
+
+	const byte *pixels = mipdata + sizeof( mip_t );
+	const byte *palette = pixels + mipsize + sizeof( short );
+	int numcolors = pixels[mipsize] | ( pixels[mipsize + 1] << 8 );
+
+	if( numcolors != 256 )
+		return false;
+
+	Image_Reset();
+	image.width = width;
+	image.height = height;
+	image.type = PF_RGBA_32;
+	image.flags = IMAGE_HAS_COLOR | IMAGE_HAS_ALPHA;
+	image.size = m0size * 4;
+	image.rgba = Mem_Malloc( host.imagepool, image.size );
+	image.palette = NULL;
+
+	if( lump.type == TYP_PALETTE )
 	{
-		const unsigned char *pixels, *palette, *use_palette;
-		unsigned char grad_palette[256 * 3];
-		int mip_size;
-		mip_t mip;
-		uint32_t      width, height, offset0;
-		uint32_t      m0size, m1size, m2size, m3size;
-		qboolean      alpha_mode = false;
-		unsigned char frontR = 0, frontG = 0, frontB = 0;
-		float t;
-		byte  idx;
+		// gradient decal: last palette color, index is alpha
+		SetBits( image.flags, IMAGE_COLORINDEX );
 
-		if( lumps[i].type != TYP_MIPTEX && lumps[i].type != TYP_PALETTE )
-			continue;
+		image.fogParams[0] = palette[255 * 3 + 0];
+		image.fogParams[1] = palette[255 * 3 + 1];
+		image.fogParams[2] = palette[255 * 3 + 2];
+		image.fogParams[3] = VectorAvg( image.fogParams );
 
-		// get lump data and validate
-		mipdata = (const unsigned char *)buffer + lumps[i].filepos;
-		mip_size = lumps[i].disksize;
-		if( lumps[i].filepos < 0 || lumps[i].filepos + mip_size > (int)filesize )
-			continue;
-
-		memcpy( &mip, mipdata, sizeof( mip ));
-		width = mip.width;
-		height = mip.height;
-
-		if( width <= 0 || height <= 0 || width > 256 || height > 256 )
-			continue;
-
-		offset0 = mip.offsets[0];
-		if( offset0 == 0 || offset0 + width * height > (uint32_t)mip_size )
-			continue;
-
-		pixels = mipdata + offset0;
-		m0size = width * height;
-		m1size = m0size / 4;
-		m2size = m0size / 16;
-		m3size = m0size / 64;
-		palette = mipdata + 0x28 + m0size + m1size + m2size + m3size + 2;
-		use_palette = palette;
-
-		// handle gradient palette
-		if( lumps[i].type == TYP_PALETTE )
+		for( uint32_t j = 0; j < m0size; j++ )
 		{
-			// gradient palette
-			const unsigned char *frontColorPtr = palette + 255 * 3;
-			frontR = frontColorPtr[0];
-			frontG = frontColorPtr[1];
-			frontB = frontColorPtr[2];
-			for( j = 0; j < 256; ++j )
-			{
-				t = j / 255.0f;
-				grad_palette[j * 3 + 0] = (unsigned char)( frontR * t );
-				grad_palette[j * 3 + 1] = (unsigned char)( frontG * t );
-				grad_palette[j * 3 + 2] = (unsigned char)( frontB * t );
-			}
-			use_palette = grad_palette;
-			alpha_mode = true; // gradient
+			image.rgba[j * 4 + 0] = image.fogParams[0];
+			image.rgba[j * 4 + 1] = image.fogParams[1];
+			image.rgba[j * 4 + 2] = image.fogParams[2];
+			image.rgba[j * 4 + 3] = pixels[j];
 		}
-
-		// prepare image structure
-		Image_Reset();
-		image.width = width;
-		image.height = height;
-		image.type = PF_RGBA_32;
-		image.flags = IMAGE_HAS_COLOR | IMAGE_HAS_ALPHA;
-		image.size = width * height * 4;
-		image.rgba = Mem_Malloc( host.imagepool, image.size );
-		image.palette = NULL;
-
-		// convert indexed pixels to RGBA
-		for( j = 0; j < (int)( width * height ); ++j )
-		{
-			idx = pixels[j];
-			image.rgba[j * 4 + 0] = use_palette[idx * 3 + 0];
-			image.rgba[j * 4 + 1] = use_palette[idx * 3 + 1];
-			image.rgba[j * 4 + 2] = use_palette[idx * 3 + 2];
-			if( alpha_mode )
-				image.rgba[j * 4 + 3] = idx; // soft transparency
-			else
-				image.rgba[j * 4 + 3] = ( idx == 255 ) ? 0 : 255; // classic
-		}
-		return true;
 	}
-	return false;
+	else
+	{
+		for( uint32_t j = 0; j < m0size; j++ )
+		{
+			byte idx = pixels[j];
+
+			image.rgba[j * 4 + 0] = palette[idx * 3 + 0];
+			image.rgba[j * 4 + 1] = palette[idx * 3 + 1];
+			image.rgba[j * 4 + 2] = palette[idx * 3 + 2];
+			image.rgba[j * 4 + 3] = ( idx == 255 ) ? 0 : 255;
+		}
+	}
+
+	return true;
 }
 
 /*
@@ -665,69 +734,78 @@ Image_SaveWAD
 */
 qboolean Image_SaveWAD( const char *name, rgbdata_t *pix )
 {
-	int         m0size, m1size, m2size, m3size;
-	byte        *mip1_data = NULL, *mip2_data = NULL, *mip3_data = NULL;
-	const byte  *palette;
-	byte        grad_palette[256 * 3];
-	file_t      *f;
-	dwadinfo_t  header;
-	mip_t       miptex;
-	long        infotableofs;
-	dlumpinfo_t lump;
-	fs_offset_t pad;
-	int         i;
-	qboolean    result = false;
-	int         lump_type = ( pix->flags & IMAGE_GRADIENT_DECAL ) ? TYP_PALETTE : TYP_MIPTEX;
-	short       palette_size = 256;
-	int         infotableofs32 = 0;
-
 	if( !pix || !pix->buffer )
 		return false;
 
-	palette = pix->palette ? pix->palette : (const byte *)image.palette;
+	const int lump_type = ( pix->flags & IMAGE_GRADIENT_DECAL ) ? TYP_PALETTE : TYP_MIPTEX;
 
-	m0size = pix->width * pix->height;
-	m1size = m0size / 4;
-	m2size = m0size / 16;
-	m3size = m0size / 64;
+	int m0size = pix->width * pix->height;
+	int m1size = m0size / 4;
+	int m2size = m0size / 16;
+	int m3size = m0size / 64;
 
-	mip1_data = (byte *)Mem_Malloc( host.imagepool, m1size );
-	mip2_data = (byte *)Mem_Malloc( host.imagepool, m2size );
-	mip3_data = (byte *)Mem_Malloc( host.imagepool, m3size );
-	if( !mip1_data || !mip2_data || !mip3_data )
-		goto cleanup;
+	byte *mip1_data = Mem_Malloc( host.imagepool, m1size );
+	byte *mip2_data = Mem_Malloc( host.imagepool, m2size );
+	byte *mip3_data = Mem_Malloc( host.imagepool, m3size );
+	if( !mip1_data || !mip2_data || !mip3_data ) // Mem_Malloc never returns NULL, but keep this check anyway
+	{
+		Mem_Free( mip1_data );
+		Mem_Free( mip2_data );
+		Mem_Free( mip3_data );
+		return false;
+	}
 
 	Image_GenerateMipmaps( pix->buffer, pix->width, pix->height, mip1_data, mip2_data, mip3_data );
 
-	memset( &miptex, 0, sizeof( mip_t ));
-	Q_strncpy( miptex.name, "{LOGO", sizeof( miptex.name ));
-	miptex.width = pix->width;
-	miptex.height = pix->height;
-	miptex.offsets[0] = sizeof( mip_t );
-	miptex.offsets[1] = miptex.offsets[0] + m0size;
-	miptex.offsets[2] = miptex.offsets[1] + m1size;
-	miptex.offsets[3] = miptex.offsets[2] + m2size;
-
-	f = FS_Open( name, "wb", false );
+	file_t *f = FS_Open( name, "wb", false );
 	if( !f )
-		goto cleanup;
+	{
+		Mem_Free( mip1_data );
+		Mem_Free( mip2_data );
+		Mem_Free( mip3_data );
+		return false;
+	}
 
-	memset( &header, 0, sizeof( header ));
-	header.ident = IDWAD3HEADER;
-	header.numlumps = 1;
+	{
+		dwadinfo_t header =
+		{
+			.ident = IDWAD3HEADER,
+			.numlumps = 1,
+		};
+		le_struct_swap( dwadinfo_swap, &header );
+		FS_Write( f, &header, sizeof( header ));
+	}
 
-	FS_Write( f, &header, sizeof( header ));
+	mip_t miptex = {
+		.name = "{LOGO",
+		.width = pix->width,
+		.height = pix->height,
+		.offsets[0] = sizeof( mip_t ),
+		.offsets[1] = sizeof( mip_t ) + m0size,
+		.offsets[2] = sizeof( mip_t ) + m0size + m1size,
+		.offsets[3] = sizeof( mip_t ) + m0size + m1size + m2size,
+	};
+	le_struct_swap( mip_swap, &miptex );
 	FS_Write( f, &miptex, sizeof( mip_t ));
+	le_struct_swap( mip_swap, &miptex );
+
 	FS_Write( f, pix->buffer, m0size );
 	FS_Write( f, mip1_data, m1size );
 	FS_Write( f, mip2_data, m2size );
 	FS_Write( f, mip3_data, m3size );
-	FS_Write( f, &palette_size, sizeof( short ));
+
+	{
+		short palette_size = LittleShort( 256 );
+		FS_Write( f, &palette_size, sizeof( short ));
+	}
+
+	const byte *palette = pix->palette ? pix->palette : (const byte *)image.palette;
 
 	if( lump_type == TYP_PALETTE )
 	{
 		const byte *frontColorPtr = palette + 255 * 3;
-		for( i = 0; i < 256; ++i )
+		byte grad_palette[256 * 3];
+		for( int i = 0; i < 256; ++i )
 		{
 			float t = i / 255.0f;
 			grad_palette[i * 3 + 0] = (byte)( frontColorPtr[0] * t );
@@ -742,33 +820,37 @@ qboolean Image_SaveWAD( const char *name, rgbdata_t *pix )
 	}
 
 	// padding up to a multiple of 4
-	pad = (( FS_Tell( f ) + 3 ) & ~3 ) - FS_Tell( f );
-	for( i = 0; i < pad; ++i )
-		FS_Write( f, (const void *)&(char){0}, 1 );
+	fs_offset_t pad = (( FS_Tell( f ) + 3 ) & ~3 ) - FS_Tell( f );
+	for( int i = 0; i < pad; ++i )
+	{
+		byte x = 0;
+		FS_Write( f, &x, 1 );
+	}
 
-	infotableofs = FS_Tell( f );
-	memset( &lump, 0, sizeof( lump ));
-	lump.filepos = sizeof( dwadinfo_t );
-	lump.disksize = (int)( miptex.offsets[3] + m3size + sizeof( short ) + 256 * 3 );
-	lump.size = lump.disksize;
-	lump.type = (char)lump_type;
-	lump.attribs = 0;
-	Q_strncpy( lump.name, "tempdecal", sizeof( lump.name ));
-	FS_Write( f, &lump, sizeof( lump ));
+	fs_offset_t infotableofs = FS_Tell( f );
+
+	{
+		dlumpinfo_t lump =
+		{
+			.filepos = sizeof( dwadinfo_t ),
+			.disksize = (int)( miptex.offsets[3] + m3size + sizeof( short ) + 256 * 3 ),
+			.size = (int)( miptex.offsets[3] + m3size + sizeof( short ) + 256 * 3 ),
+			.type = (char)lump_type,
+			.attribs = 0,
+			.name = "tempdecal",
+		};
+		le_struct_swap( dlumpinfo_swap, &lump );
+		FS_Write( f, &lump, sizeof( lump ));
+	}
 
 	FS_Seek( f, offsetof( dwadinfo_t, infotableofs ), SEEK_SET );
-	infotableofs32 = (int)infotableofs;
+	int infotableofs32 = LittleLong((int)infotableofs );
 	FS_Write( f, &infotableofs32, sizeof( int ));
 
 	FS_Close( f );
-	result = true;
 
-cleanup:
-	if( mip1_data )
-		Mem_Free( mip1_data );
-	if( mip2_data )
-		Mem_Free( mip2_data );
-	if( mip3_data )
-		Mem_Free( mip3_data );
-	return result;
+	Mem_Free( mip1_data );
+	Mem_Free( mip2_data );
+	Mem_Free( mip3_data );
+	return true;
 }
