@@ -21,7 +21,8 @@ GNU General Public License for more details.
 
 #define DEVICE_HAPTIC_NAME "VIBRATOR_SERVICE" // how SDL names the built-in vibrator
 
-#define HAPTIC_LEVELS 8
+#define HAPTIC_LEVELS          8
+#define HAPTIC_MAX_DURATION_MS 65535
 
 static SDL_Haptic *g_device_haptic;
 static qboolean g_haptic_inited;
@@ -130,7 +131,7 @@ qboolean SDLash_DeviceVibrate( float time, int low_freq, int high_freq )
 
 	// screen shake calls this every frame, don't restart the motor if nothing changed
 	int level = (int)ceil( strength * ( HAPTIC_LEVELS / 65535.0f ));
-	Uint32 ms = (Uint32)ceil( time );
+	Uint32 ms = (Uint32)ceil( Q_min( time, HAPTIC_MAX_DURATION_MS ));
 	double now = Platform_DoubleTime();
 
 	if( level == g_haptic_level && ms == g_haptic_ms && ( now - g_haptic_start ) * 1000.0 < ms * 0.5 )
