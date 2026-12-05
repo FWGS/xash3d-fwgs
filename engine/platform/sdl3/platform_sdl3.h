@@ -19,6 +19,11 @@ GNU General Public License for more details.
 #include <SDL3/SDL.h>
 #include "platform/platform.h"
 
+// phone vibrator via SDL haptic (VIBRATOR_SERVICE), Android only, see platform/sdl*/vibrate_sdl*.c
+#if XASH_ANDROID
+#define XASH_DEVICE_HAPTIC 1
+#endif
+
 #define Con_PrintSDLError( func ) \
 	Con_Printf( S_ERROR "%s: %s: %s\n", __func__, func, SDL_GetError( ));
 
@@ -38,16 +43,14 @@ void SDLash_HandleGamepadEvent( const SDL_Event *ev );
 qboolean SDLash_GamepadVibrate( float time, int low_freq, int high_freq );
 
 //
-// haptic_sdl3.c
+// vibrate_sdl3.c
 //
-#if XASH_DEVICE_HAPTIC
+#ifdef XASH_DEVICE_HAPTIC
 void SDLash_InitHaptic( void );
 void SDLash_ShutdownHaptic( void );
-qboolean SDLash_DeviceVibrate( float time, int low_freq, int high_freq );
 #else
 static inline void SDLash_InitHaptic( void ) { }
 static inline void SDLash_ShutdownHaptic( void ) { }
-static inline qboolean SDLash_DeviceVibrate( float time, int low_freq, int high_freq ) { return false; }
 #endif
 
 //
