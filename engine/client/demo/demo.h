@@ -1,5 +1,5 @@
 /*
-demo.h - Interface for working with various demoformats.
+demo.h - interface for working with various demo formats
 Copyright (C) 2025 Garey
 
 This program is free software: you can redistribute it and/or modify
@@ -13,108 +13,70 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
 
-
-#ifndef DEMOINTERFACE_H
-#define DEMOINTERFACE_H
+#ifndef DEMO_H
+#define DEMO_H
 
 #include "common.h"
 #include "client.h"
-#include "cdll_int.h"
-
-typedef qboolean (*DEM_RECORD_START)( file_t *file );
-typedef qboolean (*DEM_RECORD_STOP)( file_t *file );
-typedef qboolean (*DEM_PLAY_START)( file_t *file );
-typedef qboolean (*DEM_PLAY_STOP)( file_t *file );
-typedef qboolean (*DEM_LIST_DEMO)( file_t *file );
-typedef qboolean (*DEM_CAN_HANDLE)( file_t *file );
-
-typedef void (*DEM_WRITE_USERCMD)( int cmdnumber );
-typedef void (*DEM_WRITE_CLIENTDATA)( client_data_t *cdata );
-typedef void (*DEM_WRITE_NETPACKET)( qboolean startup, int start, sizebuf_t *msg );
-typedef void (*DEM_WRITE_COMMAND)( const char *cmdname );
-typedef void (*DEM_WRITE_SOUND)( int channel, const char *sample, float vol, float attenuation, int flags, int pitch );
-typedef void (*DEM_WRITE_ANIM)( int anim, int body );
-typedef void (*DEM_WRITE_EVENT)( int flags, int idx, float delay, event_args_t *pargs );
-typedef void (*DEM_WRITE_DEMOMESSAGE)( int size, byte *buffer );
-typedef void (*DEM_INTERP_VIEWANGLES)( void );
-
-typedef qboolean (*DEM_READ_DEMOMESSAGE)( byte *buffer, size_t *length );
-
-typedef void (*DEM_RESET_HANDLER)( void );
-
-typedef double (*DEM_GET_HOSTFPS)( void );
 
 typedef struct
 {
-	float  starttime;
+	float starttime;
 	vec3_t viewangles;
 } demoangle_t;
-
-typedef demoangle_t demoangle_backup_t[ANGLE_BACKUP];
-
-typedef struct demo_interface_s
-{
-	DEM_RECORD_START      StartRecord;
-	DEM_RECORD_START      StopRecord;
-	DEM_RECORD_START      StartPlayback;
-	DEM_RECORD_START      StopPlayback;
-	DEM_LIST_DEMO         ListDemo;
-	DEM_CAN_HANDLE        CanHandle;
-	DEM_RESET_HANDLER     ResetHandler;
-	DEM_WRITE_ANIM        WriteAnim;
-	DEM_WRITE_CLIENTDATA  WriteClientData;
-	DEM_WRITE_EVENT       WriteEvent;
-	DEM_WRITE_NETPACKET   WriteNetPacket;
-	DEM_WRITE_SOUND       WriteSound;
-	DEM_WRITE_COMMAND     WriteStringCMD;
-	DEM_WRITE_USERCMD     WriteUserCmd;
-	DEM_WRITE_DEMOMESSAGE WriteDemoMesssage;
-	DEM_READ_DEMOMESSAGE  ReadDemoMessage;
-	DEM_GET_HOSTFPS       GetHostFPS;
-	DEM_INTERP_VIEWANGLES InterpolateAngles;
-} demo_interface_t;
 
 typedef struct demo_handler_s
 {
 	const char *name;
-	demo_interface_t funcs;
-	struct demo_handler_s *next;
+
+	// playback, the file is always cls.demofile
+	qboolean (*CanHandle)( file_t *file );
+	qboolean (*StartPlayback)( file_t *file );
+	void (*StopPlayback)( void );
+	qboolean (*ReadMessage)( byte *buffer, size_t *length );
+	void (*InterpolateAngles)( void );
+	double (*GetHostFPS)( void );
+
+	// demo info for listdemo command and menu, file position is undefined
+	void (*ListDemo)( file_t *file, const char *filename );
+	qboolean (*GetComment)( file_t *file, char *comment );
+
+	// recording, NULL for playback-only formats
+	qboolean (*StartRecord)( file_t *file );
+	void (*StopRecord)( file_t *file );
+	void (*WriteNetPacket)( qboolean startup, int start, sizebuf_t *msg );
+	void (*WriteUserCmd)( int cmdnumber );
+	void (*WriteUserMessage)( int size, byte *buffer );
+	void (*WriteJumpTime)( void );
+	void (*WriteClientData)( const client_data_t *cdata );
+	void (*WriteEvent)( int flags, int idx, float delay, const event_args_t *args );
+	void (*WriteSound)( int channel, const char *sample, float vol, float attn, int flags, int pitch );
+	void (*WriteAnim)( int anim, int body );
+	void (*WriteStringCmd)( const char *cmd );
 } demo_handler_t;
 
-void DEM_Init( void );
-void DEM_RegisterHandler( demo_handler_t *handler );
-void DEM_ResetHandler( void );
+extern const demo_handler_t demo_handler_xash;
+extern const demo_handler_t demo_handler_gs;
+extern const demo_handler_t demo_handler_quake;
 
+//
+// demo.c
+//
+void DEM_SelectRecordHandler( void );
 qboolean DEM_StartRecord( file_t *file );
-qboolean DEM_StopRecord( file_t *file );
+void DEM_StopRecord( file_t *file );
 qboolean DEM_StartPlayback( file_t *file );
-qboolean DEM_StopPlayback( file_t *file );
-qboolean DEM_ListDemo( file_t *file );
-
-// Write/Record specific functions
-void DEM_WriteDemoUserCmd( int cmdnumber );
-void DEM_WriteNetPacket( qboolean startup, int start, sizebuf_t *msg );
-void DEM_WriteDemoUserMessage( int size, byte *buffer );
-void DEM_WriteAnim( int anim, int body );
-void DEM_WriteClientData( client_data_t *cdata );
-void DEM_WriteEvent( int flags, int idx, float delay, event_args_t *pargs );
-void DEM_WriteSound( int channel, const char *sample, float vol, float attenuation, int flags, int pitch );
-void DEM_WriteStringCmd( const char *cmd );
-
-// Read/Playback specific functions
-qboolean DEM_DemoReadMessage( byte *buffer, size_t *length );
-
+void DEM_StopPlayback( void );
+void DEM_ListDemo( file_t *file, const char *filename );
+qboolean DEM_GetComment( file_t *file, char *comment );
 double DEM_GetHostFPS( void );
 
-// Handler public init funcs
-void DEM_GS_InitHandler( void );
-void DEM_Xash_InitHandler( void );
-
-void DEM_DemoInterpolateAngles( void );
-
+//
+// cl_demo.c
+//
+float CL_GetDemoRecordClock( void );
+float CL_GetDemoPlaybackClock( void );
 void CL_DemoStartPlayback( int mode );
 void CL_DemoAborted( void );
 
-
-
-#endif // DEMOINTERFACE_H
+#endif // DEMO_H

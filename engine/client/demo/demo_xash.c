@@ -1,5 +1,5 @@
 /*
-cl_demo.c - demo record & playback
+demo_xash.c - Xash3D demo record & playback
 Copyright (C) 2007 Uncle Mike
 
 This program is free software: you can redistribute it and/or modify
@@ -13,10 +13,8 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
 
-#include "common.h"
-#include "client.h"
-#include "net_encode.h"
 #include "demo.h"
+#include "net_encode.h"
 
 #define dem_unknown  0 // unknown command
 #define dem_norewind 1 // startup message
@@ -38,134 +36,51 @@ GNU General Public License for more details.
 #pragma pack( push, 1 )
 typedef struct
 {
-	int    id;               // should be IDEM
-	int    dem_protocol;     // should be DEMO_PROTOCOL
-	int    net_protocol;     // should be PROTOCOL_VERSION
-	double host_fps;         // fps for demo playing
-	char   mapname[64];      // name of map
-	char   comment[64];      // comment for demo
-	char   gamedir[64];      // name of game directory (FS_Gamedir())
-	int    directory_offset; // offset of Entry Directory.
+	int id; // should be IDEM
+	int dem_protocol; // should be DEMO_PROTOCOL
+	int net_protocol; // should be PROTOCOL_VERSION
+	double host_fps; // fps for demo playing
+	char mapname[64]; // name of map
+	char comment[64]; // comment for demo
+	char gamedir[64]; // name of game directory (FS_Gamedir())
+	int directory_offset; // offset of Entry Directory.
 } demoheader_t;
 #pragma pack( pop )
 
 typedef struct
 {
-	int   entrytype;       // DEMO_STARTUP or DEMO_NORMAL
-	float playback_time;   // time of track
-	int   playback_frames; // # of frames in track
-	int   offset;          // file offset of track data
-	int   length;          // length of track
-	int   flags;           // FX-flags
-	char  description[64]; // entry description
+	int entrytype; // DEMO_STARTUP or DEMO_NORMAL
+	float playback_time; // time of track
+	int playback_frames; // # of frames in track
+	int offset; // file offset of track data
+	int length; // length of track
+	int flags; // FX-flags
+	char description[64]; // entry description
 } demoentry_t;
 
 typedef struct
 {
-	demoentry_t *entries;   // track entry info
-	int32_t     numentries; // number of tracks
+	demoentry_t *entries; // track entry info
+	int32_t numentries; // number of tracks
 } demodirectory_t;
 
 // private demo states
 static struct
 {
-	demoheader_t    header;
-	demoentry_t     *entry;
+	demoheader_t header;
+	demoentry_t *entry;
 	demodirectory_t directory;
-	int   framecount;
+	int framecount;
 	float starttime;
 	float realstarttime;
 	float timestamp;
 	float lasttime;
-	int   entryIndex;
+	int entryIndex;
 
 	// interpolation stuff
 	demoangle_t cmds[ANGLE_BACKUP];
 	int angle_position;
 } demo;
-
-static void CL_DemoFindInterpolatedViewAngles( float t, float *frac, demoangle_t **prev, demoangle_t **next )
-{
-	int   i, i0, i1, imod;
-	float at;
-
-	if( cls.timedemo )
-		return;
-
-	imod = demo.angle_position - 1;
-	i0 = ( imod + 1 ) & ANGLE_MASK;
-	i1 = ( imod + 0 ) & ANGLE_MASK;
-
-	if( demo.cmds[i0].starttime >= t )
-	{
-		for( i = 0; i < ANGLE_BACKUP - 2; i++ )
-		{
-			at = demo.cmds[imod & ANGLE_MASK].starttime;
-			if( at == 0.0f )
-				break;
-
-			if( at < t )
-			{
-				i0 = ( imod + 1 ) & ANGLE_MASK;
-				i1 = ( imod + 0 ) & ANGLE_MASK;
-				break;
-			}
-			imod--;
-		}
-	}
-
-	*next = &demo.cmds[i0];
-	*prev = &demo.cmds[i1];
-
-	// avoid division by zero (probably this should never happens)
-	if(( *prev )->starttime == ( *next )->starttime )
-	{
-		*prev = *next;
-		*frac = 0.0f;
-		return;
-	}
-
-	// time spans the two entries
-	*frac = ( t - ( *prev )->starttime ) / (( *next )->starttime - ( *prev )->starttime );
-	*frac = bound( 0.0f, *frac, 1.0f );
-}
-
-static void DEM_XASH_DemoInterpolateAngles( void )
-{
-	demoangle_t *prev = NULL, *next = NULL;
-	float frac = 0.0f;
-	float curtime;
-
-	if( cls.demoplayback == DEMO_QUAKE1 )
-	{
-		// manually select next & prev states
-		next = &demo.cmds[( demo.angle_position - 0 ) & ANGLE_MASK];
-		prev = &demo.cmds[( demo.angle_position - 1 ) & ANGLE_MASK];
-		if( cl.skip_interp )
-			*prev = *next; // camera was teleported
-		frac = cl.lerpFrac;
-	}
-	else
-	{
-		curtime = ( CL_GetDemoPlaybackClock() - demo.starttime ) - host.frametime;
-		if( curtime > demo.timestamp )
-			curtime = demo.timestamp; // don't run too far
-
-		CL_DemoFindInterpolatedViewAngles( curtime, &frac, &prev, &next );
-	}
-
-	if( prev && next )
-	{
-		vec4_t q, q1, q2;
-
-		AngleQuaternion( next->viewangles, q1, false );
-		AngleQuaternion( prev->viewangles, q2, false );
-		QuaternionSlerp( q2, q1, frac, q );
-		QuaternionAngle( q, cl.viewangles );
-	}
-	else
-		VectorCopy( cl.cmd.viewangles, cl.viewangles );
-}
 
 static int CL_GetDemoNetProtocol( connprotocol_t proto )
 {
@@ -198,6 +113,13 @@ static connprotocol_t CL_GetProtocolFromDemo( int net_protocol )
 }
 
 /*
+=======================================================================
+
+CLIENT SIDE DEMO RECORDING
+
+=======================================================================
+*/
+/*
 ====================
 CL_WriteDemoCmdHeader
 
@@ -219,12 +141,12 @@ static void CL_WriteDemoCmdHeader( byte cmd, file_t *file )
 
 /*
 ====================
-CL_WriteDemoJumpTime
+DEM_Xash_WriteJumpTime
 
 Update level time on a next level
 ====================
 */
-void CL_WriteDemoJumpTime( void )
+static void DEM_Xash_WriteJumpTime( void )
 {
 	if( cls.demowaiting || !cls.demofile )
 		return;
@@ -238,18 +160,17 @@ void CL_WriteDemoJumpTime( void )
 
 /*
 ====================
-DEM_Xash_WriteDemoUserCmd
+DEM_Xash_WriteUserCmd
 
 Writes the current user cmd
 ====================
 */
-static void DEM_Xash_WriteDemoUserCmd( int cmdnumber )
+static void DEM_Xash_WriteUserCmd( int cmdnumber )
 {
 	sizebuf_t buf;
-	word      bytes;
-	byte      data[1024];
+	byte data[1024];
 
-	if( !cls.demorecording || !cls.demofile )
+	if( !cls.demofile )
 		return;
 
 	CL_WriteDemoCmdHeader( dem_usercmd, cls.demofile );
@@ -261,7 +182,7 @@ static void DEM_Xash_WriteDemoUserCmd( int cmdnumber )
 	MSG_Init( &buf, "UserCmd", data, sizeof( data ));
 	CL_WriteUsercmd( PROTO_CURRENT, &buf, -1, cmdnumber ); // always no delta, always in current protocol
 
-	bytes = MSG_GetNumBytesWritten( &buf );
+	word bytes = MSG_GetNumBytesWritten( &buf );
 
 	FS_Write( cls.demofile, &bytes, sizeof( word ));
 	FS_Write( cls.demofile, data, bytes );
@@ -288,21 +209,19 @@ static void CL_WriteDemoSequence( file_t *file )
 
 /*
 ====================
-DEM_Xash_WriteDemoMessage
+DEM_Xash_WriteNetPacket
 
 Dumps the current net message, prefixed by the length
 ====================
 */
-static void DEM_Xash_WriteDemoMessage( qboolean startup, int start, sizebuf_t *msg )
+static void DEM_Xash_WriteNetPacket( qboolean startup, int start, sizebuf_t *msg )
 {
 	file_t *file = startup ? cls.demoheader : cls.demofile;
-	int    swlen;
-	byte   c;
 
 	if( !file )
 		return;
 
-	swlen = MSG_GetNumBytesWritten( msg ) - start;
+	int swlen = MSG_GetNumBytesWritten( msg ) - start;
 	if( swlen <= 0 )
 		return;
 
@@ -310,7 +229,7 @@ static void DEM_Xash_WriteDemoMessage( qboolean startup, int start, sizebuf_t *m
 		demo.framecount++;
 
 	// demo playback should read this as an incoming message.
-	c = ( cls.state != ca_active ) ? dem_norewind : dem_read;
+	byte c = ( cls.state != ca_active ) ? dem_norewind : dem_read;
 
 	CL_WriteDemoCmdHeader( c, file );
 	CL_WriteDemoSequence( file );
@@ -324,14 +243,14 @@ static void DEM_Xash_WriteDemoMessage( qboolean startup, int start, sizebuf_t *m
 
 /*
 ====================
-DEM_Xash_WriteDemoUserMessage
+DEM_Xash_WriteUserMessage
 
 Dumps the user message (demoaction)
 ====================
 */
-static void DEM_Xash_WriteDemoUserMessage( int size, byte *buffer )
+static void DEM_Xash_WriteUserMessage( int size, byte *buffer )
 {
-	if( !cls.demorecording || cls.demowaiting )
+	if( cls.demowaiting )
 		return;
 
 	if( !cls.demofile || !buffer || size <= 0 )
@@ -344,6 +263,99 @@ static void DEM_Xash_WriteDemoUserMessage( int size, byte *buffer )
 
 	// output the buffer.
 	FS_Write( cls.demofile, buffer, size );
+}
+
+static qboolean DEM_Xash_StartRecord( file_t *file )
+{
+	double maxfps = fps_override.value ? MAX_FPS_HARD : MAX_FPS_SOFT;
+
+	memset( &demo.header, 0, sizeof( demo.header ));
+
+	demo.header.id = IDEMOHEADER;
+	demo.header.dem_protocol = DEMO_PROTOCOL;
+	demo.header.net_protocol = CL_GetDemoNetProtocol( cls.net_protocol );
+	demo.header.host_fps = host_maxfps.value ? bound( MIN_FPS, host_maxfps.value, maxfps ) : maxfps;
+	Q_strncpy( demo.header.mapname, clgame.mapname, sizeof( demo.header.mapname ));
+	Q_strncpy( demo.header.comment, clgame.maptitle, sizeof( demo.header.comment ));
+	Q_strncpy( demo.header.gamedir, FS_Gamedir(), sizeof( demo.header.gamedir ));
+
+	// write header
+	FS_Write( file, &demo.header, sizeof( demo.header ));
+
+	demo.directory.numentries = 2;
+	demo.directory.entries = Mem_Calloc( cls.mempool, sizeof( demoentry_t ) * demo.directory.numentries );
+
+	// DIRECTORY ENTRY # 0
+	demo.entry = &demo.directory.entries[0]; // only one here.
+	demo.entry->entrytype = DEMO_STARTUP;
+	demo.entry->playback_time = 0.0f; // startup takes 0 time.
+	demo.entry->offset = FS_Tell( file ); // position for this chunk.
+
+	// finish off the startup info.
+	CL_WriteDemoCmdHeader( dem_stop, cls.demoheader );
+	FS_Flush( cls.demoheader );
+
+	// now copy the stuff we cached from the server.
+	int copysize, savepos;
+	copysize = savepos = FS_Tell( cls.demoheader );
+
+	FS_Seek( cls.demoheader, 0, SEEK_SET );
+
+	FS_FileCopy( file, cls.demoheader, copysize );
+
+	// jump back to end, in case we record another demo for this session.
+	FS_Seek( cls.demoheader, savepos, SEEK_SET );
+
+	demo.starttime = CL_GetDemoRecordClock(); // setup the demo starttime
+	demo.realstarttime = demo.starttime;
+	demo.framecount = 0;
+
+	// now move on to entry # 1, the first data chunk.
+	int curpos = FS_Tell( file );
+	demo.entry->length = curpos - demo.entry->offset;
+
+	// now we are writing the first real lump.
+	demo.entry = &demo.directory.entries[1]; // first real data lump
+	demo.entry->entrytype = DEMO_NORMAL;
+	demo.entry->playback_time = 0.0f; // startup takes 0 time.
+
+	demo.entry->offset = FS_Tell( file );
+
+	// demo playback should read this as an incoming message.
+	// write the client's realtime value out so we can synchronize the reads.
+	CL_WriteDemoCmdHeader( dem_jumptime, file );
+
+	return true;
+}
+
+static void DEM_Xash_StopRecord( file_t *file )
+{
+	// demo playback should read this as an incoming message.
+	CL_WriteDemoCmdHeader( dem_stop, file );
+
+	float stoptime = CL_GetDemoRecordClock();
+
+	int curpos = FS_Tell( file );
+	demo.entry->length = curpos - demo.entry->offset;
+	demo.entry->playback_time = stoptime - demo.realstarttime;
+	demo.entry->playback_frames = demo.framecount;
+
+	//  Now write out the directory and free it and touch up the demo header.
+	FS_Write( file, &demo.directory.numentries, sizeof( int ));
+
+	for( int i = 0; i < demo.directory.numentries; i++ )
+		FS_Write( file, &demo.directory.entries[i], sizeof( demoentry_t ));
+
+	Mem_Free( demo.directory.entries );
+	demo.directory.entries = NULL;
+	demo.directory.numentries = 0;
+	demo.entry = NULL;
+
+	demo.header.directory_offset = curpos;
+	FS_Seek( file, 0, SEEK_SET );
+	FS_Write( file, &demo.header, sizeof( demo.header ));
+
+	demo.header.host_fps = 0.0;
 }
 
 /*
@@ -366,7 +378,12 @@ static qboolean CL_ReadDemoCmdHeader( byte *cmd, float *dt )
 	// HACKHACK: skip NOPs
 	do
 	{
-		FS_Read( cls.demofile, cmd, sizeof( byte ));
+		if( FS_Read( cls.demofile, cmd, sizeof( byte )) != sizeof( byte ))
+		{
+			Con_Printf( S_ERROR "Unexpected end of demo, file offset = %d\n", (int)FS_Tell( cls.demofile ));
+			CL_DemoCompleted();
+			return false;
+		}
 	}
 	while( *cmd == dem_unknown );
 
@@ -393,11 +410,10 @@ and smooth movement during playback the demo
 */
 static void CL_ReadDemoUserCmd( qboolean discard )
 {
-	byte     data[1024];
-	int      cmdnumber;
-	int      outgoing_sequence;
-	runcmd_t *pcmd;
-	word     bytes;
+	byte data[1024];
+	int cmdnumber;
+	int outgoing_sequence;
+	word bytes;
 
 	FS_Read( cls.demofile, &outgoing_sequence, sizeof( int ));
 	FS_Read( cls.demofile, &cmdnumber, sizeof( int ));
@@ -416,14 +432,13 @@ static void CL_ReadDemoUserCmd( qboolean discard )
 	{
 		const usercmd_t nullcmd = { 0 };
 		sizebuf_t buf;
-		demoangle_t     *a;
 
 		MSG_Init( &buf, "UserCmd", data, sizeof( data ));
 
 		// a1ba: I have no proper explanation why
 		cmdnumber++;
 
-		pcmd = &cl.commands[cmdnumber & CL_UPDATE_MASK];
+		runcmd_t *pcmd = &cl.commands[cmdnumber & CL_UPDATE_MASK];
 		pcmd->processedfuncs = false;
 		pcmd->senttime = 0.0f;
 		pcmd->receivedtime = 0.1f;
@@ -440,7 +455,7 @@ static void CL_ReadDemoUserCmd( qboolean discard )
 		{
 			// select entry into circular buffer
 			demo.angle_position = ( demo.angle_position + 1 ) & ANGLE_MASK;
-			a = &demo.cmds[demo.angle_position];
+			demoangle_t *a = &demo.cmds[demo.angle_position];
 
 			// record update
 			a->starttime = demo.timestamp;
@@ -565,99 +580,6 @@ static qboolean CL_ReadRawNetworkData( byte *buffer, size_t *length )
 	return true;
 }
 
-/*
-=================
-CL_DemoReadMessageQuake
-
-reads demo data and write it to client
-=================
-*/
-static qboolean CL_DemoReadMessageQuake( byte *buffer, size_t *length )
-{
-	vec3_t viewangles;
-	int    msglen = 0;
-	demoangle_t *a;
-
-	*length = 0; // assume we fail
-
-	// decide if it is time to grab the next message
-	if( cls.signon == SIGNONS ) // allways grab until fully connected
-	{
-		if( cls.timedemo )
-		{
-			if( host.framecount == cls.td_lastframe )
-				return false; // already read this frame's message
-
-			cls.td_lastframe = host.framecount;
-
-			// if this is the second frame, grab the real td_starttime
-			// so the bogus time on the first frame doesn't count
-			if( host.framecount == cls.td_startframe + 1 )
-				cls.td_starttime = host.realtime;
-		}
-		else if( cl.time <= cl.mtime[0] )
-		{
-			// don't need another message yet
-			return false;
-		}
-	}
-
-	// get the next message
-	FS_Read( cls.demofile, &msglen, sizeof( int ));
-	FS_Read( cls.demofile, &viewangles[0], sizeof( float ));
-	FS_Read( cls.demofile, &viewangles[1], sizeof( float ));
-	FS_Read( cls.demofile, &viewangles[2], sizeof( float ));
-	cls.netchan.incoming_sequence++;
-	demo.timestamp = cl.mtime[0];
-	cl.skip_interp = false;
-
-	// make sure what interp info contain angles from different frames
-	// or lerping will stop working
-	if( demo.lasttime != demo.timestamp )
-	{
-		// select entry into circular buffer
-		demo.angle_position = ( demo.angle_position + 1 ) & ANGLE_MASK;
-		a = &demo.cmds[demo.angle_position];
-
-		// record update
-		a->starttime = demo.timestamp;
-		VectorCopy( viewangles, a->viewangles );
-		demo.lasttime = demo.timestamp;
-	}
-
-	if( msglen < 0 )
-	{
-		Con_Reportf( S_ERROR "Demo message length < 0\n" );
-		CL_DemoCompleted();
-		return false;
-	}
-
-	if( msglen > MAX_INIT_MSG )
-	{
-		Con_Reportf( S_ERROR "Demo message %i > %i\n", msglen, MAX_INIT_MSG );
-		CL_DemoCompleted();
-		return false;
-	}
-
-	if( msglen > 0 )
-	{
-		if( FS_Read( cls.demofile, buffer, msglen ) != msglen )
-		{
-			Con_Reportf( S_ERROR "Error reading demo message data\n" );
-			CL_DemoCompleted();
-			return false;
-		}
-	}
-
-	cls.netchan.last_received = host.realtime;
-	cls.netchan.total_received += msglen;
-	*length = msglen;
-
-	if( cls.state != ca_active )
-		Cbuf_Execute();
-	return true;
-}
-
 static qboolean CL_ParseDemoHeader( const char *callee, const char *filename, file_t *f, demoheader_t *hdr, int32_t *numentries )
 {
 	if( FS_Read( f, hdr, sizeof( *hdr )) != sizeof( *hdr ) || hdr->id != IDEMOHEADER )
@@ -674,29 +596,29 @@ static qboolean CL_ParseDemoHeader( const char *callee, const char *filename, fi
 	if( hdr->dem_protocol != DEMO_PROTOCOL )
 	{
 		Con_Printf( S_ERROR "%s: demo protocol outdated (%i should be %i)\n",
-			    callee, hdr->net_protocol, DEMO_PROTOCOL );
+			callee, hdr->dem_protocol, DEMO_PROTOCOL );
 		return false;
 	}
 
 	if( hdr->net_protocol != PROTOCOL_VERSION && hdr->net_protocol != PROTOCOL_GOLDSRC_VERSION_DEMO )
 	{
 		Con_Printf( S_ERROR "%s: net protocol outdated (%i should be %i or %i)\n",
-			    callee, hdr->net_protocol, PROTOCOL_VERSION, PROTOCOL_GOLDSRC_VERSION );
+			callee, hdr->net_protocol, PROTOCOL_VERSION, PROTOCOL_GOLDSRC_VERSION );
 		return false;
 	}
 
 	if( FS_Seek( f, hdr->directory_offset, SEEK_SET ) < 0
-	    || FS_Read( f, numentries, sizeof( *numentries )) != sizeof( *numentries ))
+		|| FS_Read( f, numentries, sizeof( *numentries )) != sizeof( *numentries ))
 	{
 		Con_Printf( S_ERROR "%s: can't find directory offset in %s, demo file corrupted\n",
-			    callee, filename );
+			callee, filename );
 		return false;
 	}
 
 	if(( *numentries < 1 ) || ( *numentries > 1024 ))
 	{
 		Con_Printf( S_ERROR "%s: demo have bogus # of directory entries: %i\n",
-			    callee, *numentries );
+			callee, *numentries );
 		return false;
 	}
 
@@ -705,74 +627,43 @@ static qboolean CL_ParseDemoHeader( const char *callee, const char *filename, fi
 
 static qboolean DEM_Xash_CanHandle( file_t *file )
 {
-	int i, ident;
+	int ident;
 
-	if( !file )
-	{
+	if( FS_Read( file, &ident, sizeof( ident )) != sizeof( ident ))
 		return false;
-	}
 
-	return true;
+	return ident == IDEMOHEADER;
+}
+
+static void DEM_Xash_StopPlayback( void )
+{
+	if( demo.directory.entries != NULL )
+		Mem_Free( demo.directory.entries );
+
+	demo.directory.numentries = 0;
+	demo.directory.entries = NULL;
+	demo.header.host_fps = 0.0;
+	demo.entry = NULL;
+	demo.framecount = 0;
 }
 
 static qboolean DEM_Xash_StartPlayback( file_t *file )
 {
-	int i, ident;
-
-	if( !file )
-	{
-		return false;
-	}
-
-	FS_Read( cls.demofile, &ident, sizeof( int ));
-	FS_Seek( cls.demofile, 0, SEEK_SET ); // rewind back to start
-	cls.forcetrack = 0;
-
-	demo.angle_position = 1;
-	demo.framecount = 0;
-	demo.starttime = CL_GetDemoPlaybackClock();
-	memset( demo.cmds, 0, sizeof( ANGLE_BACKUP * sizeof( usercmd_t )));
-
-	// check for quake demos
-	if( ident != IDEMOHEADER )
-	{
-		int c, neg = false;
-
-		demo.header.host_fps = host_maxfps.value;
-
-		while(( c = FS_Getc( cls.demofile )) != '\n' )
-		{
-			if( c == '-' )
-				neg = true;
-			else
-				cls.forcetrack = cls.forcetrack * 10 + ( c - '0' );
-		}
-
-		if( neg )
-			cls.forcetrack = -cls.forcetrack;
-		CL_DemoStartPlayback( DEMO_QUAKE1 );
-		cls.net_protocol = PROTO_QUAKE;
-		return false; // quake demo is started
-	}
-
 	// read in the demo header
-	if( !CL_ParseDemoHeader( Cmd_Argv( 0 ), cls.demoname, cls.demofile, &demo.header, &demo.directory.numentries ))
-	{
-		CL_DemoAborted();
+	if( !CL_ParseDemoHeader( Cmd_Argv( 0 ), cls.demoname, file, &demo.header, &demo.directory.numentries ))
 		return false;
-	}
 
 	// allocate demo entries
 	demo.directory.entries = Mem_Malloc( cls.mempool, sizeof( *demo.directory.entries ) * demo.directory.numentries );
 
-	for( i = 0; i < demo.directory.numentries; i++ )
+	for( int i = 0; i < demo.directory.numentries; i++ )
 	{
 		demoentry_t *entry = &demo.directory.entries[i];
 
-		if( FS_Read( cls.demofile, entry, sizeof( *entry )) != sizeof( *entry ))
+		if( FS_Read( file, entry, sizeof( *entry )) != sizeof( *entry ))
 		{
-			Con_Printf( S_ERROR "%s: demo entry %i of %s corrupted", Cmd_Argv( 0 ), i, cls.demoname );
-			CL_DemoAborted();
+			Con_Printf( S_ERROR "%s: demo entry %i of %s corrupted\n", Cmd_Argv( 0 ), i, cls.demoname );
+			DEM_Xash_StopPlayback();
 			return false;
 		}
 
@@ -782,9 +673,14 @@ static qboolean DEM_Xash_StartPlayback( file_t *file )
 	demo.entryIndex = 0;
 	demo.entry = &demo.directory.entries[demo.entryIndex];
 
-	FS_Seek( cls.demofile, demo.entry->offset, SEEK_SET );
+	FS_Seek( file, demo.entry->offset, SEEK_SET );
 
 	CL_DemoStartPlayback( DEMO_XASH3D );
+
+	demo.starttime = CL_GetDemoPlaybackClock(); // for determining whether to read another message
+	memset( demo.cmds, 0, sizeof( demo.cmds ));
+	demo.angle_position = 1;
+	demo.framecount = 0;
 
 	// must be after DemoStartPlayback, as CL_Disconnect_f resets the protocol
 	cls.net_protocol = CL_GetProtocolFromDemo( demo.header.net_protocol );
@@ -792,195 +688,24 @@ static qboolean DEM_Xash_StartPlayback( file_t *file )
 	// g-cont. is this need?
 	Q_strncpy( cls.servername, cls.demoname, sizeof( cls.servername ));
 
-	// begin a playback demo
-	return true;
-}
-
-static qboolean DEM_Xash_ListDemo( file_t *f )
-{
-	demoheader_t hdr;
-	int32_t      num_entries;
-	int i;
-
-	if( !CL_ParseDemoHeader( Cmd_Argv( 0 ), cls.demoname, f, &hdr, &num_entries ))
-	{
-		return false;
-	}
-
-	Con_Printf( "Demo contents for %s:\n"
-		    "\tProtocol: %i net/%i demo\n"
-		    "\tFPS: %g\n"
-		    "\tMap: %s\n"
-		    "\tComment: %s\n"
-		    "\tGame: %s\n",
-		    cls.demoname, hdr.net_protocol, hdr.dem_protocol, hdr.host_fps, hdr.mapname,
-		    hdr.comment, hdr.gamedir );
-
-	for( i = 0; i < demo.directory.numentries; i++ )
-	{
-		demoentry_t entry;
-
-		Con_Printf( "Demo entry #%i:\n", i );
-
-		if( FS_Read( f, &entry, sizeof( entry )) != sizeof( entry ))
-		{
-			Con_Printf( S_ERROR "can't read demo entry\n" );
-			FS_Close( f );
-			return false;
-		}
-
-		entry.description[sizeof( entry.description ) - 1] = 0;
-
-		if( entry.entrytype == DEMO_STARTUP )
-		{
-			// startup entries don't have anything useful
-			Con_Printf( "\tEntry type: " S_YELLOW "startup" S_DEFAULT "\n" );
-		}
-		else
-		{
-			Con_Printf( "\tEntry type: " S_GREEN "normal" S_DEFAULT " (%i)\n"
-				    "\tEntry playback time/frames: %.2f seconds/%i frames\n"
-				    "\tEntry flags: 0x%x\n"
-				    "\tEntry description: %s\n",
-				    entry.entrytype, entry.playback_time, entry.playback_frames,
-				    entry.flags, entry.description );
-		}
-	}
-
-	return true;
-}
-
-static qboolean DEM_Xash_StopRecord( file_t *file )
-{
-	int   i, curpos;
-	float stoptime;
-	int   frames;
-
-	if( !cls.demorecording )
-	{
-		return false;
-	}
-
-	// demo playback should read this as an incoming message.
-	CL_WriteDemoCmdHeader( dem_stop, file );
-
-	stoptime = CL_GetDemoRecordClock();
-	if( clgame.hInstance )
-		clgame.dllFuncs.pfnReset();
-
-	curpos = FS_Tell( file );
-	demo.entry->length = curpos - demo.entry->offset;
-	demo.entry->playback_time = stoptime - demo.realstarttime;
-	demo.entry->playback_frames = demo.framecount;
-
-	//  Now write out the directory and free it and touch up the demo header.
-	FS_Write( file, &demo.directory.numentries, sizeof( int ));
-
-	for( i = 0; i < demo.directory.numentries; i++ )
-		FS_Write( file, &demo.directory.entries[i], sizeof( demoentry_t ));
-
-	Mem_Free( demo.directory.entries );
-	demo.directory.numentries = 0;
-
-	demo.header.directory_offset = curpos;
-	FS_Seek( file, 0, SEEK_SET );
-	FS_Write( file, &demo.header, sizeof( demo.header ));
-
-	demo.header.host_fps = 0;
-	return true;
-}
-
-static qboolean DEM_Xash_StartRecord( file_t *file )
-{
-	double maxfps;
-	int    copysize;
-	int    savepos;
-	int    curpos;
-
-	maxfps = fps_override.value ? MAX_FPS_HARD : MAX_FPS_SOFT;
-
-	memset( &demo.header, 0, sizeof( demo.header ));
-
-	demo.header.id = IDEMOHEADER;
-	demo.header.dem_protocol = DEMO_PROTOCOL;
-	demo.header.net_protocol = CL_GetDemoNetProtocol( cls.net_protocol );
-	demo.header.host_fps = host_maxfps.value ? bound( MIN_FPS, host_maxfps.value, maxfps ) : maxfps;
-	Q_strncpy( demo.header.mapname, clgame.mapname, sizeof( demo.header.mapname ));
-	Q_strncpy( demo.header.comment, clgame.maptitle, sizeof( demo.header.comment ));
-	Q_strncpy( demo.header.gamedir, FS_Gamedir(), sizeof( demo.header.gamedir ));
-
-	// write header
-	FS_Write( cls.demofile, &demo.header, sizeof( demo.header ));
-
-	demo.directory.numentries = 2;
-	demo.directory.entries = Mem_Calloc( cls.mempool, sizeof( demoentry_t ) * demo.directory.numentries );
-
-	// DIRECTORY ENTRY # 0
-	demo.entry = &demo.directory.entries[0]; // only one here.
-	demo.entry->entrytype = DEMO_STARTUP;
-	demo.entry->playback_time = 0.0f;             // startup takes 0 time.
-	demo.entry->offset = FS_Tell( cls.demofile ); // position for this chunk.
-
-	// finish off the startup info.
-	CL_WriteDemoCmdHeader( dem_stop, cls.demoheader );
-	FS_Flush( cls.demoheader );
-
-	// now copy the stuff we cached from the server.
-	copysize = savepos = FS_Tell( cls.demoheader );
-
-	FS_Seek( cls.demoheader, 0, SEEK_SET );
-
-	FS_FileCopy( cls.demofile, cls.demoheader, copysize );
-
-	// jump back to end, in case we record another demo for this session.
-	FS_Seek( cls.demoheader, savepos, SEEK_SET );
-
-	demo.starttime = CL_GetDemoRecordClock(); // setup the demo starttime
-	demo.realstarttime = demo.starttime;
-	demo.framecount = 0;
-	cls.td_startframe = host.framecount;
-	cls.td_lastframe = -1; // get a new message this frame
-
-	// now move on to entry # 1, the first data chunk.
-	curpos = FS_Tell( cls.demofile );
-	demo.entry->length = curpos - demo.entry->offset;
-
-	// now we are writing the first real lump.
-	demo.entry = &demo.directory.entries[1]; // first real data lump
-	demo.entry->entrytype = DEMO_NORMAL;
-	demo.entry->playback_time = 0.0f; // startup takes 0 time.
-
-	demo.entry->offset = FS_Tell( cls.demofile );
-
-	// demo playback should read this as an incoming message.
-	// write the client's realtime value out so we can synchronize the reads.
-	CL_WriteDemoCmdHeader( dem_jumptime, cls.demofile );
-
-	if( clgame.hInstance )
-		clgame.dllFuncs.pfnReset();
-
-	Cbuf_InsertText( "fullupdate\n" );
-	Cbuf_Execute();
-
 	return true;
 }
 
 /*
 =================
-DEM_Xash_DemoReadMessage
+DEM_Xash_ReadMessage
 
 reads demo data and write it to client
 =================
 */
-static qboolean DEM_Xash_DemoReadMessage( byte *buffer, size_t *length )
+static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 {
-	size_t     curpos = 0, lastpos = 0;
-	float      fElapsedTime = 0.0f;
-	qboolean   swallowmessages = true;
+	size_t curpos = 0, lastpos = 0;
+	qboolean swallowmessages = true;
 	static int tdlastdemoframe = 0;
-	byte       *userbuf = NULL;
-	size_t     size = 0;
-	byte       cmd;
+	byte *userbuf;
+	int size = 0;
+	byte cmd;
 
 	if( !cls.demofile )
 	{
@@ -988,14 +713,11 @@ static qboolean DEM_Xash_DemoReadMessage( byte *buffer, size_t *length )
 		return false;
 	}
 
-	if(( !cl.background && ( cl.paused || cls.key_dest != key_game )) || cls.key_dest == key_console )
+	if(( !cl.background && cls.key_dest != key_game ) || cls.key_dest == key_console )
 	{
 		demo.starttime += host.frametime;
 		return false; // paused
 	}
-
-	if( cls.demoplayback == DEMO_QUAKE1 )
-		return CL_DemoReadMessageQuake( buffer, length );
 
 	do
 	{
@@ -1008,7 +730,7 @@ static qboolean DEM_Xash_DemoReadMessage( byte *buffer, size_t *length )
 		if( !CL_ReadDemoCmdHeader( &cmd, &demo.timestamp ))
 			return false;
 
-		fElapsedTime = CL_GetDemoPlaybackClock() - demo.starttime;
+		float fElapsedTime = CL_GetDemoPlaybackClock() - demo.starttime;
 		if( !cls.timedemo )
 			bSkipMessage = (( demo.timestamp - cl_serverframetime()) >= fElapsedTime ) ? true : false;
 		if( cls.changelevel )
@@ -1048,13 +770,20 @@ static qboolean DEM_Xash_DemoReadMessage( byte *buffer, size_t *length )
 			return false; // header is ended, skip frame
 		case dem_userdata:
 			FS_Read( cls.demofile, &size, sizeof( int ));
+
+			if( size < 0 || size > MAX_INIT_MSG )
+			{
+				Con_Reportf( S_ERROR "Demo userdata size %i is invalid\n", size );
+				CL_DemoCompleted();
+				return false;
+			}
+
 			userbuf = Mem_Malloc( cls.mempool, size );
 			FS_Read( cls.demofile, userbuf, size );
 
 			if( clgame.hInstance )
 				clgame.dllFuncs.pfnDemo_ReadBuffer( size, userbuf );
 			Mem_Free( userbuf );
-			userbuf = NULL;
 			break;
 		case dem_usercmd:
 			CL_ReadDemoUserCmd( false );
@@ -1098,49 +827,195 @@ static qboolean DEM_Xash_DemoReadMessage( byte *buffer, size_t *length )
 	return CL_ReadRawNetworkData( buffer, length );
 }
 
+static void CL_DemoFindInterpolatedViewAngles( float t, float *frac, demoangle_t **prev, demoangle_t **next )
+{
+	int i0, i1, imod;
+
+	if( cls.timedemo )
+		return;
+
+	imod = demo.angle_position - 1;
+	i0 = ( imod + 1 ) & ANGLE_MASK;
+	i1 = ( imod + 0 ) & ANGLE_MASK;
+
+	if( demo.cmds[i0].starttime >= t )
+	{
+		for( int i = 0; i < ANGLE_BACKUP - 2; i++ )
+		{
+			float at = demo.cmds[imod & ANGLE_MASK].starttime;
+			if( at == 0.0f )
+				break;
+
+			if( at < t )
+			{
+				i0 = ( imod + 1 ) & ANGLE_MASK;
+				i1 = ( imod + 0 ) & ANGLE_MASK;
+				break;
+			}
+			imod--;
+		}
+	}
+
+	*next = &demo.cmds[i0];
+	*prev = &demo.cmds[i1];
+
+	// avoid division by zero (probably this should never happens)
+	if(( *prev )->starttime == ( *next )->starttime )
+	{
+		*prev = *next;
+		*frac = 0.0f;
+		return;
+	}
+
+	// time spans the two entries
+	*frac = ( t - ( *prev )->starttime ) / (( *next )->starttime - ( *prev )->starttime );
+	*frac = bound( 0.0f, *frac, 1.0f );
+}
+
+/*
+==============
+DEM_Xash_InterpolateAngles
+
+We can predict or inpolate player movement with standed client code
+but viewangles interpolate here
+==============
+*/
+static void DEM_Xash_InterpolateAngles( void )
+{
+	demoangle_t *prev = NULL, *next = NULL;
+	float frac = 0.0f;
+
+	float curtime = ( CL_GetDemoPlaybackClock() - demo.starttime ) - host.frametime;
+	if( curtime > demo.timestamp )
+		curtime = demo.timestamp; // don't run too far
+
+	CL_DemoFindInterpolatedViewAngles( curtime, &frac, &prev, &next );
+
+	if( prev && next )
+	{
+		vec4_t q, q1, q2;
+
+		AngleQuaternion( next->viewangles, q1, false );
+		AngleQuaternion( prev->viewangles, q2, false );
+		QuaternionSlerp( q2, q1, frac, q );
+		QuaternionAngle( q, cl.viewangles );
+	}
+	else VectorCopy( cl.cmd.viewangles, cl.viewangles );
+}
+
 static double DEM_Xash_GetHostFPS( void )
 {
 	return demo.header.host_fps;
 }
 
-static void DEM_Xash_ResetHandler( void )
+static void DEM_Xash_ListDemo( file_t *f, const char *filename )
 {
-	demo.framecount = 0;
-	demo.angle_position = 1;
+	demoheader_t hdr;
+	int32_t num_entries;
+
+	if( !CL_ParseDemoHeader( Cmd_Argv( 0 ), filename, f, &hdr, &num_entries ))
+		return;
+
+	Con_Printf( "Demo contents for %s:\n"
+		"\tFormat: %s\n"
+		"\tProtocol: %i net/%i demo\n"
+		"\tFPS: %g\n"
+		"\tMap: %s\n"
+		"\tComment: %s\n"
+		"\tGame: %s\n",
+		filename, demo_handler_xash.name, hdr.net_protocol, hdr.dem_protocol, hdr.host_fps, hdr.mapname,
+		hdr.comment, hdr.gamedir );
+
+	for( int i = 0; i < num_entries; i++ )
+	{
+		demoentry_t entry;
+
+		Con_Printf( "Demo entry #%i:\n", i );
+
+		if( FS_Read( f, &entry, sizeof( entry )) != sizeof( entry ))
+		{
+			Con_Printf( S_ERROR "can't read demo entry\n" );
+			return;
+		}
+
+		entry.description[sizeof( entry.description ) - 1] = 0;
+
+		if( entry.entrytype == DEMO_STARTUP )
+		{
+			// startup entries don't have anything useful
+			Con_Printf( "\tEntry type: " S_YELLOW "startup" S_DEFAULT "\n" );
+		}
+		else
+		{
+			Con_Printf( "\tEntry type: " S_GREEN "normal" S_DEFAULT " (%i)\n"
+				"\tEntry playback time/frames: %.2f seconds/%i frames\n"
+				"\tEntry flags: 0x%x\n"
+				"\tEntry description: %s\n",
+				entry.entrytype, entry.playback_time, entry.playback_frames,
+				entry.flags, entry.description );
+		}
+	}
 }
 
-static qboolean DEM_Xash_StopPlayback( file_t *file )
+static qboolean DEM_Xash_GetComment( file_t *f, char *comment )
 {
-	DEM_Xash_ResetHandler();
+	demoheader_t demohdr;
+	demodirectory_t directory;
+	demoentry_t entry;
+	float playtime = 0.0f;
+
+	// read in the m_DemoHeader
+	FS_Read( f, &demohdr, sizeof( demoheader_t ));
+
+	if( demohdr.net_protocol != PROTOCOL_VERSION ||
+		demohdr.dem_protocol != DEMO_PROTOCOL )
+	{
+		Q_strncpy( comment, "<invalid protocol>", MAX_STRING );
+		return false;
+	}
+
+	// now read in the directory structure.
+	FS_Seek( f, demohdr.directory_offset, SEEK_SET );
+	FS_Read( f, &directory.numentries, sizeof( int ));
+
+	if( directory.numentries < 1 || directory.numentries > 1024 )
+	{
+		Q_strncpy( comment, "<corrupted>", MAX_STRING );
+		return false;
+	}
+
+	for( int i = 0; i < directory.numentries; i++ )
+	{
+		FS_Read( f, &entry, sizeof( demoentry_t ));
+		playtime += entry.playback_time;
+	}
+
+	// split comment to sections
+	Q_strncpy( comment, demohdr.mapname, CS_SIZE );
+	Q_strncpy( comment + CS_SIZE, demohdr.comment, CS_SIZE );
+	Q_snprintf( comment + CS_SIZE * 2, CS_TIME, "%g sec", playtime );
+
 	return true;
 }
 
-static demo_handler_t Xash_DemoHandler = {
-	"xash3d",
-	{
-		DEM_Xash_StartRecord,
-		DEM_Xash_StopRecord,
-		DEM_Xash_StartPlayback,
-		DEM_Xash_StopPlayback,
-		DEM_Xash_ListDemo,
-		DEM_Xash_CanHandle,
-		DEM_Xash_ResetHandler,
-		NULL,
-		NULL,
-		NULL,
-		DEM_Xash_WriteDemoMessage,
-		NULL,
-		NULL,
-		DEM_Xash_WriteDemoUserCmd,
-		DEM_Xash_WriteDemoUserMessage,
-		DEM_Xash_DemoReadMessage,
-		DEM_Xash_GetHostFPS,
-		DEM_XASH_DemoInterpolateAngles
-	},
-	NULL
-};
-
-void DEM_Xash_InitHandler( void )
+const demo_handler_t demo_handler_xash =
 {
-	DEM_RegisterHandler( &Xash_DemoHandler );
-}
+	.name = "xash3d",
+
+	.CanHandle = DEM_Xash_CanHandle,
+	.StartPlayback = DEM_Xash_StartPlayback,
+	.StopPlayback = DEM_Xash_StopPlayback,
+	.ReadMessage = DEM_Xash_ReadMessage,
+	.InterpolateAngles = DEM_Xash_InterpolateAngles,
+	.GetHostFPS = DEM_Xash_GetHostFPS,
+
+	.ListDemo = DEM_Xash_ListDemo,
+	.GetComment = DEM_Xash_GetComment,
+
+	.StartRecord = DEM_Xash_StartRecord,
+	.StopRecord = DEM_Xash_StopRecord,
+	.WriteNetPacket = DEM_Xash_WriteNetPacket,
+	.WriteUserCmd = DEM_Xash_WriteUserCmd,
+	.WriteUserMessage = DEM_Xash_WriteUserMessage,
+	.WriteJumpTime = DEM_Xash_WriteJumpTime,
+};

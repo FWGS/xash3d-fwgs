@@ -1,5 +1,5 @@
 /*
-demo.c - Interface for working with various demoformats.
+demo.c - interface for working with various demo formats
 Copyright (C) 2025 Garey
 
 This program is free software: you can redistribute it and/or modify
@@ -14,92 +14,57 @@ GNU General Public License for more details.
 */
 
 #include "demo.h"
-#include "crtlib.h"
 
-static demo_handler_t *demo_handlers = NULL;
-static demo_handler_t *demo_handler = NULL;
+static CVAR_DEFINE_AUTO( dem_format, "xash3d", FCVAR_ARCHIVE, "demo format used for recording: xash3d or goldsource" );
 
-
-static CVAR_DEFINE_AUTO( dem_format, "xash3d", FCVAR_ARCHIVE | FCVAR_PROTECTED, "Default demo format for writting demos: [xash3d, goldsource]" );
-
-
-static demo_handler_t *DEM_GetHandler( const char *format_name )
+// Quake demos have no signature, so they must be probed last
+static const demo_handler_t *const demo_handlers[] =
 {
-	demo_handler_t *current = demo_handlers;
-	while( current != NULL )
-	{
-		if( Q_strcmp( current->name, format_name ) == 0 )
-		{
-			return current;
-		}
-		current = current->next;
-	}
-	return NULL;
-}
+	&demo_handler_xash,
+	&demo_handler_gs,
+	&demo_handler_quake,
+};
+
+// the demo header is spooled from the connection start, so the record handler
+// is selected at the same time and can't be changed until the next connection
+static const demo_handler_t *demo_record;
+static const demo_handler_t *demo_playback;
 
 void DEM_Init( void )
 {
 	Cvar_RegisterVariable( &dem_format );
-
-	DEM_Xash_InitHandler();
-	DEM_GS_InitHandler();
 }
 
-void DEM_RegisterHandler( demo_handler_t *handler )
+void DEM_SelectRecordHandler( void )
 {
-	if( !handler )
+	if( cls.demorecording )
 		return;
 
-	handler->next = demo_handlers;
-	demo_handlers = handler;
-}
-
-void DEM_ResetHandler( void )
-{
-	if( demo_handler && demo_handler->funcs.ResetHandler )
+	for( size_t i = 0; i < ARRAYSIZE( demo_handlers ); i++ )
 	{
-		demo_handler->funcs.ResetHandler();
-	}
-	demo_handler = NULL;
-}
-
-qboolean DEM_FindRecordHandler( void )
-{
-	// First pass, user handler from cvar
-	if( !demo_handler )
-	{
-		demo_handler = DEM_GetHandler( dem_format.string );
-	}
-
-	// Second pass (if invalid handler in cvar string)
-	if( !demo_handler )
-	{
-		Con_Printf( "dem_format \"%s\" is not valid, resetting to \"xash3d\"\n", dem_format.string );
-		Con_Printf( "Available formats: [xash3d, goldsource]\n" );
-		Cvar_DirectSet( &dem_format, "xash3d" );
-		demo_handler = DEM_GetHandler( "xash3d" );
-	}
-
-	return( demo_handler != NULL );
-}
-
-demo_handler_t *DEM_FindPlaybackHandler( file_t *file )
-{
-	qboolean can_handle = false;
-	demo_handler_t *current = demo_handlers;
-	while( current != NULL )
-	{
-		if( current->funcs.CanHandle )
+		if( demo_handlers[i]->StartRecord && !Q_stricmp( demo_handlers[i]->name, dem_format.string ))
 		{
-			can_handle = current->funcs.CanHandle( file );
-			// Reset position to start of demo
-			FS_Seek( file, 0, SEEK_SET );
-			if( can_handle )
-			{
-				return current;
-			}
+			demo_record = demo_handlers[i];
+			return;
 		}
-		current = current->next;
+	}
+
+	Con_Printf( S_WARN "dem_format \"%s\" is not valid, resetting to \"%s\"\n", dem_format.string, demo_handler_xash.name );
+	Con_Printf( "Available formats: %s, %s\n", demo_handler_xash.name, demo_handler_gs.name );
+	Cvar_DirectSet( &dem_format, demo_handler_xash.name );
+	demo_record = &demo_handler_xash;
+}
+
+static const demo_handler_t *DEM_FindPlaybackHandler( file_t *file )
+{
+	for( size_t i = 0; i < ARRAYSIZE( demo_handlers ); i++ )
+	{
+		FS_Seek( file, 0, SEEK_SET );
+		qboolean can_handle = demo_handlers[i]->CanHandle( file );
+		FS_Seek( file, 0, SEEK_SET );
+
+		if( can_handle )
+			return demo_handlers[i];
 	}
 
 	return NULL;
@@ -107,198 +72,159 @@ demo_handler_t *DEM_FindPlaybackHandler( file_t *file )
 
 qboolean DEM_StartRecord( file_t *file )
 {
-	if( cls.demorecording )
-	{
-		// Already recording
-		return false;
-	}
-	if( !DEM_FindRecordHandler())
-	{
-		return false;
-	}
-	if( demo_handler && demo_handler->funcs.StartRecord )
-	{
-		return demo_handler->funcs.StartRecord( file );
-	}
+	if( !demo_record )
+		DEM_SelectRecordHandler();
 
-	return false;
+	if( Q_stricmp( demo_record->name, dem_format.string ))
+		Con_Printf( S_WARN "recording in %s format, dem_format change will be applied after reconnect\n", demo_record->name );
+
+	return demo_record->StartRecord( file );
 }
 
-qboolean DEM_StopRecord( file_t *file )
+void DEM_StopRecord( file_t *file )
 {
-	if( !cls.demorecording )
-	{
-		return false;
-	}
-
-	if( demo_handler && demo_handler->funcs.StopRecord )
-	{
-		return demo_handler->funcs.StopRecord( file );
-	}
-
-	return false;
+	if( demo_record )
+		demo_record->StopRecord( file );
 }
 
 qboolean DEM_StartPlayback( file_t *file )
 {
-	if( cls.demoplayback )
+	demo_playback = DEM_FindPlaybackHandler( file );
+
+	if( !demo_playback )
 	{
+		Con_Printf( S_ERROR "%s is not a demo file or in unsupported format\n", cls.demoname );
 		return false;
 	}
 
-	demo_handler = DEM_FindPlaybackHandler( file );
-
-	if( demo_handler && demo_handler->funcs.StartPlayback )
+	if( !demo_playback->StartPlayback( file ))
 	{
-		return demo_handler->funcs.StartPlayback( file );
-	}
-
-	return false;
-}
-
-qboolean DEM_StopPlayback( file_t *file )
-{
-	if( cls.demoplayback )
-	{
+		demo_playback = NULL;
 		return false;
 	}
 
-	if( demo_handler && demo_handler->funcs.StopPlayback )
-	{
-		return demo_handler->funcs.StopPlayback( file );
-	}
-
-	return false;
+	return true;
 }
 
-qboolean DEM_ListDemo( file_t *file )
+void DEM_StopPlayback( void )
 {
-	demo_handler = DEM_FindPlaybackHandler( file );
+	if( !demo_playback )
+		return;
 
-	if( !demo_handler )
+	demo_playback->StopPlayback();
+	demo_playback = NULL;
+}
+
+void DEM_ListDemo( file_t *file, const char *filename )
+{
+	const demo_handler_t *handler = DEM_FindPlaybackHandler( file );
+
+	if( !handler )
 	{
+		Con_Printf( S_ERROR "%s is not a demo file or in unsupported format\n", filename );
+		return;
+	}
+
+	if( !handler->ListDemo )
+	{
+		Con_Printf( "%s is a %s demo, its contents can't be listed\n", filename, handler->name );
+		return;
+	}
+
+	handler->ListDemo( file, filename );
+}
+
+qboolean DEM_GetComment( file_t *file, char *comment )
+{
+	const demo_handler_t *handler = DEM_FindPlaybackHandler( file );
+
+	if( !handler || !handler->GetComment )
+	{
+		Q_strncpy( comment, "<corrupted>", MAX_STRING );
 		return false;
 	}
 
-	if( demo_handler && demo_handler->funcs.ListDemo )
-	{
-		return demo_handler->funcs.ListDemo( file );
-	}
-
-	return false;
+	return handler->GetComment( file, comment );
 }
 
-void DEM_WriteDemoUserCmd( int cmdnumber )
+qboolean CL_DemoReadMessage( byte *buffer, size_t *length )
 {
-	if( !demo_handler || !demo_handler->funcs.WriteUserCmd )
-	{
-		return;
-	}
+	*length = 0;
 
-	demo_handler->funcs.WriteUserCmd( cmdnumber );
-}
-
-void DEM_WriteNetPacket( qboolean startup, int start, sizebuf_t *msg )
-{
-	if( !DEM_FindRecordHandler())
-	{
-		return;
-	}
-
-	if( !demo_handler || !demo_handler->funcs.WriteNetPacket )
-	{
-		return;
-	}
-
-	demo_handler->funcs.WriteNetPacket( startup, start, msg );
-}
-
-void DEM_WriteDemoUserMessage( int size, byte *buffer )
-{
-	if( !demo_handler || !demo_handler->funcs.WriteDemoMesssage )
-	{
-		return;
-	}
-
-	demo_handler->funcs.WriteDemoMesssage( size, buffer );
-}
-
-void DEM_WriteAnim( int anim, int body )
-{
-	if( !demo_handler || !demo_handler->funcs.WriteAnim )
-	{
-		return;
-	}
-
-	demo_handler->funcs.WriteAnim( anim, body );
-}
-
-void DEM_WriteClientData( client_data_t *cdata )
-{
-	if( !demo_handler || !demo_handler->funcs.WriteClientData )
-	{
-		return;
-	}
-
-	demo_handler->funcs.WriteClientData( cdata );
-}
-
-void DEM_WriteEvent( int flags, int idx, float delay, event_args_t *pargs )
-{
-	if( !demo_handler || !demo_handler->funcs.WriteEvent )
-	{
-		return;
-	}
-
-	demo_handler->funcs.WriteEvent( flags, idx, delay, pargs );
-}
-
-void DEM_WriteSound( int channel, const char *sample, float vol, float attenuation, int flags, int pitch )
-{
-	if( !demo_handler || !demo_handler->funcs.WriteSound )
-	{
-		return;
-	}
-
-	demo_handler->funcs.WriteSound( channel, sample, vol, attenuation, flags, pitch );
-}
-
-void DEM_WriteStringCmd( const char *cmd )
-{
-	if( !demo_handler || !demo_handler->funcs.WriteStringCMD )
-	{
-		return;
-	}
-
-	demo_handler->funcs.WriteStringCMD( cmd );
-}
-
-qboolean DEM_DemoReadMessage( byte *buffer, size_t *length )
-{
-	if( !demo_handler || !demo_handler->funcs.ReadDemoMessage )
-	{
+	if( !demo_playback )
 		return false;
-	}
 
-	return demo_handler->funcs.ReadDemoMessage( buffer, length );
+	return demo_playback->ReadMessage( buffer, length );
+}
+
+void CL_DemoInterpolateAngles( void )
+{
+	if( demo_playback && demo_playback->InterpolateAngles )
+		demo_playback->InterpolateAngles();
 }
 
 double DEM_GetHostFPS( void )
 {
-	if( !demo_handler || !demo_handler->funcs.GetHostFPS )
-	{
-		return 0.0;
-	}
+	const demo_handler_t *handler = cls.demoplayback ? demo_playback : demo_record;
 
-	return demo_handler->funcs.GetHostFPS();
+	if( !handler )
+		return 0.0;
+
+	return handler->GetHostFPS();
 }
 
-void DEM_DemoInterpolateAngles( void )
+void CL_WriteDemoMessage( qboolean startup, int start, sizebuf_t *msg )
 {
-	if( !demo_handler || !demo_handler->funcs.InterpolateAngles )
-	{
-		return;
-	}
+	if( !demo_record )
+		DEM_SelectRecordHandler();
 
-	demo_handler->funcs.InterpolateAngles();
+	demo_record->WriteNetPacket( startup, start, msg );
+}
+
+void CL_WriteDemoUserCmd( int cmdnumber )
+{
+	if( cls.demorecording && demo_record->WriteUserCmd )
+		demo_record->WriteUserCmd( cmdnumber );
+}
+
+void GAME_EXPORT CL_WriteDemoUserMessage( int size, byte *buffer )
+{
+	if( cls.demorecording && demo_record->WriteUserMessage )
+		demo_record->WriteUserMessage( size, buffer );
+}
+
+void CL_WriteDemoJumpTime( void )
+{
+	if( cls.demorecording && demo_record->WriteJumpTime )
+		demo_record->WriteJumpTime();
+}
+
+void CL_WriteDemoClientData( const client_data_t *cdata )
+{
+	if( cls.demorecording && demo_record->WriteClientData )
+		demo_record->WriteClientData( cdata );
+}
+
+void CL_WriteDemoEvent( int flags, int idx, float delay, const event_args_t *args )
+{
+	if( cls.demorecording && demo_record->WriteEvent )
+		demo_record->WriteEvent( flags, idx, delay, args );
+}
+
+void CL_WriteDemoSound( int channel, const char *sample, float vol, float attn, int flags, int pitch )
+{
+	if( cls.demorecording && demo_record->WriteSound )
+		demo_record->WriteSound( channel, sample, vol, attn, flags, pitch );
+}
+
+void CL_WriteDemoAnim( int anim, int body )
+{
+	if( cls.demorecording && demo_record->WriteAnim )
+		demo_record->WriteAnim( anim, body );
+}
+
+void CL_WriteDemoStringCmd( const char *cmd )
+{
+	if( cls.demorecording && demo_record->WriteStringCmd )
+		demo_record->WriteStringCmd( cmd );
 }

@@ -214,6 +214,7 @@ typedef struct
 	qboolean		first_frame;		// first rendering frame
 	qboolean		proxy_redirect;		// spectator stuff
 	qboolean		skip_interp;		// skip interpolation this frame
+	float timescale; // set by the server for HLTV spectators and demo playback
 
 	uint		checksum;			// for catching cheater maps
 
@@ -824,22 +825,9 @@ void CL_Escape_f( void );
 //
 // cl_demo.c
 //
-
-void DEM_Init( void );
 void CL_StartupDemoHeader( void );
 void CL_DrawDemoRecording( void );
-void CL_WriteDemoUserCmd( int cmdnumber );
-void CL_WriteDemoMessage( qboolean startup, int start, sizebuf_t *msg );
-void CL_WriteDemoUserMessage( int size, byte *buffer );
-void CL_WriteDemoJumpTime( void );
-void CL_WriteDemoAnim( int anim, int body );
-void CL_WriteDemoClientData( client_data_t *cdata );
-void CL_WriteDemoSound( int channel, const char *sample, float vol, float attenuation, int flags, int pitch );
-void CL_WriteDemoStringCmd( const char *cmd );
-void CL_WriteDemoEvent( int flags, int idx, float delay, event_args_t *pargs );
-qboolean CL_DemoReadMessage( byte *buffer, size_t *length );
 void CL_DemoCompleted( void );
-void CL_DemoInterpolateAngles( void );
 void CL_CheckStartupDemos( void );
 void CL_CloseDemoHeader( void );
 void CL_PlayDemo_f( void );
@@ -850,10 +838,23 @@ void CL_DeleteDemo_f( void );
 void CL_Record_f( void );
 void CL_Stop_f( void );
 void CL_ListDemo_f( void );
-float CL_GetDemoRecordClock( void );
-float CL_GetDemoPlaybackClock( void );
-int CL_GetDemoFrameCount( void );
 int CL_GetDemoComment( const char *demoname, char *comment );
+
+//
+// demo/demo.c
+//
+void DEM_Init( void );
+qboolean CL_DemoReadMessage( byte *buffer, size_t *length );
+void CL_DemoInterpolateAngles( void );
+void CL_WriteDemoMessage( qboolean startup, int start, sizebuf_t *msg );
+void CL_WriteDemoUserCmd( int cmdnumber );
+void CL_WriteDemoUserMessage( int size, byte *buffer );
+void CL_WriteDemoJumpTime( void );
+void CL_WriteDemoClientData( const client_data_t *cdata );
+void CL_WriteDemoEvent( int flags, int idx, float delay, const event_args_t *args );
+void CL_WriteDemoSound( int channel, const char *sample, float vol, float attn, int flags, int pitch );
+void CL_WriteDemoAnim( int anim, int body );
+void CL_WriteDemoStringCmd( const char *cmd );
 
 //
 // cl_events.c
@@ -1033,7 +1034,7 @@ void V_Shutdown( void );
 qboolean V_PreRender( void );
 void V_PostRender( void );
 void V_RenderView( void );
-ref_params_t *V_RefParams(void);
+const ref_params_t *V_RefParams( void );
 
 //
 // cl_pmove.c

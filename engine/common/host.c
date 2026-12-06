@@ -628,7 +628,7 @@ Returns false if the time is too short to run a frame
 static qboolean Host_FilterTime( double time )
 {
 	static double	oldtime;
-	double scale = sys_timescale.value;
+	double scale = sys_timescale.value * CL_GetTimescale();
 
 	host.realtime += time * scale;
 	double dt = host.realtime - oldtime;

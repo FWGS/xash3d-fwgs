@@ -149,6 +149,11 @@ qboolean CL_IsRecordDemo( void )
 	return cls.demorecording;
 }
 
+float CL_GetTimescale( void )
+{
+	return cl.timescale;
+}
+
 qboolean CL_DisableVisibility( void )
 {
 	return cls.envshot_disable_vis;
@@ -744,8 +749,7 @@ static void CL_UpdateClientData( void )
 		cl.local.scr_fov = cdat.fov;
 	}
 
-	if( cls.demorecording )
-		CL_WriteDemoClientData( &oldcdat );
+	CL_WriteDemoClientData( &oldcdat );
 }
 
 /*
@@ -1634,6 +1638,7 @@ void CL_ClearState( void )
 	Cvar_DirectFullSet( &cl_background, "0", FCVAR_READ_ONLY );
 	cl.maxclients = 1; // allow to drawing player in menu
 	cl.mtime[0] = cl.mtime[1] = 1.0f; // because level starts from 1.0f second
+	cl.timescale = 1.0f;
 	cls.signon = 0;
 
 	cl.resourcesneeded.pNext = cl.resourcesneeded.pPrev = &cl.resourcesneeded;
@@ -3590,6 +3595,17 @@ static qboolean CL_ShouldRescanFilesystem( void )
 	return retval;
 }
 
+/*
+=================
+CL_IsFatalIfMissing
+=================
+*/
+static qboolean CL_IsFatalIfMissing( const resource_t *pRes )
+{
+	// demo can't download anything, play it without the missing content
+	return FBitSet( pRes->ucFlags, RES_FATALIFMISSING ) && !cls.demoplayback;
+}
+
 qboolean CL_PrecacheResources( void )
 {
 	resource_t	*pRes;
@@ -3633,10 +3649,10 @@ qboolean CL_PrecacheResources( void )
 			{
 				Con_Printf( S_ERROR "submodel %s not found\n", pRes->szFileName );
 
-				if( FBitSet( pRes->ucFlags, RES_FATALIFMISSING ))
+				if( CL_IsFatalIfMissing( pRes ))
 				{
 					CL_Disconnect_f();
-					return false;
+					Host_AbortCurrentFrame();
 				}
 			}
 		}
@@ -3669,11 +3685,11 @@ qboolean CL_PrecacheResources( void )
 
 					if( !cl.sound_index[pRes->nIndex] )
 					{
-						if( FBitSet( pRes->ucFlags, RES_FATALIFMISSING ))
+						if( CL_IsFatalIfMissing( pRes ))
 						{
 							S_EndRegistration();
 							CL_Disconnect_f();
-							return false;
+							Host_AbortCurrentFrame();
 						}
 					}
 				}
@@ -3698,11 +3714,11 @@ qboolean CL_PrecacheResources( void )
 
 						if( cl.models[pRes->nIndex] == NULL )
 						{
-							if( FBitSet( pRes->ucFlags, RES_FATALIFMISSING ))
+							if( CL_IsFatalIfMissing( pRes ))
 							{
 								S_EndRegistration();
 								CL_Disconnect_f();
-								return false;
+								Host_AbortCurrentFrame();
 							}
 						}
 					}
@@ -4137,6 +4153,7 @@ void CL_Init( void )
 	cls.build_num = 0;
 	cls.initialized = true;
 	cl.maxclients = 1; // allow to drawing player in menu
+	cl.timescale = 1.0f;
 	cls.olddemonum = -1;
 	cls.demonum = -1;
 }

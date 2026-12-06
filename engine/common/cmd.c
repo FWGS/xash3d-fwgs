@@ -563,6 +563,16 @@ const char *GAME_EXPORT Cmd_GetName( cmd_t *cmd )
 
 /*
 ============
+Cmd_GetFlags
+============
+*/
+int Cmd_GetFlags( const cmd_t *cmd )
+{
+	return cmd->flags;
+}
+
+/*
+============
 Cmd_TokenizeString
 
 Parses the given string into command line tokens.

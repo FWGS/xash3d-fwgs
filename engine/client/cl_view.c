@@ -22,7 +22,10 @@ GNU General Public License for more details.
 #include "input.h" // touch
 #include "platform/platform.h" // GL_UpdateSwapInterval
 
-static ref_params_t	rp;
+// HACKHACK: make ref params static
+// not really critical but allows client.dll to take address of refdef and don't trigger ASan
+static ref_params_t rp;
+
 /*
 ===============
 V_CalcViewRect
@@ -585,7 +588,13 @@ void V_PostRender( void )
 	V_CheckGammaEnd();
 }
 
-ref_params_t* V_RefParams(void)
+/*
+==================
+V_RefParams
+
+==================
+*/
+const ref_params_t *V_RefParams( void )
 {
 	return &rp;
 }
