@@ -61,7 +61,8 @@
 		android:theme="@style/Theme.App"
 		android:networkSecurityConfig="@xml/network_security_config"
 		android:usesCleartextTraffic="true"
-		android:requestLegacyExternalStorage="true">
+		android:requestLegacyExternalStorage="true"
+		android:allowNativeHeapPointerTagging="false">
 		<activity
 			android:name=".MainActivity"
 			android:exported="true">
