@@ -47,7 +47,8 @@ void CL_PlayVideo_f( void )
 		SCR_PlayCinematic( path );
 		break;
 	case 3:	// sequenced cinematics used this
-		SCR_PlayCinematic( Cmd_Argv( 1 ));
+		if( !SCR_PlayCinematic( Cmd_Argv( 1 )))
+			SCR_NextMovie();
 		break;
 	}
 }
