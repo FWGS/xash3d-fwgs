@@ -162,6 +162,10 @@ void Platform_Vibrate2( float time, int val1, int val2, uint flags )
 	if( SDLash_GamepadVibrate( time, val1, val2 ))
 		return;
 
+#ifdef XASH_IOS
+	IOS_Vibrate( time, val1, val2 );
+#endif
+
 #ifdef XASH_DEVICE_HAPTIC
 	SDLash_DeviceVibrate( time, val1, val2 );
 #endif

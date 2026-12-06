@@ -56,6 +56,7 @@ const char *IOS_GetDocsDir( void );
 const char *IOS_GetExecDir( void );
 void IOS_GetWindowInsets( void *window, float insets[4] );
 void IOS_PrepareView( void );
+qboolean IOS_Vibrate( float time, int low_freq, int high_freq );
 #endif // XASH_IOS
 
 #if XASH_WIN32 || XASH_LINUX

@@ -17,6 +17,8 @@
 #import <AdSupport/AdSupport.h>
 #import <AppTrackingTransparency/AppTrackingTransparency.h>
 #import <UIKit/UIKit.h>
+#import <Security/Security.h>
+
 #if XASH_SDL == 2
 #import <SDL2/SDL.h>
 #elif XASH_SDL == 3
@@ -25,7 +27,6 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL_main.h>
 #endif
-#import <Security/Security.h>
 
 #define XASHLIB "@rpath/libxash.dylib"
 
