@@ -13,7 +13,7 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
 
-#include "demofile.h"
+#include "demo.h"
 
 #define GS_DEMO_SIGNATURE_SIZE 8
 #define GS_DEMO_HEADER_SIZE    544

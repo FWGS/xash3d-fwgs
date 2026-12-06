@@ -13,7 +13,7 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
 
-#include "demofile.h"
+#include "demo.h"
 #include "crtlib.h"
 
 static demo_handler_t *demo_handlers = NULL;

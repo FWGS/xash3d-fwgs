@@ -16,7 +16,7 @@ GNU General Public License for more details.
 #include "common.h"
 #include "client.h"
 #include "net_encode.h"
-#include "demofile/demofile.h"
+#include "demo/demo.h"
 
 // Demo flags
 #define FDEMO_TITLE         0x01        // Show title
