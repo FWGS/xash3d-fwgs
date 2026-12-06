@@ -326,6 +326,37 @@ static qboolean TestCaseCollision( void )
 
 	return RemoveTree( "Twins" );
 }
+
+// repeated slashes must resolve like a single one, both for reading and writing
+static qboolean TestRepeatedSlashes( void )
+{
+	file_t *f;
+	int magic = rand();
+
+	f = g_fs.Open( "Slashes/Dir/File.bin", "wb", true );
+	g_fs.Write( f, &magic, sizeof( magic ));
+	g_fs.Close( f );
+
+	if( !CheckFileContents( "slashes//dir///file.bin", &magic, sizeof( magic )))
+		return false;
+
+	f = g_fs.Open( "slashes//dir//new.bin", "wb", true );
+	if( !f )
+	{
+		printf( "Open for write with repeated slashes fail\n" );
+		return false;
+	}
+	g_fs.Write( f, &magic, sizeof( magic ));
+	g_fs.Close( f );
+
+	if( !g_fs.SysFileExists( "Slashes/Dir/new.bin" ))
+	{
+		printf( "Open for write with repeated slashes created another file\n" );
+		return false;
+	}
+
+	return RemoveTree( "Slashes" );
+}
 #endif
 
 int main( void )
@@ -337,7 +368,7 @@ int main( void )
 
 #if XASH_POSIX
 	// leftovers of a failed run, remove them before the game directory gets cached
-	if( !RemoveTree( "Stale" ) || !RemoveTree( "Renamed" ) || !RemoveTree( "Twins" ))
+	if( !RemoveTree( "Stale" ) || !RemoveTree( "Renamed" ) || !RemoveTree( "Twins" ) || !RemoveTree( "Slashes" ))
 		return EXIT_FAILURE;
 #endif
 
@@ -355,6 +386,9 @@ int main( void )
 		return EXIT_FAILURE;
 
 	if( !TestCaseCollision())
+		return EXIT_FAILURE;
+
+	if( !TestRepeatedSlashes())
 		return EXIT_FAILURE;
 #endif
 
