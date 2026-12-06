@@ -61,6 +61,16 @@ void Cbuf_Clear( void )
 
 /*
 ============
+Cbuf_ClearFilteredText
+============
+*/
+void Cbuf_ClearFilteredText( void )
+{
+	filteredcmd_text.cursize = 0;
+}
+
+/*
+============
 Cbuf_GetSpace
 ============
 */

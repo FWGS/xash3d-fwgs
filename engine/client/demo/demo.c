@@ -113,6 +113,9 @@ void DEM_StopPlayback( void )
 
 	demo_playback->StopPlayback();
 	demo_playback = NULL;
+
+	// demo commands that didn't run yet must not leak into the next game
+	Cbuf_ClearFilteredText();
 }
 
 void DEM_ListDemo( file_t *file, const char *filename )
