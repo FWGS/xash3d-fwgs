@@ -245,7 +245,10 @@ loadwithoutlayout:
 	for (NSString *lib in self.libList)
 	{
 		const char *cPath;
-		cPath = [self.URL.path stringByAppendingPathComponent:lib].UTF8String;
+		if (lib.isAbsolutePath)
+			cPath = lib.UTF8String;
+		else
+			cPath = [self.URL.path stringByAppendingPathComponent:lib].UTF8String;
 		
 		void *tempHandle = dlopen(cPath, RTLD_LAZY);
 		if (!tempHandle)
@@ -349,7 +352,7 @@ UIWindow *alertWindow;
 	NSMutableArray<NSString*> *list = [[NSMutableArray alloc] init];
 	[list addObject:[gamedllname stringByAppendingString:@"_ios_arm64.dylib"]];
 	NSError *error;
-	NSArray *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dll_path error:&error];
+	NSEnumerator *files = [NSFileManager.defaultManager enumeratorAtPath:dll_path];
 	if (error)
 	{
 		NSLog(@"Error while listing dlls: %@", error.localizedDescription);
