@@ -30,6 +30,14 @@ static const demo_handler_t *const demo_handlers[] =
 static const demo_handler_t *demo_record;
 static const demo_handler_t *demo_playback;
 
+typedef struct demo_button_s
+{
+	const char *release; // name of the -command, owned by its cmd_t
+	struct demo_button_s *next;
+} demo_button_t;
+
+static demo_button_t *demo_buttons;
+
 void DEM_Init( void )
 {
 	Cvar_RegisterVariable( &dem_format );
@@ -106,6 +114,18 @@ qboolean DEM_StartPlayback( file_t *file )
 	return true;
 }
 
+static void DEM_ReleaseButtons( void )
+{
+	while( demo_buttons )
+	{
+		demo_button_t *button = demo_buttons;
+
+		Cbuf_AddTextf( "%s\n", button->release );
+		demo_buttons = button->next;
+		Mem_Free( button );
+	}
+}
+
 void DEM_StopPlayback( void )
 {
 	if( !demo_playback )
@@ -116,6 +136,7 @@ void DEM_StopPlayback( void )
 
 	// demo commands that didn't run yet must not leak into the next game
 	Cbuf_ClearFilteredText();
+	DEM_ReleaseButtons();
 }
 
 void DEM_ListDemo( file_t *file, const char *filename )
@@ -230,4 +251,57 @@ void CL_WriteDemoStringCmd( const char *cmd )
 {
 	if( cls.demorecording && demo_record->WriteStringCmd )
 		demo_record->WriteStringCmd( cmd );
+}
+
+/*
+=================
+CL_DemoTrackButton
+
+Demos press buttons with +commands that have no key number, client.dll holds
+them until the matching -command. Playback can be stopped in between, leaving
+them pressed in the next game, so remember which ones are held and release
+them in DEM_StopPlayback
+=================
+*/
+void CL_DemoTrackButton( const char *name )
+{
+	demo_button_t **prev;
+
+	if( name[0] == '-' )
+	{
+		for( prev = &demo_buttons; *prev; prev = &( *prev )->next )
+		{
+			demo_button_t *button = *prev;
+
+			if( button->release == name )
+			{
+				*prev = button->next;
+				Mem_Free( button );
+				break;
+			}
+		}
+	}
+	else if( name[0] == '+' )
+	{
+		char release[MAX_TOKEN];
+
+		Q_snprintf( release, sizeof( release ), "-%s", name + 1 );
+
+		cmd_t *cmd = Cmd_Exists( release );
+		if( !cmd )
+			return;
+
+		const char *release_name = Cmd_GetName( cmd );
+
+		for( prev = &demo_buttons; *prev; prev = &( *prev )->next )
+		{
+			if( ( *prev )->release == release_name )
+				return;
+		}
+
+		demo_button_t *button = Mem_Malloc( cls.mempool, sizeof( *button ));
+		button->release = release_name;
+		button->next = demo_buttons;
+		demo_buttons = button;
+	}
 }

@@ -855,6 +855,7 @@ void CL_WriteDemoEvent( int flags, int idx, float delay, const event_args_t *arg
 void CL_WriteDemoSound( int channel, const char *sample, float vol, float attn, int flags, int pitch );
 void CL_WriteDemoAnim( int anim, int body );
 void CL_WriteDemoStringCmd( const char *cmd );
+void CL_DemoTrackButton( const char *name );
 
 //
 // cl_events.c
