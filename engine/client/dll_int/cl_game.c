@@ -1743,6 +1743,11 @@ static int GAME_EXPORT Cmd_AddClientCommand( const char *cmd_name, xcommand_t fu
 	return Cmd_AddCommandEx( cmd_name, function, "client command", flags, __func__ );
 }
 
+static int GAME_EXPORT Cmd_AddClientRestrictedCommand( const char *cmd_name, xcommand_t function )
+{
+	return Cmd_AddCommandEx( cmd_name, function, "client command", CMD_CLIENTDLL | CMD_PRIVILEGED, __func__ );
+}
+
 /*
 =============
 pfnHookUserMsg
@@ -3888,7 +3893,8 @@ static cl_enginefunc_t gEngfuncs =
 	pfnGetAppID,
 	Cmd_AliasGetList,
 	pfnVguiWrap2_GetMouseDelta,
-	pfnFilteredClientCmd
+	pfnFilteredClientCmd,
+	Cmd_AddClientRestrictedCommand,
 };
 
 void CL_UnloadProgs( void )
