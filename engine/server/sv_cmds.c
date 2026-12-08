@@ -1313,7 +1313,7 @@ void SV_InitOperatorCommands( void )
 	Cmd_AddCommand( "stat", SV_StatusFormatted_f, "print server status information, tab-separated" );
 	Cmd_AddCommand( "stats", SV_Stats_f, "print server statistics" );
 	Cmd_AddCommand( "localinfo", SV_LocalInfo_f, "examine or change the localinfo string" );
-	Cmd_AddCommand( "serverinfo", SV_ServerInfo_f, "examine or change the serverinfo string" );
+	Cmd_AddRestrictedCommand( "serverinfo", SV_ServerInfo_f, "examine or change the serverinfo string" );
 	Cmd_AddCommand( "clientinfo", SV_ClientInfo_f, "print user infostring (player num required)" );
 	Cmd_AddCommand( "clientuseragent", SV_ClientUserAgent_f, "print user agent (player num required)" );
 	Cmd_AddCommand( "playersonly", SV_PlayersOnly_f, "freezes time, except for players" );
