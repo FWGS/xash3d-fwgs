@@ -258,11 +258,15 @@ static int NET_ParseMasterStaticBody( const byte *body, size_t size )
 		if( !pfile )
 			continue;
 
-		if( !NET_StringToAdr( token, &adr ))
+		net_gai_state_t state = NET_StringToAdrNB( token, &adr, false );
+		if( state == NET_EAI_NONAME )
 		{
 			Con_Reportf( S_WARN "masterstatic: can't parse address \"%s\"\n", token );
 			continue;
 		}
+
+		if( state != NET_EAI_OK )
+			continue;
 
 		if( adr.port == 0 )
 			adr.port = MSG_BigShort( PORT_SERVER );
