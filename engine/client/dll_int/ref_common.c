@@ -616,8 +616,6 @@ void R_Shutdown( void )
 
 static void R_GetRendererName( char *dest, size_t size, const char *opt )
 {
-	if( !Q_strstr( opt, "." OS_LIB_EXT ))
-	{
 #ifdef XASH_INTERNAL_GAMELIBS
 	#define FMT1 "%s"
 	#define FMT2 "ref_%s"
@@ -625,23 +623,26 @@ static void R_GetRendererName( char *dest, size_t size, const char *opt )
 	#define FMT1 OS_LIB_PREFIX "%s." OS_LIB_EXT
 	#define FMT2 OS_LIB_PREFIX "ref_%s." OS_LIB_EXT
 #endif
-		if( !Q_strncmp( opt, "ref_", 4 ))
-			Q_snprintf( dest, size, FMT1, opt );
-		else
-			Q_snprintf( dest, size, FMT2, opt );
+
+	if( !Q_strncmp( opt, "ref_", 4 ))
+		Q_snprintf( dest, size, FMT1, opt );
+	else
+		Q_snprintf( dest, size, FMT2, opt );
 #undef FMT1
 #undef FMT2
-	}
-	else
-	{
-		// full path
-		Q_strncpy( dest, opt, size );
-	}
 }
 
 static qboolean R_LoadRenderer( const char *refopt, qboolean quiet )
 {
 	string refdll;
+
+	// only base name of the renderer can be set, paths are not allowed
+	if( Q_strchr( refopt, '/' ) || Q_strchr( refopt, '\\' ))
+	{
+		if( !quiet )
+			Sys_Warn( S_ERROR "Can't set renderer to '%s': only base name is allowed\n", refopt );
+		return false;
+	}
 
 	R_GetRendererName( refdll, sizeof( refdll ), refopt );
 
