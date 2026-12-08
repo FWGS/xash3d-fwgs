@@ -629,6 +629,13 @@ static int Voice_ProcessGSData( int ent, const uint8_t *data, uint32_t size )
 	data_len = LittleShort( *(uint16_t *)( data + offset ));
 	offset += sizeof( uint16_t );
 
+	// the payload declared in the packet must fit between the header and the trailing CRC
+	if( size < offset + sizeof( uint32_t ) || data_len > size - offset - sizeof( uint32_t ))
+	{
+		Con_Printf( S_WARN "Voice packet payload length %d does not fit into %d bytes\n", data_len, size );
+		return 0;
+	}
+
 	if( vpc_type == GS_VPC_VDATA_OPUS_PLC )
 	{
 		OpusDecoder *decoder = voice.gs_decoders[ent - 1];
@@ -647,7 +654,7 @@ static int Voice_ProcessGSData( int ent, const uint8_t *data, uint32_t size )
 			// if frame size is 0, it means silence
 			if( frame_size == 0 )
 			{
-				if( samples + VOICE_DEFAULT_SILENCE_FRAME_SIZE > GS_MAX_DECOMPRESSED_SAMPLES )
+				if( samples + VOICE_DEFAULT_SILENCE_FRAME_SIZE > VOICE_MAX_DECODED_SAMPLES )
 				{
 					Con_Printf( S_WARN "Voice buffer overflow\n" );
 					return 0;
@@ -666,6 +673,14 @@ static int Voice_ProcessGSData( int ent, const uint8_t *data, uint32_t size )
 				Con_Printf( S_WARN "Opus frame size exceeds data length\n" );
 				return 0;
 			}
+
+			// decoded frame must fit into the decompress buffer
+			if( samples + voice.frame_size > VOICE_MAX_DECODED_SAMPLES )
+			{
+				Con_Printf( S_WARN "Opus data exceeds buffer capacity\n" );
+				return 0;
+			}
+
 			int decoded = opus_decode( decoder, data + offset + opus_offset, frame_size,
 					       ( (int16_t *)voice.decompress_buffer ) + samples, voice.frame_size, 0 );
 			if( decoded < 0 )
@@ -680,7 +695,7 @@ static int Voice_ProcessGSData( int ent, const uint8_t *data, uint32_t size )
 	else if( vpc_type == GS_VPC_VDATA_SILENCE )
 	{
 		size_t silence_samples = data_len / 2;
-		if( silence_samples > GS_MAX_DECOMPRESSED_SAMPLES )
+		if( silence_samples > VOICE_MAX_DECODED_SAMPLES )
 		{
 			Con_Printf( S_WARN "Silence data too large\n" );
 			return 0;
@@ -1003,10 +1018,18 @@ void Voice_AddIncomingData( int ent, const byte *data, uint size, uint frames )
 			if( ofs + compressed_size > size )
 				break;
 
+			// decoded frame must fit into the decompress buffer
+			if( samples + voice.frame_size > VOICE_MAX_DECODED_SAMPLES )
+				break;
+
 			frame_samples = opus_custom_decode( voice.decoders[playernum], data + ofs, compressed_size,
 							    (int16_t *)voice.decompress_buffer + samples, voice.frame_size );
 
 			ofs += compressed_size;
+
+			if( frame_samples < 0 )
+				break; // decode error, skip the rest of the packet
+
 			samples += frame_samples;
 		}
 	}

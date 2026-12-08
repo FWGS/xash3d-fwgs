@@ -34,6 +34,9 @@ typedef struct OpusDecoder OpusDecoder;
 #define VOICE_MAX_DATA_SIZE    8192
 #define VOICE_MAX_GS_DATA_SIZE 4096
 
+// max number of decoded samples that fit into decompress_buffer (16-bit mono)
+#define VOICE_MAX_DECODED_SAMPLES  ( MAX_RAW_SAMPLES / sizeof( int16_t ))
+
 // never change these parameters when using opuscustom
 #define VOICE_OPUS_CUSTOM_SAMPLERATE 44100
 // must follow opus custom requirements
@@ -46,7 +49,6 @@ typedef struct OpusDecoder OpusDecoder;
 #define VOICE_DEFAULT_SILENCE_FRAME_SIZE 160
 
 // GoldSrc voice configuration
-#define GS_MAX_DECOMPRESSED_SAMPLES 32768
 #define GS_DEFAULT_SAMPLE_RATE      24000
 #define GS_DEFAULT_FRAME_SIZE       480
 
