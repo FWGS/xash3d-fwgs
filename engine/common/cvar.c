@@ -393,6 +393,13 @@ convar_t *Cvar_Get( const char *name, const char *value, uint32_t flags, const c
 		return NULL;
 	}
 
+	// '@' names are reserved for system cvars, so user-created ones can't use them
+	if( FBitSet( flags, FCVAR_USER_CREATED ) && name[0] == '@' )
+	{
+		Con_DPrintf( S_ERROR "can't register variable '%s', name is reserved for system cvars\n", name );
+		return NULL;
+	}
+
 	BaseCmd_FindAll( name, &cmd, &alias, &var );
 
 	// check for command coexisting
