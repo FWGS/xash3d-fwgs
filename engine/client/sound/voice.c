@@ -1217,3 +1217,308 @@ voice_audio_info_t Voice_GetAudioInfo( void )
 
 	return info;
 }
+
+#if XASH_ENGINE_TESTS
+
+#include "tests.h"
+
+/*
+=========================
+Test_BuildGSPacket
+
+Build a GoldSrc voice packet with the given VPC type and declared payload length
+=========================
+*/
+static uint Test_BuildGSPacket( byte *out, uint16_t vpc_type, const byte *payload, uint16_t payload_len, uint16_t declared_len )
+{
+	uint offset = 0;
+	uint32_t crc;
+
+	// steam id
+	memset( out + offset, 0, sizeof( uint64_t ));
+	offset += sizeof( uint64_t );
+
+	out[offset] = GS_VPC_SETSAMPLERATE;
+	offset += sizeof( uint8_t );
+
+	*(uint16_t *)( out + offset ) = LittleShort( GS_DEFAULT_SAMPLE_RATE );
+	offset += sizeof( uint16_t );
+
+	out[offset] = vpc_type;
+	offset += sizeof( uint8_t );
+
+	*(uint16_t *)( out + offset ) = LittleShort( declared_len );
+	offset += sizeof( uint16_t );
+
+	memcpy( out + offset, payload, payload_len );
+	offset += payload_len;
+
+	crc = CRC32_INIT_VALUE;
+	CRC32_ProcessBuffer( &crc, out, offset );
+	crc = CRC32_Final( crc );
+
+	*(uint32_t *)( out + offset ) = LittleLong( crc );
+
+	return offset + sizeof( uint32_t );
+}
+
+/*
+=========================
+Test_EncodeGSFrames
+
+Encode given number of 20 ms GoldSrc voice frames into the payload
+=========================
+*/
+static uint Test_EncodeGSFrames( OpusEncoder *encoder, byte *payload, uint payload_max, int frames, uint16_t *sequence )
+{
+	int16_t tone[GS_DEFAULT_FRAME_SIZE];
+	uint ofs = 0;
+
+	for( int i = 0; i < GS_DEFAULT_FRAME_SIZE; i++ )
+		tone[i] = ( i & 1 ) ? 8000 : -8000;
+
+	for( int f = 0; f < frames; f++ )
+	{
+		int bytes = opus_encode( encoder, tone, GS_DEFAULT_FRAME_SIZE, payload + ofs + 4, payload_max - ofs - 4 );
+
+		TASSERT( bytes > 0 );
+
+		if( bytes <= 0 )
+		{
+			Con_Printf( S_ERROR "%s: failed to encode frame: %d (%s)\n", __func__, bytes, opus_strerror( bytes ));
+			break;
+		}
+
+		*(uint16_t *)( payload + ofs ) = LittleShort( bytes );
+		*(uint16_t *)( payload + ofs + 2 ) = LittleShort( *sequence );
+		( *sequence )++;
+
+		ofs += bytes + sizeof( uint32_t );
+	}
+
+	return ofs;
+}
+
+/*
+=========================
+Test_Voice_GSDecode
+
+Exercise GoldSrc voice decoding paths
+=========================
+*/
+static void Test_Voice_GSDecode( void )
+{
+	static byte packet[14 + 65535 + 4];
+	static byte small_packet[14 + 100 + 4];
+	byte payload[65535];
+	int err = 0;
+	int saved_maxclients;
+	OpusEncoder *encoder;
+	OpusDecoder *decoder;
+	uint16_t sequence = 0;
+	uint size, payload_size;
+	int samples;
+
+	saved_maxclients = cl.maxclients;
+	cl.maxclients = 2;
+
+	// minimal GoldSrc voice state
+	voice.goldsrc = true;
+	voice.width = sizeof( int16_t );
+	voice.samplerate = GS_DEFAULT_SAMPLE_RATE;
+	voice.frame_size = GS_DEFAULT_FRAME_SIZE;
+
+	decoder = opus_decoder_create( GS_DEFAULT_SAMPLE_RATE, VOICE_PCM_CHANNELS, &err );
+	TASSERT( decoder );
+
+	voice.gs_decoders[0] = decoder;
+
+	// sentinel for the field placed right after decompress_buffer
+	voice.input_buffer_pos = 0x5a5a5a5a;
+
+	memset( payload, 0, sizeof( payload ));
+
+	// SILENCE packet declaring 32767 samples, exceeding VOICE_MAX_DECODED_SAMPLES
+	size = Test_BuildGSPacket( packet, GS_VPC_VDATA_SILENCE, payload, sizeof( payload ), 65535 );
+	TASSERT_EQi( Voice_ProcessGSData( 1, packet, size ), 0 );
+
+	// OPUS_PLC packet with oversized declared length: the fit guard must
+	// reject it before the loop reads beyond the packet. The payload is
+	// chosen so that the CRC reads as an opus reset marker (0xFFFF): without
+	// the guard the loop decodes the zero payload as 25 silence frames and
+	// then resets, returning a nonzero sample count instead of 0.
+	payload[98] = 45;
+	payload[99] = 248;
+
+	size = Test_BuildGSPacket( small_packet, GS_VPC_VDATA_OPUS_PLC, payload, 100, 65535 );
+
+	TASSERT_EQi( small_packet[114], 0xff ); // fixture: crc marker present
+	TASSERT_EQi( Voice_ProcessGSData( 1, small_packet, size ), 0 );
+
+	// 60 silence frames decode into 9600 samples, exceeding VOICE_MAX_DECODED_SAMPLES
+	size = Test_BuildGSPacket( packet, GS_VPC_VDATA_OPUS_PLC, payload, 60 * sizeof( uint32_t ), 60 * sizeof( uint32_t ));
+	TASSERT_EQi( Voice_ProcessGSData( 1, packet, size ), 0 );
+
+	encoder = opus_encoder_create( GS_DEFAULT_SAMPLE_RATE, VOICE_PCM_CHANNELS, OPUS_APPLICATION_VOIP, &err );
+	TASSERT( encoder );
+
+	// 20 encoded frames decode into 9600 samples, exceeding VOICE_MAX_DECODED_SAMPLES
+	payload_size = Test_EncodeGSFrames( encoder, payload, sizeof( payload ), 20, &sequence );
+	size = Test_BuildGSPacket( packet, GS_VPC_VDATA_OPUS_PLC, payload, payload_size, payload_size );
+	TASSERT_EQi( Voice_ProcessGSData( 1, packet, size ), 0 );
+
+	TASSERT_EQi( voice.input_buffer_pos, 0x5a5a5a5a ); // must remain unchanged
+
+	// a valid packet must decode
+	opus_decoder_ctl( decoder, OPUS_RESET_STATE );
+	payload_size = Test_EncodeGSFrames( encoder, payload, sizeof( payload ), 2, &sequence );
+	size = Test_BuildGSPacket( packet, GS_VPC_VDATA_OPUS_PLC, payload, payload_size, payload_size );
+	samples = Voice_ProcessGSData( 1, packet, size );
+	TASSERT_EQi( samples, 2 * GS_DEFAULT_FRAME_SIZE );
+
+	if( encoder )
+		opus_encoder_destroy( encoder );
+
+	if( decoder )
+		opus_decoder_destroy( decoder );
+
+	if( voice.gs_decoders[0] == decoder )
+		voice.gs_decoders[0] = NULL;
+
+	voice.goldsrc = false;
+	voice.width = 0;
+	voice.samplerate = 0;
+	voice.frame_size = 0;
+	voice.input_buffer_pos = 0;
+	cl.maxclients = saved_maxclients;
+}
+
+/*
+=========================
+Test_Voice_CustomDecode
+
+Exercise Opus Custom voice decoding paths
+=========================
+*/
+static void Test_Voice_CustomDecode( void )
+{
+	byte payload[VOICE_MAX_DATA_SIZE];
+	int16_t tone[VOICE_OPUS_CUSTOM_FRAME_SIZE];
+	int err = 0;
+	int saved_maxclients;
+	float saved_voice_enable;
+	OpusCustomDecoder *decoder;
+	OpusCustomEncoder *encoder;
+	uint payload_size = 0, two_frame_size = 0;
+	qboolean decoded_something;
+
+	saved_maxclients = cl.maxclients;
+	cl.maxclients = 2;
+
+	saved_voice_enable = voice_enable.value;
+	voice_enable.value = 1;
+
+	// minimal Opus Custom voice state
+	voice.initialized = true;
+	voice.goldsrc = false;
+	voice.width = sizeof( int16_t );
+	voice.samplerate = SOUND_44k;
+	voice.frame_size = VOICE_OPUS_CUSTOM_FRAME_SIZE;
+
+	voice.custom_mode = opus_custom_mode_create( SOUND_44k, voice.frame_size, &err );
+	TASSERT( voice.custom_mode );
+
+	decoder = opus_custom_decoder_create( voice.custom_mode, VOICE_PCM_CHANNELS, &err );
+	TASSERT( decoder );
+
+	voice.decoders[1] = decoder;
+
+	encoder = opus_custom_encoder_create( voice.custom_mode, VOICE_PCM_CHANNELS, &err );
+	TASSERT( encoder );
+
+	// the engine always configures an explicit bitrate, do the same
+	// to keep the frames small enough for a realistic packet
+	opus_custom_encoder_ctl( encoder, OPUS_SET_BITRATE( 12000 ));
+
+	for( int i = 0; i < VOICE_OPUS_CUSTOM_FRAME_SIZE; i++ )
+		tone[i] = ( i & 1 ) ? 8000 : -8000;
+
+	// 12 frames decode into 12288 samples, exceeding VOICE_MAX_DECODED_SAMPLES
+	for( int f = 0; f < 12; f++ )
+	{
+		int bytes = opus_custom_encode( encoder, tone, VOICE_OPUS_CUSTOM_FRAME_SIZE,
+					    payload + payload_size + sizeof( uint16_t ),
+					    sizeof( payload ) - payload_size - sizeof( uint16_t ));
+
+		TASSERT( bytes > 0 );
+
+		if( bytes <= 0 )
+		{
+			Con_Printf( S_ERROR "%s: failed to encode frame: %d (%s)\n", __func__, bytes, opus_strerror( bytes ));
+			break;
+		}
+
+		*(uint16_t *)( payload + payload_size ) = LittleShort( bytes );
+		payload_size += bytes + sizeof( uint16_t );
+
+		if( f == 1 )
+			two_frame_size = payload_size;
+	}
+
+	// sentinel for the field placed right after decompress_buffer
+	voice.input_buffer_pos = 0x5a5a5a5a;
+
+	Voice_AddIncomingData( 2, payload, payload_size, 12 );
+
+	TASSERT_EQi( voice.input_buffer_pos, 0x5a5a5a5a ); // must remain unchanged
+
+	// a valid two frame packet must decode
+	memset( voice.decompress_buffer, 0, sizeof( voice.decompress_buffer ));
+
+	Voice_AddIncomingData( 2, payload, two_frame_size, 2 );
+
+	decoded_something = false;
+
+	for( int i = 0; i < VOICE_OPUS_CUSTOM_FRAME_SIZE; i++ )
+	{
+		if(((int16_t *)voice.decompress_buffer )[i] != 0 )
+		{
+			decoded_something = true;
+			break;
+		}
+	}
+
+	TASSERT( decoded_something );
+
+	if( encoder )
+		opus_custom_encoder_destroy( encoder );
+
+	if( voice.decoders[1] == decoder )
+	{
+		opus_custom_decoder_destroy( decoder );
+		voice.decoders[1] = NULL;
+	}
+
+	if( voice.custom_mode )
+	{
+		opus_custom_mode_destroy( voice.custom_mode );
+		voice.custom_mode = NULL;
+	}
+
+	voice.initialized = false;
+	voice.goldsrc = false;
+	voice.width = 0;
+	voice.samplerate = 0;
+	voice.frame_size = 0;
+	voice.input_buffer_pos = 0;
+	cl.maxclients = saved_maxclients;
+	voice_enable.value = saved_voice_enable;
+}
+
+void Test_RunVoice( void )
+{
+	TRUN( Test_Voice_GSDecode() );
+	TRUN( Test_Voice_CustomDecode() );
+}
+
+#endif /* XASH_ENGINE_TESTS */

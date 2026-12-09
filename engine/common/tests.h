@@ -61,6 +61,7 @@ void Test_RunTouch( void );
 void Test_CollectTouchInput( float *pitch, float *yaw, qboolean filter );
 #endif
 void Test_RunWindowInsets( void );
+void Test_RunVoice( void );
 
 #define TEST_LIST_0 \
 	Test_RunLibCommon(); \
@@ -90,7 +91,8 @@ void Test_RunWindowInsets( void );
 
 #define TEST_LIST_1_CLIENT \
 	Test_RunVOX(); \
-	Test_RunTitles();
+	Test_RunTitles(); \
+	Test_RunVoice();
 
 #endif
 
