@@ -696,6 +696,9 @@ static void R_CollectRendererNames( void )
 #if XASH_REF_GL_ENABLED
 		"gl",
 #endif
+#if XASH_REF_METAL_ENABLED
+		"metal",
+#endif
 #if XASH_REF_NANOGL_ENABLED
 		"gles1",
 #endif
@@ -718,6 +721,9 @@ static void R_CollectRendererNames( void )
 	{
 #if XASH_REF_GL_ENABLED
 		"OpenGL",
+#endif
+#if XASH_REF_METAL_ENABLED
+		"Metal",
 #endif
 #if XASH_REF_NANOGL_ENABLED
 		"GLES1 (NanoGL)",
