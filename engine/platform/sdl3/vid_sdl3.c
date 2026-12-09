@@ -33,6 +33,9 @@ static struct
 
 	vidmode_t *vidmodes;
 	int num_vidmodes;
+#if XASH_APPLE
+	SDL_MetalView metal_view; // REF_METAL
+#endif
 } vid_state = { 640, 480 };
 
 static struct
@@ -123,6 +126,18 @@ static void VID_SetWindowIcon( SDL_Window *hWnd )
 
 static SDL_Window *VID_CreateWindowWithSafeGL( const char *title, SDL_Rect *rect, Uint32 flags )
 {
+	// without OpenGL (REF_SOFTWARE, REF_METAL) there's no safer GL mode to try, and stepping through
+	// them would leave none for the next renderer
+	if( !FBitSet( flags, SDL_WINDOW_OPENGL ))
+	{
+		SDL_Window *hWnd = SDL_CreateWindow( title, rect->w, rect->h, flags );
+
+		if( !hWnd )
+			Con_Printf( S_ERROR "%s: couldn't create '%s': %s\n", __func__, title, SDL_GetError( ));
+
+		return hWnd;
+	}
+
 	for( ; glw_state.safe < SAFE_LAST; glw_state.safe++ )
 	{
 		if( glw_state.safe == SAFE_NOMSAA && !gl_msaa_samples.value )
@@ -163,6 +178,37 @@ void VID_SaveWindowSize( int width, int height )
 	R_SaveVideoMode( width, height, render_w, render_h, maximized );
 }
 
+/*
+=================
+VID_CreateMetalView
+
+the view a REF_METAL renderer draws into, it gets its layer from R_GetWindowHandle
+=================
+*/
+static qboolean VID_CreateMetalView( void )
+{
+#if XASH_APPLE
+	vid_state.metal_view = SDL_Metal_CreateView( host.hWnd );
+
+	if( vid_state.metal_view )
+		return true;
+
+	Con_PrintSDLError( "SDL_Metal_CreateView" );
+#endif
+	return false;
+}
+
+static void VID_DestroyMetalView( void )
+{
+#if XASH_APPLE
+	if( vid_state.metal_view )
+	{
+		SDL_Metal_DestroyView( vid_state.metal_view );
+		vid_state.metal_view = NULL;
+	}
+#endif
+}
+
 static qboolean VID_CreateWindow( const int input_width, const int input_height, window_mode_t window_mode )
 {
 	SDL_Rect rect = { SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, input_width, input_height };
@@ -173,7 +219,9 @@ static qboolean VID_CreateWindow( const int input_width, const int input_height,
 	SetBits( flags, SDL_WINDOW_HIGH_PIXEL_DENSITY );
 #endif // !XASH_WIN32
 
-	if( !glw_state.software )
+	if( glw_state.metal )
+		SetBits( flags, SDL_WINDOW_METAL );
+	else if( !glw_state.software )
 		SetBits( flags, SDL_WINDOW_OPENGL );
 
 	if( vid_maximized.value )
@@ -233,7 +281,12 @@ static qboolean VID_CreateWindow( const int input_width, const int input_height,
 
 	VID_SetWindowIcon( host.hWnd );
 
-	if( glw_state.software )
+	if( glw_state.metal )
+	{
+		if( !VID_CreateMetalView( ))
+			goto cleanup;
+	}
+	else if( glw_state.software )
 	{
 		char cmd[64];
 
@@ -287,6 +340,8 @@ cleanup:
 		SDL_GL_DestroyContext( glw_state.context );
 		glw_state.context = NULL;
 	}
+
+	VID_DestroyMetalView();
 
 	if( sw.renderer )
 	{
@@ -437,7 +492,8 @@ void GL_UpdateSwapInterval( void )
 	{
 		ClearBits( gl_vsync.flags, FCVAR_CHANGED );
 
-		if( !SDL_GL_SetSwapInterval( gl_vsync.value ))
+		// no OpenGL context with REF_SOFTWARE and REF_METAL
+		if( glw_state.context && !SDL_GL_SetSwapInterval( gl_vsync.value ))
 			Con_PrintSDLError( "SDL_GL_SetSwapInterval" );
 	}
 }
@@ -457,12 +513,23 @@ qboolean R_Init_Video( ref_graphic_apis_t type )
 	{
 	case REF_SOFTWARE:
 		glw_state.software = true;
+		glw_state.metal = false;
 		break;
+	case REF_METAL:
+#if XASH_APPLE
+		glw_state.software = false;
+		glw_state.metal = true;
+		break;
+#else
+		Con_Printf( S_ERROR "%s: Metal isn't supported on this platform\n", __func__ );
+		return false;
+#endif
 	case REF_GL:
 	{
 		string safe;
 
 		glw_state.software = false;
+		glw_state.metal = false;
 
 		if( !glw_state.safe && Sys_GetParmFromCmdLine( "-safegl", safe ))
 			glw_state.safe = bound( SAFE_NO, Q_atoi( safe ), SAFE_DONTCARE );
@@ -488,6 +555,7 @@ qboolean R_Init_Video( ref_graphic_apis_t type )
 	{
 	case REF_SOFTWARE:
 	case REF_D3D:
+	case REF_METAL:
 		break;
 	case REF_GL:
 		ref.dllFuncs.GL_InitExtensions();
@@ -508,6 +576,8 @@ void R_Free_Video( void )
 		SDL_GL_DestroyContext( glw_state.context );
 		glw_state.context = NULL;
 	}
+
+	VID_DestroyMetalView();
 
 	if( host.hWnd )
 	{
@@ -772,6 +842,19 @@ ref_window_type_t R_GetWindowHandle( void **handle, ref_window_type_t type )
 		return REF_WINDOW_TYPE_SDL3;
 	}
 
+	if( type == REF_WINDOW_TYPE_METAL )
+	{
+#if XASH_APPLE
+		if( vid_state.metal_view )
+		{
+			if( handle )
+				*handle = SDL_Metal_GetLayer( vid_state.metal_view );
+			return REF_WINDOW_TYPE_METAL;
+		}
+#endif
+		return REF_WINDOW_TYPE_NULL;
+	}
+
 	if( type == REF_WINDOW_TYPE_SDL2 )
 		return REF_WINDOW_TYPE_NULL;
 
@@ -868,6 +951,14 @@ qboolean VID_SetMode( void )
 	SetBits( gl_vsync.flags, FCVAR_CHANGED );
 
 	rserr_t err = R_ChangeDisplaySettings( screen_width, screen_height, window_mode );
+
+	// no Metal window means no Metal in this SDL video driver: another size won't help, the next
+	// renderer may
+	if( err != rserr_ok && glw_state.metal && !host.hWnd )
+	{
+		Con_Printf( S_ERROR "%s: couldn't create a Metal window\n", __func__ );
+		return false;
+	}
 
 	switch( err )
 	{

@@ -411,6 +411,9 @@ qboolean R_Init_Video( ref_graphic_apis_t type )
 			return false;
 		}
 		break;
+	case REF_METAL:
+		Con_Printf( S_ERROR "%s: Metal isn't supported with SDL 1.2\n", __func__ );
+		return false;
 	default:
 		Host_Error( "Can't initialize unknown context type %d!\n", type );
 		break;
