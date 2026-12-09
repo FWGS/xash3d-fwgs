@@ -2395,7 +2395,8 @@ void CL_SetLightstyle( int style, const char *s, float f )
 
 	lightstyle_t *ls = &cl.lightstyles[style];
 
-	ls->length = Q_strncpy( ls->pattern, s, sizeof( ls->pattern ));
+	int len = Q_strncpy( ls->pattern, s, sizeof( ls->pattern ));
+	ls->length = Q_min( len, (int)sizeof( ls->pattern ) - 1 );
 	ls->time = f; // set local time
 
 	for( int i = 0; i < ls->length; i++ )
