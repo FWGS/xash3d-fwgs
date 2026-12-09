@@ -76,6 +76,8 @@ extern void objc_autoreleasePoolPop( void *pool );
 #define MAX_LEVELS     15
 #define FRAMES         3            // frames the CPU may be ahead of the GPU
 #define DRAWABLES      3            // the layer's maximumDrawableCount, CAMetalLayer allows 2 or 3
+#define LOST_AFTER     0.25         // s a frame given to the screen may go unreported, see pace_waiting
+#define GIVEN_RING     8            // the times frames were given to the screen, see pace_waiting
 #define VCHUNK         ( 1 << 17 )  // vertices in one buffer of the frame
 #define ICHUNK         ( 1 << 19 )  // indices in one buffer of the frame
 #define DEPTH_FORMAT   MTLPixelFormatDepth32Float_Stencil8
@@ -285,6 +287,7 @@ static struct
 {
 	uint64_t presented;              // frames given to the screen
 	uint64_t shown;                  // the newest of them the screen has shown or dropped
+	double given_at[GIVEN_RING];     // when frame n was given to the screen, at n % GIVEN_RING
 	double refresh;                  // the newest presentedTime: a refresh of the screen
 	double fd_period;                // the screen's period when the last frame ended
 	double fd_work[FD_FRAMES];       // from letting the game go to the GPU's end, of the last frames
@@ -1554,10 +1557,15 @@ Pacing
 
 ==============================================================================
 */
-// frames given to the screen that it hasn't shown yet
+// frames given to the screen that it hasn't shown yet. The screen reports each frame, shown or
+// dropped, but not the ones it held when the window's Space was dragged to another screen in
+// Mission Control: two of those would keep every frame after them off the screen for good. So a
+// frame it hasn't reported LOST_AFTER after it was given counts as gone, with those after it
 static int pace_waiting( void )
 {
 	pthread_mutex_lock( &pace_lock );
+	if( pace.shown < pace.presented && CACurrentMediaTime() - pace.given_at[( pace.shown + 1 ) % GIVEN_RING] > LOST_AFTER )
+		pace.shown = pace.presented;
 	int n = (int)( pace.presented - pace.shown );
 	pthread_mutex_unlock( &pace_lock );
 	return n;
@@ -2993,6 +3001,7 @@ void MTL_ShimEndFrame( int vsync, int frame_delay_cvar )
 	{
 		pthread_mutex_lock( &pace_lock );
 		n = ++pace.presented;
+		pace.given_at[n % GIVEN_RING] = CACurrentMediaTime();
 		pthread_mutex_unlock( &pace_lock );
 		[drawable addPresentedHandler:^( id<MTLDrawable> d )
 		{
