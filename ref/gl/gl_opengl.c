@@ -41,6 +41,9 @@ CVAR_DEFINE_AUTO( r_ripple_updatetime, "0.05", FCVAR_GLCONFIG, "how fast ripple 
 CVAR_DEFINE_AUTO( r_ripple_spawntime, "0.1", FCVAR_GLCONFIG, "how fast new ripples spawn" );
 CVAR_DEFINE_AUTO( r_large_lightmaps, "0", FCVAR_GLCONFIG|FCVAR_LATCH, "enable larger lightmap atlas textures (might break custom renderer mods)" );
 CVAR_DEFINE_AUTO( r_scene_scale, "1.0", FCVAR_GLCONFIG, "render the 3D scene at this fraction of the window resolution (0.1 to 8.0), HUD is unaffected" );
+#if XASH_METAL
+CVAR_DEFINE_AUTO( gl_frame_delay, "1", FCVAR_GLCONFIG, "with vsync, start each frame as late as the last frames allow, for less input lag (0: off)" );
+#endif
 
 
 gl_globals_t	tr;
@@ -635,6 +638,9 @@ void GAME_EXPORT *GL_GetProcAddress( const char *name )
 #if XASH_PS4
 	// OpenGL is implemented by the renderer itself, the engine only has the device
 	return GNM_ShimGetProcAddress( name );
+#elif XASH_METAL
+	// the same with Metal, see ref/gl/mtl_shim
+	return MTL_ShimGetProcAddress( name );
 #else
 	return gEngfuncs.GL_GetProcAddress( name );
 #endif
@@ -1087,8 +1093,8 @@ static void GL_InitExtensionsBigGL( void )
 	GL_SetExtension( GL_OPENGL_110, true );
 	// init our immediate mode override
 	VGL_ShimInit();
-#elif XASH_PS4
-	// gnm_shim implements only GL1.1 functions that are used
+#elif XASH_PS4 || XASH_METAL
+	// gnm_shim and mtl_shim implement only GL1.1 functions that are used
 	GL_SetExtension( GL_OPENGL_110, true );
 #endif
 #if !XASH_GLES && !XASH_GL_STATIC
@@ -1252,6 +1258,9 @@ static void GL_InitCommands( void )
 	gEngfuncs.Cvar_RegisterVariable( &r_vbo_detail );
 	gEngfuncs.Cvar_RegisterVariable( &r_large_lightmaps );
 	gEngfuncs.Cvar_RegisterVariable( &r_scene_scale );
+#if XASH_METAL
+	gEngfuncs.Cvar_RegisterVariable( &gl_frame_delay );
+#endif
 
 	gEngfuncs.Cvar_RegisterVariable( &gl_extensions );
 	gEngfuncs.Cvar_RegisterVariable( &gl_texture_nearest );
@@ -1330,6 +1339,27 @@ static void GL_RemoveCommands( void )
 	gEngfuncs.Cmd_RemoveCommand( "timerefresh" );
 }
 
+#if XASH_METAL
+/*
+===============
+GL_InitMetal
+
+makes the Metal view in the window R_Init_Video made, then sets up what the engine sets up
+after making an OpenGL context: ref_gl's extensions
+===============
+*/
+static qboolean GL_InitMetal( void )
+{
+	void *window = NULL;
+
+	if( gEngfuncs.R_GetWindowHandle( &window, REF_WINDOW_TYPE_SDL2 ) != REF_WINDOW_TYPE_SDL2 || !MTL_ShimInit( window, gEngfuncs.Con_Printf ))
+		return false;
+
+	GL_InitExtensions();
+	return true;
+}
+#endif
+
 /*
 ===============
 R_Init
@@ -1348,7 +1378,12 @@ qboolean R_Init( void )
 	r_temppool = Mem_AllocPool( "Render Zone" );
 
 	// create the window and set up the context
+#if XASH_METAL
+	// a window without OpenGL, Metal draws into it; if that fails the engine takes the next renderer
+	if( !gEngfuncs.R_Init_Video( REF_SOFTWARE ) || !GL_InitMetal( ))
+#else
 	if( !gEngfuncs.R_Init_Video( REF_GL )) // request GL context
+#endif
 	{
 		GL_RemoveCommands();
 		gEngfuncs.R_Free_Video();
@@ -1404,6 +1439,9 @@ void R_Shutdown( void )
 
 #if XASH_PS4
 	GNM_ShimShutdown();
+#endif
+#if XASH_METAL
+	MTL_ShimShutdown();
 #endif
 
 	// shut down OS specific OpenGL stuff like contexts, etc.
@@ -1618,7 +1656,6 @@ static void * APIENTRY GL4ES_GetProcAddress( const char *name )
 
 void GL_OnContextCreated( void )
 {
-	int colorBits[3];
 #if XASH_NANOGL
 	nanoGL_Init();
 #endif
@@ -1628,6 +1665,19 @@ void GL_OnContextCreated( void )
 	if( gEngfuncs.R_GetWindowHandle( &gnm, REF_WINDOW_TYPE_GNM ) != REF_WINDOW_TYPE_GNM || !GNM_ShimInit( gnm ))
 		gEngfuncs.Host_Error( "%s: can't initialize OpenGL over GNM\n", __func__ );
 #endif
+
+#if XASH_METAL
+	// no OpenGL context to ask: what mtl_shim.m draws into
+	glConfig.color_bits = 24;
+	glConfig.alpha_bits = 8;
+	glConfig.depth_bits = 32;
+	glConfig.stencil_bits = 8;
+	glState.stencilEnabled = true;
+	glConfig.msaasamples = 0;
+	glConfig.version_major = 1;
+	glConfig.version_minor = 1;
+#else
+	int colorBits[3];
 
 	gEngfuncs.GL_GetAttribute( REF_GL_RED_SIZE, &colorBits[0] );
 	gEngfuncs.GL_GetAttribute( REF_GL_GREEN_SIZE, &colorBits[1] );
@@ -1642,6 +1692,7 @@ void GL_OnContextCreated( void )
 	gEngfuncs.GL_GetAttribute( REF_GL_MULTISAMPLESAMPLES, &glConfig.msaasamples );
 	gEngfuncs.GL_GetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, &glConfig.version_major );
 	gEngfuncs.GL_GetAttribute( REF_GL_CONTEXT_MINOR_VERSION, &glConfig.version_minor );
+#endif
 
 #if XASH_WES
 	wes_init( "" );
