@@ -955,6 +955,8 @@ qboolean R_Init_Video( ref_graphic_apis_t type )
 		glw_state.software = true;
 		break;
 	case REF_GL:
+		glw_state.software = false;
+
 		if( !glw_state.safe && Sys_GetParmFromCmdLine( "-safegl", safe ) )
 			glw_state.safe = bound( SAFE_NO, Q_atoi( safe ), SAFE_DONTCARE );
 
