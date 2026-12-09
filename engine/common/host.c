@@ -662,6 +662,11 @@ void Host_Frame( double time )
 	if( !Host_FilterTime( time ))
 		return;
 
+#if !XASH_DEDICATED
+	Platform_RunEvents();
+	VID_UpdateWindowInsets();
+#endif
+
 	double t1 = Platform_DoubleTime();
 
 	if( host.framecount == 0 )
