@@ -151,6 +151,7 @@ typedef enum ref_window_type_e
 	REF_WINDOW_TYPE_SDL2, // SDL2 SDL_Window*
 	REF_WINDOW_TYPE_SDL3, // SDL3 SDL_Window*
 	REF_WINDOW_TYPE_GNM, // PS4 gnm_dev_api_t*
+	REF_WINDOW_TYPE_METAL, // CAMetalLayer* of the window, made for REF_METAL
 } ref_window_type_t;
 
 typedef struct
@@ -253,6 +254,7 @@ typedef enum ref_graphic_apis_e
 	REF_SOFTWARE,	// hypothetical: just make a surface to draw on, in software
 	REF_GL,		// create GL context
 	REF_D3D,	// Direct3D
+	REF_METAL,	// create Metal layer, the renderer gets it with REF_WINDOW_TYPE_METAL
 } ref_graphic_apis_t;
 
 typedef enum

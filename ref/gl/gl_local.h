@@ -41,6 +41,9 @@ void VGL_ShimEndFrame( void );
 #if XASH_PS4
 #include "gnm_shim/gnm_shim.h"
 #endif
+#if XASH_METAL
+#include "mtl_shim/mtl_shim.h"
+#endif
 
 #ifndef offsetof
 #ifdef __GNUC__
@@ -816,6 +819,9 @@ extern convar_t r_ripple_updatetime;
 extern convar_t r_ripple_spawntime;
 extern convar_t r_large_lightmaps;
 extern convar_t r_scene_scale;
+#if XASH_METAL
+extern convar_t gl_frame_delay;
+#endif
 
 //
 // engine shared convars

@@ -34,12 +34,22 @@ GNU General Public License for more details.
 #define VID_SetWindowAlwaysOnTop( w, on )
 #endif
 
+// SDL makes Metal layers on Apple platforms since 2.0.14
+#if XASH_APPLE && SDL_VERSION_ATLEAST( 2, 0, 14 )
+#define VID_HAVE_METAL 1
+#else
+#define VID_HAVE_METAL 0
+#endif
+
 static vidmode_t *vidmodes = NULL;
 static int num_vidmodes = 0;
 static void GL_SetupAttributes( void );
 static struct
 {
 	int prev_width, prev_height;
+#if VID_HAVE_METAL
+	SDL_MetalView metal_view; // REF_METAL
+#endif
 } sdlState = { 640, 480 };
 
 struct
@@ -367,7 +377,8 @@ void GL_UpdateSwapInterval( void )
 	{
 		ClearBits( gl_vsync.flags, FCVAR_CHANGED );
 
-		if( SDL_GL_SetSwapInterval( gl_vsync.value ) < 0 )
+		// no OpenGL context with REF_SOFTWARE and REF_METAL
+		if( glw_state.context && SDL_GL_SetSwapInterval( gl_vsync.value ) < 0 )
 			Con_Reportf( S_ERROR  "SDL_GL_SetSwapInterval: %s\n", SDL_GetError( ));
 	}
 }
@@ -396,6 +407,10 @@ static void VID_GetWindowSizeInPixels( SDL_Window *window, SDL_Renderer *rendere
 #else
 	if( glw_state.software )
 		SDL_GetRendererOutputSize( renderer, w, h );
+#if VID_HAVE_METAL
+	else if( glw_state.metal )
+		SDL_Metal_GetDrawableSize( window, w, h );
+#endif
 	else
 		SDL_GL_GetDrawableSize( window, w, h );
 #endif
@@ -688,6 +703,37 @@ void VID_RestoreScreenResolution( window_mode_t window_mode )
 
 /*
 =================
+VID_CreateMetalView
+
+the view a REF_METAL renderer draws into, it gets its layer from R_GetWindowHandle
+=================
+*/
+static qboolean VID_CreateMetalView( void )
+{
+#if VID_HAVE_METAL
+	sdlState.metal_view = SDL_Metal_CreateView( host.hWnd );
+
+	if( sdlState.metal_view )
+		return true;
+
+	Con_Printf( S_ERROR "%s: SDL_Metal_CreateView: %s\n", __func__, SDL_GetError( ));
+#endif
+	return false;
+}
+
+static void VID_DestroyMetalView( void )
+{
+#if VID_HAVE_METAL
+	if( sdlState.metal_view )
+	{
+		SDL_Metal_DestroyView( sdlState.metal_view );
+		sdlState.metal_view = NULL;
+	}
+#endif
+}
+
+/*
+=================
 VID_CreateWindow
 =================
 */
@@ -702,7 +748,11 @@ static rserr_t VID_CreateWindow( const int input_width, const int input_height, 
 	SetBits( flags, SDL_WINDOW_ALLOW_HIGHDPI );
 #endif // !XASH_WIN32
 
-	if( !glw_state.software )
+#if VID_HAVE_METAL
+	if( glw_state.metal )
+		SetBits( flags, SDL_WINDOW_METAL );
+#endif
+	if( !glw_state.software && !glw_state.metal )
 		SetBits( flags, SDL_WINDOW_OPENGL );
 
 	if( vid_maximized.value )
@@ -714,7 +764,8 @@ static rserr_t VID_CreateWindow( const int input_width, const int input_height, 
 
 	if( !host.hWnd )
 	{
-		err = glw_state.software ? rserr_unknown : rserr_invalid_context;
+		// without OpenGL there's no safer GL mode to try
+		err = ( glw_state.software || glw_state.metal ) ? rserr_unknown : rserr_invalid_context;
 		goto cleanup;
 	}
 
@@ -731,7 +782,15 @@ static rserr_t VID_CreateWindow( const int input_width, const int input_height, 
 	SDL_ShowWindow( host.hWnd );
 	SDL_RaiseWindow( host.hWnd );
 
-	if( glw_state.software )
+	if( glw_state.metal )
+	{
+		if( !VID_CreateMetalView( ))
+		{
+			err = rserr_unknown;
+			goto cleanup;
+		}
+	}
+	else if( glw_state.software )
 	{
 		char cmd[64];
 
@@ -787,6 +846,8 @@ cleanup:
 		glw_state.context = NULL;
 	}
 
+	VID_DestroyMetalView();
+
 	if( sw.renderer )
 	{
 		SDL_DestroyRenderer( sw.renderer );
@@ -810,6 +871,7 @@ VID_DestroyWindow
 static void VID_DestroyWindow( void )
 {
 	GL_DeleteContext();
+	VID_DestroyMetalView();
 
 	VID_RestoreScreenResolution( (window_mode_t)vid_fullscreen.value );
 
@@ -953,8 +1015,24 @@ qboolean R_Init_Video( ref_graphic_apis_t type )
 	{
 	case REF_SOFTWARE:
 		glw_state.software = true;
+		glw_state.metal = false;
 		break;
+	case REF_METAL:
+#if VID_HAVE_METAL
+		glw_state.software = false;
+		glw_state.metal = true;
+		break;
+#elif XASH_APPLE
+		Con_Printf( S_ERROR "%s: Metal needs SDL 2.0.14 or newer\n", __func__ );
+		return false;
+#else
+		Con_Printf( S_ERROR "%s: Metal isn't supported on this platform\n", __func__ );
+		return false;
+#endif
 	case REF_GL:
+		glw_state.software = false;
+		glw_state.metal = false;
+
 		if( !glw_state.safe && Sys_GetParmFromCmdLine( "-safegl", safe ) )
 			glw_state.safe = bound( SAFE_NO, Q_atoi( safe ), SAFE_DONTCARE );
 
@@ -1116,6 +1194,19 @@ ref_window_type_t R_GetWindowHandle( void **handle, ref_window_type_t type )
 		if( handle )
 			*handle = (void *)host.hWnd;
 		return REF_WINDOW_TYPE_SDL2;
+	}
+
+	if( type == REF_WINDOW_TYPE_METAL )
+	{
+#if VID_HAVE_METAL
+		if( sdlState.metal_view )
+		{
+			if( handle )
+				*handle = SDL_Metal_GetLayer( sdlState.metal_view );
+			return REF_WINDOW_TYPE_METAL;
+		}
+#endif
+		return REF_WINDOW_TYPE_NULL;
 	}
 
 	if( type == REF_WINDOW_TYPE_SDL3 )
