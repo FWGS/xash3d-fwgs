@@ -26,6 +26,12 @@ int main(int argc, char **argv)
 }
 '''
 
+FT2_CHECK_FRAGMENT='''
+#include <ft2build.h>
+#include FT_FREETYPE_H
+int main( void ) { return FT_Init_FreeType( NULL ); }
+'''
+
 def get_frameworks(env):
 	if env.IOS:
 		return ['Foundation', 'UIKit', 'Security', 'AdSupport', 'AppTrackingTransparency']
@@ -51,6 +57,9 @@ def options(opt):
 
 	grp.add_option('--enable-static-binary', action = 'store_true', dest = 'STATIC', default = False,
 		help = 'build static binary(not recommended, --single-binary required) [default: %(default)s]')
+
+	grp.add_option('--engine-font-stb', action = 'store_true', dest = 'ENGINE_FONT_STB', default = False,
+		help = 'use stb_truetype for engine font rendering instead of FreeType/WinAPI [default: %(default)s]')
 
 	grp.add_option('--enable-ffmpeg', action = 'store_true', dest = 'FFMPEG', default = False,
 		help = 'enable ffmpeg based movie playback [default: %(default)s')
@@ -176,6 +185,27 @@ def configure(conf):
 		conf.env.FFMPEG = True
 		conf.define('HAVE_FFMPEG', True)
 		conf.define_cond('XASH_FFMPEG_DLOPEN', conf.options.FFMPEG_DLOPEN)
+
+	# Engine truetype font backend selection
+	if conf.env.CLIENT:
+		force_stb = (
+			conf.env.DEST_OS in ['android', 'darwin', 'nswitch', 'psvita', 'ps4', 'emscripten', 'dos']
+			or conf.env.SAILFISH
+			or conf.env.MAGX
+			or conf.options.LOW_MEMORY
+		)
+		use_stb = conf.options.ENGINE_FONT_STB or force_stb
+
+		if not use_stb and conf.env.DEST_OS != 'win32':
+			if (conf.check_cfg(package='freetype2', uselib_store='FT2', args='--cflags --libs', mandatory=False)
+				and conf.check(features='c cprogram', fragment=FT2_CHECK_FRAGMENT, use='FT2', msg='Checking for freetype2 sanity', mandatory=False)):
+				conf.define('XASH_ENGINE_FONT_FREETYPE', 1)
+			else:
+				Logs.warn('freetype2 not found, falling back to stb_truetype for engine font rendering')
+				use_stb = True
+
+		if use_stb:
+			conf.define('XASH_ENGINE_FONT_STB', 1)
 
 	conf.define_cond('XASH_STATIC_LIBS', conf.env.STATIC_LINKING)
 	conf.define_cond('XASH_CUSTOM_SWAP', conf.options.CUSTOM_SWAP)
@@ -314,6 +344,9 @@ def build(bld):
 			if bld.env.SAILFISH:
 				source += bld.path.ant_glob('platform/sailfish/*.c')
 				libs += ['GIO', 'AUDIORESOURCE', 'WAYLAND_CLIENT']
+
+			if bld.get_define('XASH_ENGINE_FONT_FREETYPE'):
+				libs += ['FT2']
 
 		# Android port is linked differently
 		if bld.env.DEST_OS == 'android':

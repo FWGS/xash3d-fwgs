@@ -94,6 +94,9 @@ static int pfnDrawScaledCharacter( int x, int y, int number, int r, int g, int b
 	if( hud_utf8.value )
 		SetBits( flags, FONT_DRAW_UTF8 );
 
+	if( cls.creditsFont.ttfont )
+		return CL_DrawCharacterScaled( x, y, number, color, &cls.creditsFont, flags, scale );
+
 	if( fabs( g_font_scale - scale ) > 0.1f ||
 		g_scaled_font.hFontTexture != cls.creditsFont.hFontTexture )
 	{
