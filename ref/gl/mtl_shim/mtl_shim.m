@@ -28,7 +28,6 @@ GNU General Public License for more details.
 #import <QuartzCore/CAMetalLayer.h>
 #include <simd/simd.h>
 #include <limits.h>
-#include <dlfcn.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -309,7 +308,7 @@ static int timer_kq = -1; // what wait_until waits on, made by MTL_ShimInit
 static mach_timebase_info_data_t timebase;
 static id<MTLCommandQueue> queue;
 static CAMetalLayer *layer;
-static void *sdl_view;
+static void *nswindow; // the layer's window, for mtl_screen.m
 static id<MTLFunction> ff_vs, ff_fs, clear_vs, clear_fs;
 static MTLVertexDescriptor *vdesc;
 static id<MTLTexture> white;
@@ -1575,7 +1574,7 @@ static int pace_waiting( void )
 // on one takes none: nextDrawable would stall a second and then stop pacing the game
 static bool window_shows( void )
 {
-	if( MTL_WindowVisible( sdl_view ))
+	if( MTL_WindowVisible( nswindow ))
 		was_visible = true;
 	else if( was_visible )
 		return false;
@@ -1612,7 +1611,7 @@ static bool begin_frame( void )
 		drawable = ahead;
 		ahead = nil;
 		ahead_taken = false;
-		// a drawable keeps the size it was taken with, and SDL resizes the layer when the engine
+		// a drawable keeps the size it was taken with, and the layer is resized when the engine
 		// reads the events, after MTL_ShimEndFrame: then this frame takes a new one
 		if( drawable && ( drawable.texture.width != (NSUInteger)size.width || drawable.texture.height != (NSUInteger)size.height ))
 			drawable = nil;
@@ -2737,14 +2736,16 @@ static bool make_shaders( void )
 {
 	MTLCompileOptions *opts = [MTLCompileOptions new];
 
-	// as close to OpenGL's results as it gets
+	// as close to OpenGL's results as it gets; mathMode is in the macOS 15 SDK and newer
 #if __MAC_OS_X_VERSION_MIN_REQUIRED >= 150000
 	opts.mathMode = MTLMathModeSafe;
-#else
+#elif __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
 	if( @available( macOS 15.0, * ))
 		opts.mathMode = MTLMathModeSafe;
 	else
 		opts.fastMathEnabled = NO;
+#else
+	opts.fastMathEnabled = NO;
 #endif
 
 	NSError *err = nil;
@@ -2781,11 +2782,9 @@ static bool make_shaders( void )
 	return true;
 }
 
-// lets go of the Metal objects and the SDL view, also when MTL_ShimInit failed half way
+// lets go of the Metal objects, also when MTL_ShimInit failed half way; the layer is the engine's
 static void release_device( void )
 {
-	void (*destroy_view)( void * ) = (void (*)( void * ))dlsym( RTLD_DEFAULT, "SDL_Metal_DestroyView" );
-
 	if( timer_kq >= 0 )
 		close( timer_kq );
 	timer_kq = -1;
@@ -2806,28 +2805,17 @@ static void release_device( void )
 	vdesc = nil;
 	queue = nil;
 	layer = nil;
-	if( sdl_view && destroy_view )
-		destroy_view( sdl_view );
-	sdl_view = NULL;
+	nswindow = NULL;
 	device = nil;
 	frame_sem = nil;
 }
 
-int MTL_ShimInit( void *window, void (*log)( const char *fmt, ... ))
+int MTL_ShimInit( void *metal_layer, void *window, void (*log)( const char *fmt, ... ))
 {
-	void *(*create_view)( void * ) = (void *(*)( void * ))dlsym( RTLD_DEFAULT, "SDL_Metal_CreateView" );
-	void *(*get_layer)( void * ) = (void *(*)( void * ))dlsym( RTLD_DEFAULT, "SDL_Metal_GetLayer" );
-
 	shim_log = log ? log : log_nothing;
 
 	@autoreleasepool
 	{
-		if( !create_view || !get_layer )
-		{
-			LOG( S_ERROR "%s: SDL has no Metal views\n", __func__ );
-			return 0;
-		}
-
 		device = MTLCreateSystemDefaultDevice();
 		if( !device )
 		{
@@ -2838,15 +2826,8 @@ int MTL_ShimInit( void *window, void (*log)( const char *fmt, ... ))
 		mach_timebase_info( &timebase );
 		timer_kq = kqueue(); // usleep stands in when it fails, see wait_until
 
-		sdl_view = create_view( window );
-		if( !sdl_view )
-		{
-			LOG( S_ERROR "%s: can't make a Metal view in the window\n", __func__ );
-			release_device();
-			return 0;
-		}
-
-		layer = (__bridge CAMetalLayer *)get_layer( sdl_view );
+		nswindow = window;
+		layer = (__bridge CAMetalLayer *)metal_layer;
 		layer.device = device;
 		layer.pixelFormat = COLOR_FORMAT;
 		layer.framebufferOnly = NO; // glReadPixels copies from it
@@ -2939,7 +2920,7 @@ static void wait_until( double t )
 // are shown late, must fit before the next refresh. Returns how long it held the game
 static double frame_delay( void )
 {
-	double period = MTL_ScreenPeriod( sdl_view ), now = CACurrentMediaTime();
+	double period = MTL_ScreenPeriod( nswindow ), now = CACurrentMediaTime();
 
 	pthread_mutex_lock( &pace_lock );
 	pace.fd_period = period;
@@ -3080,7 +3061,7 @@ void MTL_ShimEndFrame( int vsync, int frame_delay_cvar )
 			else
 			{
 				// there is no drawable to wait for, and the game keeps about the rate it had
-				double period = MTL_ScreenPeriod( sdl_view );
+				double period = MTL_ScreenPeriod( nswindow );
 
 				wait_until( CACurrentMediaTime() + ( period > 0.0 ? period : DEFAULT_PERIOD ));
 			}

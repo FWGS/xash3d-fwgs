@@ -1344,15 +1344,27 @@ static void GL_RemoveCommands( void )
 ===============
 GL_InitMetal
 
-makes the Metal view in the window R_Init_Video made, then sets up what the engine sets up
-after making an OpenGL context: ref_gl's extensions
+sets up Metal on the layer R_Init_Video made, then what the engine sets up after making an
+OpenGL context: ref_gl's extensions
 ===============
 */
 static qboolean GL_InitMetal( void )
 {
-	void *window = NULL;
+	void *layer = NULL, *window = NULL;
 
-	if( gEngfuncs.R_GetWindowHandle( &window, REF_WINDOW_TYPE_SDL2 ) != REF_WINDOW_TYPE_SDL2 || !MTL_ShimInit( window, gEngfuncs.Con_Printf ))
+	if( gEngfuncs.R_GetWindowHandle( &layer, REF_WINDOW_TYPE_METAL ) != REF_WINDOW_TYPE_METAL || !layer )
+	{
+		gEngfuncs.Con_Printf( S_ERROR "%s: the engine made no Metal layer\n", __func__ );
+		return false;
+	}
+
+	if( gEngfuncs.R_GetWindowHandle( &window, REF_WINDOW_TYPE_MACOS ) != REF_WINDOW_TYPE_MACOS || !window )
+	{
+		gEngfuncs.Con_Printf( S_ERROR "%s: no NSWindow for the Metal layer\n", __func__ );
+		return false;
+	}
+
+	if( !MTL_ShimInit( layer, window, gEngfuncs.Con_Printf ))
 		return false;
 
 	GL_InitExtensions();
@@ -1379,8 +1391,8 @@ qboolean R_Init( void )
 
 	// create the window and set up the context
 #if XASH_METAL
-	// a window without OpenGL, Metal draws into it; if that fails the engine takes the next renderer
-	if( !gEngfuncs.R_Init_Video( REF_SOFTWARE ) || !GL_InitMetal( ))
+	// a window with a Metal layer; if Metal can't start the engine takes the next renderer
+	if( !gEngfuncs.R_Init_Video( REF_METAL ) || !GL_InitMetal( ))
 #else
 	if( !gEngfuncs.R_Init_Video( REF_GL )) // request GL context
 #endif

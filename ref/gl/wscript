@@ -29,10 +29,6 @@ def configure(conf):
 		if conf.env.DEST_OS != 'darwin' or conf.env.IOS:
 			conf.fatal('The Metal renderer is only supported on macOS')
 
-		# it makes its Metal view in the engine's SDL2 window, see GL_InitMetal
-		if conf.options.SDL3:
-			conf.fatal('The Metal renderer needs the SDL2 backend')
-
 		for i in ['Metal', 'QuartzCore', 'Foundation', 'AppKit']:
 			conf.check(features='c cprogram', framework=i, uselib_store=i, msg='Checking for %s framework' % i)
 
