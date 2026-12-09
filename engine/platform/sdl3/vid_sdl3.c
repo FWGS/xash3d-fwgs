@@ -853,7 +853,7 @@ qboolean VID_SetMode( void )
 	if( screen_width < VID_MIN_WIDTH || screen_height < VID_MIN_HEIGHT )
 	{
 		screen_width = vid_state.prev_width;
-		screen_width = vid_state.prev_height;
+		screen_height = vid_state.prev_height;
 	}
 
 #if XASH_MOBILE_PLATFORM
