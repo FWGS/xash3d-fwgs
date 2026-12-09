@@ -369,6 +369,9 @@ def configure(conf):
 		conf.options.GL4ES            = False # doesn't compile on ios yet
 		conf.options.GLES3COMPAT      = True
 		conf.options.GL               = False
+	elif conf.env.DEST_OS == 'darwin':
+		# OpenGL over Metal, see ref/gl/mtl_shim; the engine makes its window with SDL2 or SDL3
+		conf.options.METAL            = not conf.options.SDL12 and conf.env.DEST_CPU != 'x86'
 	elif conf.env.MAGX:
 		conf.options.SDL12            = True
 		conf.options.GL               = False
