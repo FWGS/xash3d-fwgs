@@ -28,7 +28,7 @@ int main(int argc, char **argv)
 
 def get_frameworks(env):
 	if env.IOS:
-		return ['Foundation', 'UIKit', 'Security', 'AdSupport', 'AppTrackingTransparency']
+		return ['Foundation', 'UIKit', 'Security', 'AdSupport', 'AppTrackingTransparency' , 'CoreHaptics']
 	if env.DEST_OS == 'darwin':
 		return ['IOKit', 'CoreFoundation']
 	return []
