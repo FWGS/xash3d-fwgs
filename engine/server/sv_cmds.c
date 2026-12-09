@@ -1052,11 +1052,7 @@ static void SV_ServerInfo_f( void )
 	// if this is a cvar, change it too
 	convar_t	*var = Cvar_FindVar( Cmd_Argv( 1 ));
 	if( var )
-	{
-		freestring( var->string ); // free the old value string
-		var->string = copystring( Cmd_Argv( 2 ));
-		var->value = Q_atof( var->string );
-	}
+		Cvar_DirectSet( var, Cmd_Argv( 2 ));
 
 	Info_SetValueForStarKey( svs.serverinfo, Cmd_Argv( 1 ), Cmd_Argv( 2 ), MAX_SERVERINFO_STRING );
 	SV_BroadcastCommand( "fullserverinfo \"%s\"\n", svs.serverinfo );
