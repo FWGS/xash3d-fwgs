@@ -845,6 +845,7 @@ void DEM_CloseHeaders( void );
 void DEM_RemoveHeaders( void );
 qboolean CL_DemoReadMessage( byte *buffer, size_t *length );
 void CL_DemoInterpolateAngles( void );
+qboolean CL_DemoHasUserCmds( void );
 void CL_WriteDemoMessage( qboolean startup, int start, sizebuf_t *msg );
 void CL_WriteDemoUserCmd( int cmdnumber );
 void CL_WriteDemoUserMessage( int size, byte *buffer );

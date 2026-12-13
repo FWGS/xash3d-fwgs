@@ -122,6 +122,7 @@ static struct
 	qboolean hasext;
 	float ext_fps;
 	char ext_comment[MAX_STRING];
+	qboolean usercmds; // seen in the current section
 } demo;
 
 static double DEM_GS_DefaultFPS( void )
@@ -503,6 +504,7 @@ static void DEM_GS_StopPlayback( void )
 	demo.hasext = false;
 	demo.ext_fps = 0.0f;
 	demo.ext_comment[0] = '\0';
+	demo.usercmds = false;
 }
 
 static qboolean DEM_GS_StartPlayback( file_t *file )
@@ -559,6 +561,7 @@ static qboolean DEM_GS_StartPlayback( file_t *file )
 
 	demo.starttime = CL_GetDemoPlaybackClock();
 	demo.framecount = 0;
+	demo.usercmds = false;
 	// a per message frametime overrides this, HLTV and converted demos record neither
 	demo.fps = demo.hasext && demo.ext_fps > 0.0f ? demo.ext_fps : DEM_GS_DefaultFPS();
 
@@ -620,6 +623,7 @@ static void DEM_GS_MoveToNextSection( void )
 	// time is now relative to this chunk's clock.
 	demo.starttime = CL_GetDemoPlaybackClock();
 	demo.framecount = 0;
+	demo.usercmds = false;
 }
 
 static qboolean DEM_GS_ReadNetPacket( byte *buffer, size_t *length )
@@ -796,6 +800,7 @@ static void DEM_GS_ReadUserCmd( sizebuf_t *msg )
 
 	cls.netchan.outgoing_sequence = outgoing_sequence;
 	cl.cmd = cmd;
+	demo.usercmds = true;
 }
 
 /*
@@ -970,6 +975,11 @@ static qboolean DEM_GS_ReadMessage( byte *buffer, size_t *length )
 	return DEM_GS_ReadNetPacket( buffer, length );
 }
 
+static qboolean DEM_GS_HasUserCmds( void )
+{
+	return demo.usercmds;
+}
+
 static double DEM_GS_GetHostFPS( void )
 {
 	return demo.fps;
@@ -1065,6 +1075,7 @@ const demo_handler_t demo_handler_gs =
 	.StopPlayback = DEM_GS_StopPlayback,
 	.ReadMessage = DEM_GS_ReadMessage,
 	.GetHostFPS = DEM_GS_GetHostFPS,
+	.HasUserCmds = DEM_GS_HasUserCmds,
 
 	.ListDemo = DEM_GS_ListDemo,
 	.GetComment = DEM_GS_GetComment,

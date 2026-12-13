@@ -879,6 +879,11 @@ static double DEM_Xash_GetHostFPS( void )
 	return demo.header.host_fps;
 }
 
+static qboolean DEM_Xash_HasUserCmds( void )
+{
+	return true;
+}
+
 static void DEM_Xash_ListDemo( file_t *f, const char *filename )
 {
 	demoheader_t hdr;
@@ -979,6 +984,7 @@ const demo_handler_t demo_handler_xash =
 	.ReadMessage = DEM_Xash_ReadMessage,
 	.InterpolateAngles = DEM_Xash_InterpolateAngles,
 	.GetHostFPS = DEM_Xash_GetHostFPS,
+	.HasUserCmds = DEM_Xash_HasUserCmds,
 
 	.ListDemo = DEM_Xash_ListDemo,
 	.GetComment = DEM_Xash_GetComment,

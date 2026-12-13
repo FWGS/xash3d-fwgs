@@ -63,8 +63,7 @@ static qboolean CL_IsPredicted( void )
 	if( cl_nopred.value || cl.intermission )
 		return false;
 
-	// quake and goldsrc demos don't have usercmds to predict from
-	if( cls.demoplayback == DEMO_QUAKE1 || cls.demoplayback == DEMO_GOLDSRC )
+	if( cls.demoplayback && !CL_DemoHasUserCmds( ))
 		return false;
 	return true;
 }

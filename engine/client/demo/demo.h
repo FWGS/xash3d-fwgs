@@ -36,6 +36,7 @@ typedef struct demo_handler_s
 	qboolean (*ReadMessage)( byte *buffer, size_t *length );
 	void (*InterpolateAngles)( void );
 	double (*GetHostFPS)( void );
+	qboolean (*HasUserCmds)( void ); // NULL if the format never stores usercmds to predict from
 
 	// demo info for listdemo command and menu, file position is undefined
 	void (*ListDemo)( file_t *file, const char *filename );

@@ -283,6 +283,11 @@ void CL_DemoInterpolateAngles( void )
 		demo_playback->InterpolateAngles();
 }
 
+qboolean CL_DemoHasUserCmds( void )
+{
+	return demo_playback && demo_playback->HasUserCmds && demo_playback->HasUserCmds();
+}
+
 double DEM_GetHostFPS( void )
 {
 	const demo_handler_t *handler = cls.demoplayback ? demo_playback : demo_record;
