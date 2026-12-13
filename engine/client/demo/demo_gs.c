@@ -14,6 +14,7 @@ GNU General Public License for more details.
 */
 
 #include "demo.h"
+#include "net_encode.h"
 
 #define GS_DEMO_PROTOCOL       5
 #define GS_MAX_DIR_ENTRY_COUNT 1024
@@ -38,6 +39,8 @@ GNU General Public License for more details.
 
 #define DEM_EXT_SIGNATURE LittleFourCC( 'F', 'W', 'G', 'S' )
 #define DEM_EXT_VERSION   1
+
+#define DEM_EXT_BUFFER_USERCMD 1
 
 static const char gs_demo_signature[8] = "HLDEMO";
 
@@ -250,6 +253,21 @@ static void DEM_GS_WriteUserMessage( int size, byte *buffer )
 	DEM_GS_WriteDemoCmdHeader( GS_CMD_DEMO_BUFFER, cls.demofile );
 	FS_Write( cls.demofile, &size, sizeof( size ));
 	FS_Write( cls.demofile, buffer, size );
+}
+
+static void DEM_GS_WriteUserCmd( int cmdnumber )
+{
+	sizebuf_t buf;
+	byte data[1024];
+
+	MSG_Init( &buf, "UserCmd", data, sizeof( data ));
+	MSG_WriteLong( &buf, DEM_EXT_SIGNATURE );
+	MSG_WriteLong( &buf, DEM_EXT_BUFFER_USERCMD );
+	MSG_WriteLong( &buf, cls.netchan.outgoing_sequence );
+	MSG_WriteLong( &buf, cmdnumber );
+	CL_WriteUsercmd( PROTO_CURRENT, &buf, -1, cmdnumber ); // always no delta, always in current protocol
+
+	DEM_GS_WriteUserMessage( MSG_GetNumBytesWritten( &buf ), data );
 }
 
 static qboolean DEM_GS_StartRecord( file_t *file, file_t *header )
@@ -751,6 +769,69 @@ static qboolean DEM_GS_ReadStringCmd( void )
 	return true;
 }
 
+static void DEM_GS_ReadUserCmd( sizebuf_t *msg )
+{
+	const usercmd_t nullcmd = { 0 };
+	usercmd_t cmd;
+
+	int outgoing_sequence = MSG_ReadLong( msg );
+	int cmdnumber = MSG_ReadLong( msg );
+	MSG_ReadDeltaUsercmd( msg, &nullcmd, &cmd );
+
+	if( MSG_CheckOverflow( msg ))
+	{
+		Con_Reportf( S_ERROR "%s: usercmd buffer is truncated\n", __func__ );
+		return;
+	}
+
+	// same index as the Xash3D demo reader uses
+	runcmd_t *pcmd = &cl.commands[( cmdnumber + 1 ) & CL_UPDATE_MASK];
+	pcmd->processedfuncs = false;
+	pcmd->senttime = 0.0f;
+	pcmd->receivedtime = 0.1f;
+	pcmd->frame_lerp = 0.1f;
+	pcmd->heldback = false;
+	pcmd->sendsize = 1;
+	pcmd->cmd = cmd;
+
+	cls.netchan.outgoing_sequence = outgoing_sequence;
+	cl.cmd = cmd;
+}
+
+/*
+====================
+DEM_GS_ReadEngineBuffer
+
+returns false for demo buffers that belong to client.dll
+====================
+*/
+static qboolean DEM_GS_ReadEngineBuffer( byte *buffer, int size )
+{
+	sizebuf_t msg;
+
+	if( size < (int)( sizeof( int ) * 2 ))
+		return false;
+
+	MSG_Init( &msg, "DemoBuffer", buffer, size );
+
+	if( (uint32_t)MSG_ReadLong( &msg ) != DEM_EXT_SIGNATURE )
+		return false;
+
+	int type = MSG_ReadLong( &msg );
+
+	switch( type )
+	{
+	case DEM_EXT_BUFFER_USERCMD:
+		DEM_GS_ReadUserCmd( &msg );
+		break;
+	default:
+		Con_Reportf( S_WARN "%s: unknown demo buffer type %i\n", __func__, type );
+		break;
+	}
+
+	return true;
+}
+
 static qboolean DEM_GS_ReadClientDLLData( void )
 {
 	int size;
@@ -776,7 +857,7 @@ static qboolean DEM_GS_ReadClientDLLData( void )
 		return false;
 	}
 
-	if( clgame.hInstance )
+	if( !DEM_GS_ReadEngineBuffer( buf, size ) && clgame.hInstance )
 		clgame.dllFuncs.pfnDemo_ReadBuffer( size, buf );
 
 	Mem_Free( buf );
@@ -992,6 +1073,7 @@ const demo_handler_t demo_handler_gs =
 	.StopRecord = DEM_GS_StopRecord,
 	.WriteNetPacket = DEM_GS_WriteNetPacket,
 	.WriteUserMessage = DEM_GS_WriteUserMessage,
+	.WriteUserCmd = DEM_GS_WriteUserCmd,
 	.WriteClientData = DEM_GS_WriteClientData,
 	.WriteEvent = DEM_GS_WriteEvent,
 	.WriteSound = DEM_GS_WriteSound,
