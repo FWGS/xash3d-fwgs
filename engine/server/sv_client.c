@@ -3503,6 +3503,15 @@ static void SV_ParseResourceList( sv_client_t *cl, sizebuf_t *msg )
 	SV_ClearResourceList( &cl->resourcesneeded );
 	SV_ClearResourceList( &cl->resourcesonhand );
 
+	// the only custom resource a client has is the spray logo
+	// a1ba: remove when we will be able to process something more than just spray logos
+	if( total > 1 )
+	{
+		Con_Reportf( S_ERROR "%s: %s sent too many resources (%d)\n", __func__, cl->name, total );
+		SV_DropClient( cl, false );
+		return;
+	}
+
 	for( int i = 0; i < total; i++ )
 	{
 		resource_t *resource = Z_Calloc( sizeof( resource_t ) );
