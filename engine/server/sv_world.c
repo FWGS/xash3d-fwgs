@@ -1587,7 +1587,14 @@ void SV_SetLightStyle( int style, const char* s, float f )
 {
 	int	j;
 
+	if( style < 0 || style >= MAX_LIGHTSTYLES )
+	{
+		Con_Printf( S_ERROR "%s: bad lightstyle %d\n", __func__, style );
+		return;
+	}
+
 	j = Q_strncpy( sv.lightstyles[style].pattern, s, sizeof( sv.lightstyles[0].pattern ));
+	j = Q_min( j, (int)sizeof( sv.lightstyles[0].pattern ) - 1 );
 	sv.lightstyles[style].time = f;
 	sv.lightstyles[style].length = j;
 
