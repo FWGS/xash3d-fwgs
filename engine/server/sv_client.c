@@ -485,6 +485,8 @@ static void SV_ConnectClient( netadr_t from )
 	frames = Mem_Realloc( host.mempool, newcl->frames, sizeof( client_frame_t ) * SV_UPDATE_BACKUP );
 	memset( frames, 0, sizeof( client_frame_t ) * SV_UPDATE_BACKUP );
 	SV_ClearResourceLists( newcl );
+	COM_ClearCustomizationList( &newcl->customdata, false );
+	Netchan_Clear( &newcl->netchan );
 
 	// a1ba: preserve physinfo and viewent as it's set by game logic before client connect!
 	{
