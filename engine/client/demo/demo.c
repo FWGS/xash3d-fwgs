@@ -15,8 +15,6 @@ GNU General Public License for more details.
 
 #include "demo.h"
 
-static CVAR_DEFINE_AUTO( dem_format, "xash3d", FCVAR_ARCHIVE, "demo format used for recording: xash3d or goldsource" );
-
 // Quake demos have no signature, so they must be probed last
 static const demo_handler_t *const demo_handlers[] =
 {
@@ -25,8 +23,9 @@ static const demo_handler_t *const demo_handlers[] =
 	&demo_handler_quake,
 };
 
-// the demo header is spooled from the connection start, so the record handler
-// is selected at the same time and can't be changed until the next connection
+// every format that can be recorded spools its own demo header from the connection
+// start, so the format is picked only when recording starts
+static file_t *demo_headers[ARRAYSIZE( demo_handlers )];
 static const demo_handler_t *demo_record;
 static const demo_handler_t *demo_playback;
 
@@ -38,29 +37,114 @@ typedef struct demo_button_s
 
 static demo_button_t *demo_buttons;
 
-void DEM_Init( void )
+static void DEM_GetHeaderName( const demo_handler_t *handler, char *name, size_t size )
 {
-	Cvar_RegisterVariable( &dem_format );
+	Q_snprintf( name, size, "demoheader_%s.tmp", handler->name );
 }
 
-void DEM_SelectRecordHandler( void )
+/*
+====================
+DEM_StartupHeaders
+
+spooling demo header in case
+we record a demo on this level
+====================
+*/
+void DEM_StartupHeaders( void )
 {
-	if( cls.demorecording )
-		return;
+	DEM_CloseHeaders();
 
 	for( size_t i = 0; i < ARRAYSIZE( demo_handlers ); i++ )
 	{
-		if( demo_handlers[i]->StartRecord && !Q_stricmp( demo_handlers[i]->name, dem_format.string ))
-		{
-			demo_record = demo_handlers[i];
-			return;
-		}
+		char name[MAX_QPATH];
+
+		if( !demo_handlers[i]->StartRecord )
+			continue;
+
+		DEM_GetHeaderName( demo_handlers[i], name, sizeof( name ));
+		demo_headers[i] = FS_Open( name, "w+bm", true );
+
+		if( !demo_headers[i] )
+			Con_DPrintf( S_ERROR "couldn't open temporary header file %s.\n", name );
 	}
 
-	Con_Printf( S_WARN "dem_format \"%s\" is not valid, resetting to \"%s\"\n", dem_format.string, demo_handler_xash.name );
-	Con_Printf( "Available formats: %s, %s\n", demo_handler_xash.name, demo_handler_gs.name );
-	Cvar_DirectSet( &dem_format, demo_handler_xash.name );
-	demo_record = &demo_handler_xash;
+	Con_Printf( "Spooling demo header.\n" );
+}
+
+void DEM_CloseHeaders( void )
+{
+	for( size_t i = 0; i < ARRAYSIZE( demo_handlers ); i++ )
+	{
+		if( !demo_headers[i] )
+			continue;
+
+		FS_Close( demo_headers[i] );
+		demo_headers[i] = NULL;
+	}
+}
+
+/*
+====================
+DEM_RemoveHeaders
+
+the headers are only on disk where memory files aren't supported
+====================
+*/
+void DEM_RemoveHeaders( void )
+{
+	for( size_t i = 0; i < ARRAYSIZE( demo_handlers ); i++ )
+	{
+		char name[MAX_QPATH];
+
+		if( !demo_handlers[i]->StartRecord )
+			continue;
+
+		DEM_GetHeaderName( demo_handlers[i], name, sizeof( name ));
+		FS_Delete( name );
+	}
+}
+
+/*
+====================
+DEM_FindRecordHandler
+
+NULL name picks the default format
+====================
+*/
+const demo_handler_t *DEM_FindRecordHandler( const char *name )
+{
+	if( !name )
+		return &demo_handler_gs;
+
+	for( size_t i = 0; i < ARRAYSIZE( demo_handlers ); i++ )
+	{
+		if( demo_handlers[i]->StartRecord && !Q_stricmp( demo_handlers[i]->name, name ))
+			return demo_handlers[i];
+	}
+
+	return NULL;
+}
+
+void DEM_PrintRecordUsage( void )
+{
+	string formats = "";
+	int count = 0;
+
+	for( size_t i = 0; i < ARRAYSIZE( demo_handlers ); i++ )
+	{
+		if( !demo_handlers[i]->StartRecord )
+			continue;
+
+		if( count++ )
+			Q_strncat( formats, "|", sizeof( formats ));
+
+		Q_strncat( formats, demo_handlers[i]->name, sizeof( formats ));
+	}
+
+	if( count > 1 )
+		Con_Printf( S_USAGE "record <demoname> [%s], %s by default\n", formats, DEM_FindRecordHandler( NULL )->name );
+	else
+		Con_Printf( S_USAGE "record <demoname>\n" );
 }
 
 static const demo_handler_t *DEM_FindPlaybackHandler( file_t *file )
@@ -78,15 +162,27 @@ static const demo_handler_t *DEM_FindPlaybackHandler( file_t *file )
 	return NULL;
 }
 
-qboolean DEM_StartRecord( file_t *file )
+qboolean DEM_StartRecord( const demo_handler_t *handler, file_t *file )
 {
-	if( !demo_record )
-		DEM_SelectRecordHandler();
+	file_t *header = NULL;
 
-	if( Q_stricmp( demo_record->name, dem_format.string ))
-		Con_Printf( S_WARN "recording in %s format, dem_format change will be applied after reconnect\n", demo_record->name );
+	for( size_t i = 0; i < ARRAYSIZE( demo_handlers ); i++ )
+	{
+		if( demo_handlers[i] == handler )
+			header = demo_headers[i];
+	}
 
-	return demo_record->StartRecord( file );
+	if( !header )
+	{
+		Con_Printf( S_ERROR "%s demo header wasn't spooled\n", handler->name );
+		return false;
+	}
+
+	if( !handler->StartRecord( file, header ))
+		return false;
+
+	demo_record = handler;
+	return true;
 }
 
 void DEM_StopRecord( file_t *file )
@@ -199,10 +295,17 @@ double DEM_GetHostFPS( void )
 
 void CL_WriteDemoMessage( qboolean startup, int start, sizebuf_t *msg )
 {
-	if( !demo_record )
-		DEM_SelectRecordHandler();
+	if( !startup )
+	{
+		demo_record->WriteNetPacket( cls.demofile, start, msg );
+		return;
+	}
 
-	demo_record->WriteNetPacket( startup, start, msg );
+	for( size_t i = 0; i < ARRAYSIZE( demo_handlers ); i++ )
+	{
+		if( demo_headers[i] )
+			demo_handlers[i]->WriteNetPacket( demo_headers[i], start, msg );
+	}
 }
 
 void CL_WriteDemoUserCmd( int cmdnumber )

@@ -656,7 +656,6 @@ typedef struct
 	qboolean		set_lastdemo;		// store name of last played demo into the cvar
 
 	file_t		*demofile;
-	file_t		*demoheader;		// contain demo startup info in case we record a demo on this level
 	qboolean internetservers_wait;    // internetservers is waiting for dns request
 	qboolean internetservers_pending; // if true, clean master server pings
 	qboolean internetservers_nat;
@@ -825,11 +824,9 @@ void CL_Escape_f( void );
 //
 // cl_demo.c
 //
-void CL_StartupDemoHeader( void );
 void CL_DrawDemoRecording( void );
 void CL_DemoCompleted( void );
 void CL_CheckStartupDemos( void );
-void CL_CloseDemoHeader( void );
 void CL_PlayDemo_f( void );
 void CL_TimeDemo_f( void );
 void CL_StartDemos_f( void );
@@ -843,7 +840,9 @@ int CL_GetDemoComment( const char *demoname, char *comment );
 //
 // demo/demo.c
 //
-void DEM_Init( void );
+void DEM_StartupHeaders( void );
+void DEM_CloseHeaders( void );
+void DEM_RemoveHeaders( void );
 qboolean CL_DemoReadMessage( byte *buffer, size_t *length );
 void CL_DemoInterpolateAngles( void );
 void CL_WriteDemoMessage( qboolean startup, int start, sizebuf_t *msg );

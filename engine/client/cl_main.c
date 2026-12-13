@@ -1767,7 +1767,7 @@ static void CL_Reconnect( qboolean setup_netchan )
 	cls.nextcmdtime = host.realtime;	// we can send a cmd right away
 	cl.last_command_ack = -1;
 
-	CL_StartupDemoHeader ();
+	DEM_StartupHeaders();
 }
 
 /*
@@ -4131,8 +4131,6 @@ void CL_Init( void )
 
 	CL_InitLocal();
 
-	DEM_Init(); // init demo interface
-
 	VID_Init();	// init video
 
 	// unreliable buffer. unsed for unreliable commands and voice stream
@@ -4176,7 +4174,7 @@ void CL_Shutdown( void )
 	}
 
 	Joy_Shutdown ();
-	CL_CloseDemoHeader ();
+	DEM_CloseHeaders();
 	IN_Shutdown ();
 	Mobile_Shutdown ();
 	SCR_Shutdown ();
@@ -4187,7 +4185,7 @@ void CL_Shutdown( void )
 	VGui_Shutdown();
 
 	if( g_fsapi.Delete )
-		g_fsapi.Delete( "demoheader.tmp" ); // remove tmp file
+		DEM_RemoveHeaders();
 	SCR_FreeCinematic (); // release AVI's *after* client.dll because custom renderer may use them
 	S_Shutdown ();
 	R_Shutdown ();

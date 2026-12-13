@@ -122,22 +122,18 @@ static void DEM_GS_WriteDemoCmdHeader( byte cmd, file_t *file )
 {
 	// GoldSrc measures demo time in real time, so changelevels need no special handling.
 	// The spooled startup messages are written before the demo clock starts
-	float dt = file == cls.demoheader ? 0.0f : (float)( host.realtime - demo.starttime );
-	int frame = file == cls.demoheader ? 0 : host.framecount - demo.startframe;
+	float dt = file != cls.demofile ? 0.0f : (float)( host.realtime - demo.starttime );
+	int frame = file != cls.demofile ? 0 : host.framecount - demo.startframe;
 
 	FS_Write( file, &cmd, sizeof( cmd ));
 	FS_Write( file, &dt, sizeof( dt ));
 	FS_Write( file, &frame, sizeof( frame ));
 }
 
-static void DEM_GS_WriteNetPacket( qboolean startup, int start, sizebuf_t *msg )
+static void DEM_GS_WriteNetPacket( file_t *file, int start, sizebuf_t *msg )
 {
-	file_t *file = startup ? cls.demoheader : cls.demofile;
 	const ref_params_t *rp = V_RefParams();
 	gs_demoinfo_t info = { 0 };
-
-	if( !file )
-		return;
 
 	int swlen = MSG_GetNumBytesWritten( msg ) - start;
 	if( swlen <= 0 )
@@ -145,7 +141,7 @@ static void DEM_GS_WriteNetPacket( qboolean startup, int start, sizebuf_t *msg )
 
 	DEM_GS_WriteDemoCmdHeader(( cls.state != ca_active ) ? GS_CMD_NETMSG_STARTUP : GS_CMD_NETMSG, file );
 
-	info.timestamp = file == cls.demoheader ? 0.0f : (float)( host.realtime - demo.starttime );
+	info.timestamp = file != cls.demofile ? 0.0f : (float)( host.realtime - demo.starttime );
 	memcpy( info.refparams, rp, sizeof( info.refparams ));
 	memcpy( info.viewport, rp->viewport, sizeof( info.viewport ));
 	info.nextView = rp->nextView;
@@ -239,7 +235,7 @@ static void DEM_GS_WriteUserMessage( int size, byte *buffer )
 	FS_Write( cls.demofile, buffer, size );
 }
 
-static qboolean DEM_GS_StartRecord( file_t *file )
+static qboolean DEM_GS_StartRecord( file_t *file, file_t *header )
 {
 	memset( &demo.header, 0, sizeof( demo.header ));
 	memcpy( demo.header.filestamp, gs_demo_signature, sizeof( demo.header.filestamp ));
@@ -282,16 +278,16 @@ static qboolean DEM_GS_StartRecord( file_t *file )
 	demo.entry->offset = FS_Tell( file );
 
 	// finish off the startup info and copy the stuff we cached from the server
-	DEM_GS_WriteDemoCmdHeader( GS_CMD_NEXT_SECTION, cls.demoheader );
-	FS_Flush( cls.demoheader );
+	DEM_GS_WriteDemoCmdHeader( GS_CMD_NEXT_SECTION, header );
+	FS_Flush( header );
 
 	int copysize, savepos;
-	copysize = savepos = FS_Tell( cls.demoheader );
-	FS_Seek( cls.demoheader, 0, SEEK_SET );
-	FS_FileCopy( file, cls.demoheader, copysize );
+	copysize = savepos = FS_Tell( header );
+	FS_Seek( header, 0, SEEK_SET );
+	FS_FileCopy( file, header, copysize );
 
 	// jump back to end, in case we record another demo for this session
-	FS_Seek( cls.demoheader, savepos, SEEK_SET );
+	FS_Seek( header, savepos, SEEK_SET );
 
 	demo.entry->length = FS_Tell( file ) - demo.entry->offset;
 
@@ -889,7 +885,7 @@ static qboolean DEM_GS_GetComment( file_t *file, char *comment )
 
 const demo_handler_t demo_handler_gs =
 {
-	.name = "goldsource",
+	.name = "gs",
 
 	.CanHandle = DEM_GS_CanHandle,
 	.StartPlayback = DEM_GS_StartPlayback,

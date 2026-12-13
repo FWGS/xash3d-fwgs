@@ -42,9 +42,11 @@ typedef struct demo_handler_s
 	qboolean (*GetComment)( file_t *file, char *comment );
 
 	// recording, NULL for playback-only formats
-	qboolean (*StartRecord)( file_t *file );
+	// header is the format's own spool of the connection startup messages
+	qboolean (*StartRecord)( file_t *file, file_t *header );
 	void (*StopRecord)( file_t *file );
-	void (*WriteNetPacket)( qboolean startup, int start, sizebuf_t *msg );
+	// file is either cls.demofile or the header
+	void (*WriteNetPacket)( file_t *file, int start, sizebuf_t *msg );
 	void (*WriteUserCmd)( int cmdnumber );
 	void (*WriteUserMessage)( int size, byte *buffer );
 	void (*WriteJumpTime)( void );
@@ -62,8 +64,9 @@ extern const demo_handler_t demo_handler_quake;
 //
 // demo.c
 //
-void DEM_SelectRecordHandler( void );
-qboolean DEM_StartRecord( file_t *file );
+const demo_handler_t *DEM_FindRecordHandler( const char *name );
+void DEM_PrintRecordUsage( void );
+qboolean DEM_StartRecord( const demo_handler_t *handler, file_t *file );
 void DEM_StopRecord( file_t *file );
 qboolean DEM_StartPlayback( file_t *file );
 void DEM_StopPlayback( void );

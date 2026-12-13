@@ -214,18 +214,13 @@ DEM_Xash_WriteNetPacket
 Dumps the current net message, prefixed by the length
 ====================
 */
-static void DEM_Xash_WriteNetPacket( qboolean startup, int start, sizebuf_t *msg )
+static void DEM_Xash_WriteNetPacket( file_t *file, int start, sizebuf_t *msg )
 {
-	file_t *file = startup ? cls.demoheader : cls.demofile;
-
-	if( !file )
-		return;
-
 	int swlen = MSG_GetNumBytesWritten( msg ) - start;
 	if( swlen <= 0 )
 		return;
 
-	if( !startup )
+	if( file == cls.demofile )
 		demo.framecount++;
 
 	// demo playback should read this as an incoming message.
@@ -265,7 +260,7 @@ static void DEM_Xash_WriteUserMessage( int size, byte *buffer )
 	FS_Write( cls.demofile, buffer, size );
 }
 
-static qboolean DEM_Xash_StartRecord( file_t *file )
+static qboolean DEM_Xash_StartRecord( file_t *file, file_t *header )
 {
 	double maxfps = fps_override.value ? MAX_FPS_HARD : MAX_FPS_SOFT;
 
@@ -292,19 +287,19 @@ static qboolean DEM_Xash_StartRecord( file_t *file )
 	demo.entry->offset = FS_Tell( file ); // position for this chunk.
 
 	// finish off the startup info.
-	CL_WriteDemoCmdHeader( dem_stop, cls.demoheader );
-	FS_Flush( cls.demoheader );
+	CL_WriteDemoCmdHeader( dem_stop, header );
+	FS_Flush( header );
 
 	// now copy the stuff we cached from the server.
 	int copysize, savepos;
-	copysize = savepos = FS_Tell( cls.demoheader );
+	copysize = savepos = FS_Tell( header );
 
-	FS_Seek( cls.demoheader, 0, SEEK_SET );
+	FS_Seek( header, 0, SEEK_SET );
 
-	FS_FileCopy( file, cls.demoheader, copysize );
+	FS_FileCopy( file, header, copysize );
 
 	// jump back to end, in case we record another demo for this session.
-	FS_Seek( cls.demoheader, savepos, SEEK_SET );
+	FS_Seek( header, savepos, SEEK_SET );
 
 	demo.starttime = CL_GetDemoRecordClock(); // setup the demo starttime
 	demo.realstarttime = demo.starttime;
@@ -1000,7 +995,7 @@ static qboolean DEM_Xash_GetComment( file_t *f, char *comment )
 
 const demo_handler_t demo_handler_xash =
 {
-	.name = "xash3d",
+	.name = "xash",
 
 	.CanHandle = DEM_Xash_CanHandle,
 	.StartPlayback = DEM_Xash_StartPlayback,

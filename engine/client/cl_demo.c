@@ -21,47 +21,6 @@ static qboolean CL_NextDemo( void );
 
 /*
 ====================
-CL_StartupDemoHeader
-
-spooling demo header in case
-we record a demo on this level
-====================
-*/
-void CL_StartupDemoHeader( void )
-{
-	CL_CloseDemoHeader();
-
-	cls.demoheader = FS_Open( "demoheader.tmp", "w+bm", true );
-
-	if( !cls.demoheader )
-	{
-		Con_DPrintf( S_ERROR "couldn't open temporary header file.\n" );
-		return;
-	}
-
-	DEM_SelectRecordHandler();
-
-	Con_Printf( "Spooling demo header.\n" );
-}
-
-/*
-====================
-CL_CloseDemoHeader
-
-close demoheader file on engine shutdown
-====================
-*/
-void CL_CloseDemoHeader( void )
-{
-	if( !cls.demoheader )
-		return;
-
-	FS_Close( cls.demoheader );
-	cls.demoheader = NULL;
-}
-
-/*
-====================
 CL_GetDemoRecordClock
 
 write time while demo is recording
@@ -125,7 +84,7 @@ CL_WriteDemoHeader
 Write demo header
 ====================
 */
-static void CL_WriteDemoHeader( const char *name )
+static void CL_WriteDemoHeader( const char *name, const demo_handler_t *handler )
 {
 	Con_Printf( "recording to %s.\n", name );
 	cls.demofile = FS_Open( name, "wb", false );
@@ -137,7 +96,7 @@ static void CL_WriteDemoHeader( const char *name )
 		return;
 	}
 
-	if( !DEM_StartRecord( cls.demofile ))
+	if( !DEM_StartRecord( handler, cls.demofile ))
 	{
 		FS_Close( cls.demofile );
 		FS_Delete( name );
@@ -451,7 +410,7 @@ static void CL_DemoGetName( int lastnum, char *filename, size_t size )
 ====================
 CL_Record_f
 
-record <demoname>
+record <demoname> [format]
 Begins recording a demo from the current position
 ====================
 */
@@ -464,13 +423,22 @@ void CL_Record_f( void )
 	{
 		name = "new";
 	}
-	else if( Cmd_Argc() == 2 )
+	else if( Cmd_Argc() <= 3 )
 	{
 		name = Cmd_Argv( 1 );
 	}
 	else
 	{
-		Con_Printf( S_USAGE "record <demoname>\n" );
+		DEM_PrintRecordUsage();
+		return;
+	}
+
+	const demo_handler_t *handler = DEM_FindRecordHandler( Cmd_Argc() == 3 ? Cmd_Argv( 2 ) : NULL );
+
+	if( !handler )
+	{
+		Con_Printf( S_ERROR "unknown demo format %s\n", Cmd_Argv( 2 ));
+		DEM_PrintRecordUsage();
 		return;
 	}
 
@@ -486,7 +454,7 @@ void CL_Record_f( void )
 		return;
 	}
 
-	if( !cls.demoheader || cls.state != ca_active )
+	if( cls.state != ca_active )
 	{
 		Con_Printf( "You must be in a level to record.\n");
 		return;
@@ -523,7 +491,7 @@ void CL_Record_f( void )
 	Q_strncpy( cls.demoname, demoname, sizeof( cls.demoname ));
 	Q_strncpy( gameui.globals->demoname, demoname, sizeof( gameui.globals->demoname ));
 
-	CL_WriteDemoHeader( demopath );
+	CL_WriteDemoHeader( demopath, handler );
 }
 
 /*
