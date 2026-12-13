@@ -110,7 +110,7 @@ static qboolean DEM_Quake_ReadMessage( byte *buffer, size_t *length )
 
 	*length = 0; // assume we fail
 
-	if( !cls.demofile )
+	if( !cls.demoplayfile )
 	{
 		CL_DemoCompleted();
 		return false;
@@ -142,16 +142,16 @@ static qboolean DEM_Quake_ReadMessage( byte *buffer, size_t *length )
 	}
 
 	// get the next message
-	if( FS_Read( cls.demofile, &msglen, sizeof( int )) != sizeof( int ))
+	if( FS_Read( cls.demoplayfile, &msglen, sizeof( int )) != sizeof( int ))
 	{
 		// Quake demos have no end marker
 		CL_DemoCompleted();
 		return false;
 	}
 
-	FS_Read( cls.demofile, &viewangles[0], sizeof( float ));
-	FS_Read( cls.demofile, &viewangles[1], sizeof( float ));
-	FS_Read( cls.demofile, &viewangles[2], sizeof( float ));
+	FS_Read( cls.demoplayfile, &viewangles[0], sizeof( float ));
+	FS_Read( cls.demoplayfile, &viewangles[1], sizeof( float ));
+	FS_Read( cls.demoplayfile, &viewangles[2], sizeof( float ));
 	cls.netchan.incoming_sequence++;
 	demo.timestamp = cl.mtime[0];
 	cl.skip_interp = false;
@@ -186,7 +186,7 @@ static qboolean DEM_Quake_ReadMessage( byte *buffer, size_t *length )
 
 	if( msglen > 0 )
 	{
-		if( FS_Read( cls.demofile, buffer, msglen ) != msglen )
+		if( FS_Read( cls.demoplayfile, buffer, msglen ) != msglen )
 		{
 			Con_Reportf( S_ERROR "Error reading demo message data\n" );
 			CL_DemoCompleted();

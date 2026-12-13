@@ -66,12 +66,12 @@ void CL_DemoAborted( void )
 {
 	DEM_StopPlayback();
 
-	if( cls.demofile )
-		FS_Close( cls.demofile );
+	if( cls.demoplayfile )
+		FS_Close( cls.demoplayfile );
 	cls.demoplayback = false;
 	cls.changedemo = false;
 	cls.timedemo = false;
-	cls.demofile = NULL;
+	cls.demoplayfile = NULL;
 	cls.demonum = -1;
 
 	Cvar_DirectSet( &v_dark, "0" );
@@ -87,20 +87,20 @@ Write demo header
 static void CL_WriteDemoHeader( const char *name, const demo_handler_t *handler )
 {
 	Con_Printf( "recording to %s.\n", name );
-	cls.demofile = FS_Open( name, "wb", false );
+	cls.demorecfile = FS_Open( name, "wb", false );
 	cls.demotime = 0.0;
 
-	if( !cls.demofile )
+	if( !cls.demorecfile )
 	{
 		Con_Printf( S_ERROR "couldn't open %s.\n", name );
 		return;
 	}
 
-	if( !DEM_StartRecord( handler, cls.demofile ))
+	if( !DEM_StartRecord( handler, cls.demorecfile ))
 	{
-		FS_Close( cls.demofile );
+		FS_Close( cls.demorecfile );
 		FS_Delete( name );
-		cls.demofile = NULL;
+		cls.demorecfile = NULL;
 		cls.demoname[0] = '\0';
 		gameui.globals->demoname[0] = '\0';
 		return;
@@ -128,12 +128,12 @@ static void CL_StopRecord( void )
 {
 	if( !cls.demorecording ) return;
 
-	DEM_StopRecord( cls.demofile );
+	DEM_StopRecord( cls.demorecfile );
 
 	if( clgame.hInstance ) clgame.dllFuncs.pfnReset();
 
-	FS_Close( cls.demofile );
-	cls.demofile = NULL;
+	FS_Close( cls.demorecfile );
+	cls.demorecfile = NULL;
 	cls.demorecording = false;
 	cls.demoname[0] = '\0';
 	cls.td_lastframe = host.framecount;
@@ -158,7 +158,7 @@ void CL_DrawDemoRecording( void )
 	if(!( host_developer.value && cls.demorecording ))
 		return;
 
-	int pos = FS_Tell( cls.demofile );
+	int pos = FS_Tell( cls.demorecfile );
 	Q_snprintf( string, sizeof( string ), "^1RECORDING:^7 %s: %s time: %02d:%02d", cls.demoname,
 		Q_memprint( pos ), (int)(cls.demotime / 60.0f ), (int)fmod( cls.demotime, 60.0f ));
 
@@ -268,10 +268,10 @@ void CL_StopPlayback( void )
 
 	DEM_StopPlayback();
 
-	// release demofile
-	FS_Close( cls.demofile );
+	// release demoplayfile
+	FS_Close( cls.demoplayfile );
 	cls.demoplayback = false;
-	cls.demofile = NULL;
+	cls.demoplayfile = NULL;
 
 	cls.olddemonum = Q_max( -1, cls.demonum - 1 );
 	cls.td_lastframe = host.framecount;
@@ -533,9 +533,9 @@ void CL_PlayDemo_f( void )
 	if( cls.set_lastdemo )
 		Cvar_Set( "lastdemo", demoname );
 
-	cls.demofile = FS_Open( filename, "rb", true );
+	cls.demoplayfile = FS_Open( filename, "rb", true );
 
-	if( !cls.demofile )
+	if( !cls.demoplayfile )
 	{
 		Con_Printf( S_ERROR "couldn't open %s\n", filename );
 		CL_DemoAborted();
@@ -547,7 +547,7 @@ void CL_PlayDemo_f( void )
 	cls.forcetrack = 0;
 
 	// begin a playback demo
-	if( !DEM_StartPlayback( cls.demofile ))
+	if( !DEM_StartPlayback( cls.demoplayfile ))
 		CL_DemoAborted();
 }
 

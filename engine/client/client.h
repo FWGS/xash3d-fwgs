@@ -655,7 +655,8 @@ typedef struct
 	double		demotime;			// recording time
 	qboolean		set_lastdemo;		// store name of last played demo into the cvar
 
-	file_t		*demofile;
+	file_t *demoplayfile;
+	file_t *demorecfile;
 	qboolean internetservers_wait;    // internetservers is waiting for dns request
 	qboolean internetservers_pending; // if true, clean master server pings
 	qboolean internetservers_nat;

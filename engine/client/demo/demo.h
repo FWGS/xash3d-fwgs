@@ -29,7 +29,7 @@ typedef struct demo_handler_s
 {
 	const char *name;
 
-	// playback, the file is always cls.demofile
+	// playback, the file is always cls.demoplayfile
 	qboolean (*CanHandle)( file_t *file );
 	qboolean (*StartPlayback)( file_t *file );
 	void (*StopPlayback)( void );
@@ -46,7 +46,7 @@ typedef struct demo_handler_s
 	// header is the format's own spool of the connection startup messages
 	qboolean (*StartRecord)( file_t *file, file_t *header );
 	void (*StopRecord)( file_t *file );
-	// file is either cls.demofile or the header
+	// file is either cls.demorecfile or the header
 	void (*WriteNetPacket)( file_t *file, int start, sizebuf_t *msg );
 	void (*WriteUserCmd)( int cmdnumber );
 	void (*WriteUserMessage)( int size, byte *buffer );

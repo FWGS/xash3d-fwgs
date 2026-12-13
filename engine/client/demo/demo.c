@@ -302,7 +302,7 @@ void CL_WriteDemoMessage( qboolean startup, int start, sizebuf_t *msg )
 {
 	if( !startup )
 	{
-		demo_record->WriteNetPacket( cls.demofile, start, msg );
+		demo_record->WriteNetPacket( cls.demorecfile, start, msg );
 		return;
 	}
 

@@ -123,14 +123,14 @@ Update level time on a next level
 */
 static void DEM_Xash_WriteJumpTime( void )
 {
-	if( cls.demowaiting || !cls.demofile )
+	if( cls.demowaiting || !cls.demorecfile )
 		return;
 
 	demo.starttime = CL_GetDemoRecordClock(); // setup the demo starttime
 
 	// demo playback should read this as an incoming message.
 	// write the client's realtime value out so we can synchronize the reads.
-	CL_WriteDemoCmdHeader( dem_jumptime, cls.demofile );
+	CL_WriteDemoCmdHeader( dem_jumptime, cls.demorecfile );
 }
 
 /*
@@ -145,13 +145,13 @@ static void DEM_Xash_WriteUserCmd( int cmdnumber )
 	sizebuf_t buf;
 	byte data[1024];
 
-	if( !cls.demofile )
+	if( !cls.demorecfile )
 		return;
 
-	CL_WriteDemoCmdHeader( dem_usercmd, cls.demofile );
+	CL_WriteDemoCmdHeader( dem_usercmd, cls.demorecfile );
 
-	FS_Write( cls.demofile, &cls.netchan.outgoing_sequence, sizeof( int ));
-	FS_Write( cls.demofile, &cmdnumber, sizeof( int ));
+	FS_Write( cls.demorecfile, &cls.netchan.outgoing_sequence, sizeof( int ));
+	FS_Write( cls.demorecfile, &cmdnumber, sizeof( int ));
 
 	// write usercmd_t
 	MSG_Init( &buf, "UserCmd", data, sizeof( data ));
@@ -159,8 +159,8 @@ static void DEM_Xash_WriteUserCmd( int cmdnumber )
 
 	word bytes = MSG_GetNumBytesWritten( &buf );
 
-	FS_Write( cls.demofile, &bytes, sizeof( word ));
-	FS_Write( cls.demofile, data, bytes );
+	FS_Write( cls.demorecfile, &bytes, sizeof( word ));
+	FS_Write( cls.demorecfile, data, bytes );
 }
 
 /*
@@ -195,7 +195,7 @@ static void DEM_Xash_WriteNetPacket( file_t *file, int start, sizebuf_t *msg )
 	if( swlen <= 0 )
 		return;
 
-	if( file == cls.demofile )
+	if( file == cls.demorecfile )
 		demo.framecount++;
 
 	// demo playback should read this as an incoming message.
@@ -223,16 +223,16 @@ static void DEM_Xash_WriteUserMessage( int size, byte *buffer )
 	if( cls.demowaiting )
 		return;
 
-	if( !cls.demofile || !buffer || size <= 0 )
+	if( !cls.demorecfile || !buffer || size <= 0 )
 		return;
 
-	CL_WriteDemoCmdHeader( dem_userdata, cls.demofile );
+	CL_WriteDemoCmdHeader( dem_userdata, cls.demorecfile );
 
 	// write the length out.
-	FS_Write( cls.demofile, &size, sizeof( int ));
+	FS_Write( cls.demorecfile, &size, sizeof( int ));
 
 	// output the buffer.
-	FS_Write( cls.demofile, buffer, size );
+	FS_Write( cls.demorecfile, buffer, size );
 }
 
 static qboolean DEM_Xash_StartRecord( file_t *file, file_t *header )
@@ -349,9 +349,9 @@ static qboolean CL_ReadDemoCmdHeader( byte *cmd, float *dt )
 	// HACKHACK: skip NOPs
 	do
 	{
-		if( FS_Read( cls.demofile, cmd, sizeof( byte )) != sizeof( byte ))
+		if( FS_Read( cls.demoplayfile, cmd, sizeof( byte )) != sizeof( byte ))
 		{
-			Con_Printf( S_ERROR "Unexpected end of demo, file offset = %d\n", (int)FS_Tell( cls.demofile ));
+			Con_Printf( S_ERROR "Unexpected end of demo, file offset = %d\n", (int)FS_Tell( cls.demoplayfile ));
 			CL_DemoCompleted();
 			return false;
 		}
@@ -360,13 +360,13 @@ static qboolean CL_ReadDemoCmdHeader( byte *cmd, float *dt )
 
 	if( *cmd > dem_lastcmd )
 	{
-		Con_Printf( S_ERROR "Demo cmd %d > %d, file offset = %d\n", *cmd, dem_lastcmd, (int)FS_Tell( cls.demofile ));
+		Con_Printf( S_ERROR "Demo cmd %d > %d, file offset = %d\n", *cmd, dem_lastcmd, (int)FS_Tell( cls.demoplayfile ));
 		CL_DemoCompleted();
 		return false;
 	}
 
 	// read the timestamp
-	FS_Read( cls.demofile, dt, sizeof( float ));
+	FS_Read( cls.demoplayfile, dt, sizeof( float ));
 
 	return true;
 }
@@ -386,9 +386,9 @@ static void CL_ReadDemoUserCmd( qboolean discard )
 	int outgoing_sequence;
 	word bytes;
 
-	FS_Read( cls.demofile, &outgoing_sequence, sizeof( int ));
-	FS_Read( cls.demofile, &cmdnumber, sizeof( int ));
-	FS_Read( cls.demofile, &bytes, sizeof( short ));
+	FS_Read( cls.demoplayfile, &outgoing_sequence, sizeof( int ));
+	FS_Read( cls.demoplayfile, &cmdnumber, sizeof( int ));
+	FS_Read( cls.demoplayfile, &bytes, sizeof( short ));
 
 	if( bytes >= sizeof( data ))
 	{
@@ -397,7 +397,7 @@ static void CL_ReadDemoUserCmd( qboolean discard )
 		return;
 	}
 
-	FS_Read( cls.demofile, data, bytes );
+	FS_Read( cls.demoplayfile, data, bytes );
 
 	if( !discard )
 	{
@@ -460,13 +460,13 @@ static void CL_ReadDemoSequence( qboolean discard )
 	int reliable_sequence;
 	int last_reliable_sequence;
 
-	FS_Read( cls.demofile, &incoming_sequence, sizeof( int ));
-	FS_Read( cls.demofile, &incoming_acknowledged, sizeof( int ));
-	FS_Read( cls.demofile, &incoming_reliable_acknowledged, sizeof( int ));
-	FS_Read( cls.demofile, &incoming_reliable_sequence, sizeof( int ));
-	FS_Read( cls.demofile, &outgoing_sequence, sizeof( int ));
-	FS_Read( cls.demofile, &reliable_sequence, sizeof( int ));
-	FS_Read( cls.demofile, &last_reliable_sequence, sizeof( int ));
+	FS_Read( cls.demoplayfile, &incoming_sequence, sizeof( int ));
+	FS_Read( cls.demoplayfile, &incoming_acknowledged, sizeof( int ));
+	FS_Read( cls.demoplayfile, &incoming_reliable_acknowledged, sizeof( int ));
+	FS_Read( cls.demoplayfile, &incoming_reliable_sequence, sizeof( int ));
+	FS_Read( cls.demoplayfile, &outgoing_sequence, sizeof( int ));
+	FS_Read( cls.demoplayfile, &reliable_sequence, sizeof( int ));
+	FS_Read( cls.demoplayfile, &last_reliable_sequence, sizeof( int ));
 
 	if( discard )
 		return;
@@ -501,7 +501,7 @@ static qboolean CL_DemoMoveToNextSection( void )
 	demo.entry = &demo.directory.entries[demo.entryIndex];
 
 	// ready to continue reading, reset clock.
-	FS_Seek( cls.demofile, demo.entry->offset, SEEK_SET );
+	FS_Seek( cls.demoplayfile, demo.entry->offset, SEEK_SET );
 
 	// time is now relative to this chunk's clock.
 	demo.starttime = CL_GetDemoPlaybackClock();
@@ -515,7 +515,7 @@ static qboolean CL_ReadRawNetworkData( byte *buffer, size_t *length )
 	int msglen = 0;
 
 	*length = 0; // assume we fail
-	FS_Read( cls.demofile, &msglen, sizeof( int ));
+	FS_Read( cls.demoplayfile, &msglen, sizeof( int ));
 
 	if( msglen < 0 )
 	{
@@ -533,7 +533,7 @@ static qboolean CL_ReadRawNetworkData( byte *buffer, size_t *length )
 
 	if( msglen > 0 )
 	{
-		if( FS_Read( cls.demofile, buffer, msglen ) != msglen )
+		if( FS_Read( cls.demoplayfile, buffer, msglen ) != msglen )
 		{
 			Con_Reportf( S_ERROR "Error reading demo message data\n" );
 			CL_DemoCompleted();
@@ -678,7 +678,7 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 	int size = 0;
 	byte cmd;
 
-	if( !cls.demofile )
+	if( !cls.demoplayfile )
 	{
 		CL_DemoCompleted();
 		return false;
@@ -694,9 +694,9 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 	{
 		qboolean bSkipMessage = false;
 
-		if( !cls.demofile )
+		if( !cls.demoplayfile )
 			break;
-		curpos = FS_Tell( cls.demofile );
+		curpos = FS_Tell( cls.demoplayfile );
 
 		if( !CL_ReadDemoCmdHeader( &cmd, &demo.timestamp ))
 			return false;
@@ -717,7 +717,7 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 			// never skip first message
 			if( demo.framecount != 0 )
 			{
-				FS_Seek( cls.demofile, curpos, SEEK_SET );
+				FS_Seek( cls.demoplayfile, curpos, SEEK_SET );
 				return false; // not time yet.
 			}
 		}
@@ -726,7 +726,7 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 		// don't read next usercmd_t so predicting will work properly
 		if( cmd == dem_usercmd && lastpos != 0 && demo.framecount != 0 )
 		{
-			FS_Seek( cls.demofile, lastpos, SEEK_SET );
+			FS_Seek( cls.demoplayfile, lastpos, SEEK_SET );
 			return false; // not time yet.
 		}
 
@@ -740,7 +740,7 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 			CL_DemoMoveToNextSection();
 			return false; // header is ended, skip frame
 		case dem_userdata:
-			FS_Read( cls.demofile, &size, sizeof( int ));
+			FS_Read( cls.demoplayfile, &size, sizeof( int ));
 
 			if( size < 0 || size > MAX_INIT_MSG )
 			{
@@ -750,7 +750,7 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 			}
 
 			userbuf = Mem_Malloc( cls.mempool, size );
-			FS_Read( cls.demofile, userbuf, size );
+			FS_Read( cls.demoplayfile, userbuf, size );
 
 			if( clgame.hInstance )
 				clgame.dllFuncs.pfnDemo_ReadBuffer( size, userbuf );
@@ -758,7 +758,7 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 			break;
 		case dem_usercmd:
 			CL_ReadDemoUserCmd( false );
-			lastpos = FS_Tell( cls.demofile );
+			lastpos = FS_Tell( cls.demoplayfile );
 			break;
 		default:
 			swallowmessages = false;
@@ -771,13 +771,13 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 	//  frame update for this host_frame tag, then we'll just skip this message.
 	if( cls.timedemo && ( tdlastdemoframe == host.framecount ))
 	{
-		FS_Seek( cls.demofile, FS_Tell( cls.demofile ) - 5, SEEK_SET );
+		FS_Seek( cls.demoplayfile, FS_Tell( cls.demoplayfile ) - 5, SEEK_SET );
 		return false;
 	}
 
 	tdlastdemoframe = host.framecount;
 
-	if( !cls.demofile )
+	if( !cls.demoplayfile )
 		return false;
 
 	// if not on "LOADING" section, check a few things

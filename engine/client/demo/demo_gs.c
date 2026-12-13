@@ -143,8 +143,8 @@ static void DEM_GS_WriteDemoCmdHeader( byte cmd, file_t *file )
 {
 	// GoldSrc measures demo time in real time, so changelevels need no special handling.
 	// The spooled startup messages are written before the demo clock starts
-	float dt = file != cls.demofile ? 0.0f : (float)( host.realtime - demo.starttime );
-	int frame = file != cls.demofile ? 0 : host.framecount - demo.startframe;
+	float dt = file != cls.demorecfile ? 0.0f : (float)( host.realtime - demo.starttime );
+	int frame = file != cls.demorecfile ? 0 : host.framecount - demo.startframe;
 
 	FS_Write( file, &cmd, sizeof( cmd ));
 	FS_Write( file, &dt, sizeof( dt ));
@@ -162,7 +162,7 @@ static void DEM_GS_WriteNetPacket( file_t *file, int start, sizebuf_t *msg )
 
 	DEM_GS_WriteDemoCmdHeader(( cls.state != ca_active ) ? GS_CMD_NETMSG_STARTUP : GS_CMD_NETMSG, file );
 
-	info.timestamp = file != cls.demofile ? 0.0f : (float)( host.realtime - demo.starttime );
+	info.timestamp = file != cls.demorecfile ? 0.0f : (float)( host.realtime - demo.starttime );
 	memcpy( info.refparams, rp, sizeof( info.refparams ));
 	memcpy( info.viewport, rp->viewport, sizeof( info.viewport ));
 	info.nextView = rp->nextView;
@@ -187,73 +187,73 @@ static void DEM_GS_WriteNetPacket( file_t *file, int start, sizebuf_t *msg )
 
 static void DEM_GS_WriteClientData( const client_data_t *cdata )
 {
-	if( cls.demowaiting || !cls.demofile )
+	if( cls.demowaiting || !cls.demorecfile )
 		return;
 
-	DEM_GS_WriteDemoCmdHeader( GS_CMD_CLIENT_DATA, cls.demofile );
-	FS_Write( cls.demofile, cdata, sizeof( *cdata ));
+	DEM_GS_WriteDemoCmdHeader( GS_CMD_CLIENT_DATA, cls.demorecfile );
+	FS_Write( cls.demorecfile, cdata, sizeof( *cdata ));
 }
 
 static void DEM_GS_WriteAnim( int anim, int body )
 {
-	if( cls.demowaiting || !cls.demofile )
+	if( cls.demowaiting || !cls.demorecfile )
 		return;
 
-	DEM_GS_WriteDemoCmdHeader( GS_CMD_WEAPON_ANIM, cls.demofile );
-	FS_Write( cls.demofile, &anim, sizeof( anim ));
-	FS_Write( cls.demofile, &body, sizeof( body ));
+	DEM_GS_WriteDemoCmdHeader( GS_CMD_WEAPON_ANIM, cls.demorecfile );
+	FS_Write( cls.demorecfile, &anim, sizeof( anim ));
+	FS_Write( cls.demorecfile, &body, sizeof( body ));
 }
 
 static void DEM_GS_WriteEvent( int flags, int idx, float delay, const event_args_t *args )
 {
-	if( cls.demowaiting || !cls.demofile )
+	if( cls.demowaiting || !cls.demorecfile )
 		return;
 
-	DEM_GS_WriteDemoCmdHeader( GS_CMD_EVENT, cls.demofile );
-	FS_Write( cls.demofile, &flags, sizeof( flags ));
-	FS_Write( cls.demofile, &idx, sizeof( idx ));
-	FS_Write( cls.demofile, &delay, sizeof( delay ));
-	FS_Write( cls.demofile, args, sizeof( *args ));
+	DEM_GS_WriteDemoCmdHeader( GS_CMD_EVENT, cls.demorecfile );
+	FS_Write( cls.demorecfile, &flags, sizeof( flags ));
+	FS_Write( cls.demorecfile, &idx, sizeof( idx ));
+	FS_Write( cls.demorecfile, &delay, sizeof( delay ));
+	FS_Write( cls.demorecfile, args, sizeof( *args ));
 }
 
 static void DEM_GS_WriteSound( int channel, const char *sample, float vol, float attn, int flags, int pitch )
 {
-	if( cls.demowaiting || !cls.demofile )
+	if( cls.demowaiting || !cls.demorecfile )
 		return;
 
 	int len = Q_strlen( sample );
 
-	DEM_GS_WriteDemoCmdHeader( GS_CMD_SOUND, cls.demofile );
-	FS_Write( cls.demofile, &channel, sizeof( channel ));
-	FS_Write( cls.demofile, &len, sizeof( len ));
-	FS_Write( cls.demofile, sample, len );
-	FS_Write( cls.demofile, &attn, sizeof( attn ));
-	FS_Write( cls.demofile, &vol, sizeof( vol ));
-	FS_Write( cls.demofile, &flags, sizeof( flags ));
-	FS_Write( cls.demofile, &pitch, sizeof( pitch ));
+	DEM_GS_WriteDemoCmdHeader( GS_CMD_SOUND, cls.demorecfile );
+	FS_Write( cls.demorecfile, &channel, sizeof( channel ));
+	FS_Write( cls.demorecfile, &len, sizeof( len ));
+	FS_Write( cls.demorecfile, sample, len );
+	FS_Write( cls.demorecfile, &attn, sizeof( attn ));
+	FS_Write( cls.demorecfile, &vol, sizeof( vol ));
+	FS_Write( cls.demorecfile, &flags, sizeof( flags ));
+	FS_Write( cls.demorecfile, &pitch, sizeof( pitch ));
 }
 
 static void DEM_GS_WriteStringCmd( const char *cmdname )
 {
 	char command[GS_STRINGCMD_SIZE] = { 0 };
 
-	if( cls.demowaiting || !cls.demofile )
+	if( cls.demowaiting || !cls.demorecfile )
 		return;
 
 	Q_strncpy( command, cmdname, sizeof( command ));
 
-	DEM_GS_WriteDemoCmdHeader( GS_CMD_CONSOLE_COMMAND, cls.demofile );
-	FS_Write( cls.demofile, command, sizeof( command ));
+	DEM_GS_WriteDemoCmdHeader( GS_CMD_CONSOLE_COMMAND, cls.demorecfile );
+	FS_Write( cls.demorecfile, command, sizeof( command ));
 }
 
 static void DEM_GS_WriteUserMessage( int size, byte *buffer )
 {
-	if( cls.demowaiting || !cls.demofile || !buffer || size <= 0 )
+	if( cls.demowaiting || !cls.demorecfile || !buffer || size <= 0 )
 		return;
 
-	DEM_GS_WriteDemoCmdHeader( GS_CMD_DEMO_BUFFER, cls.demofile );
-	FS_Write( cls.demofile, &size, sizeof( size ));
-	FS_Write( cls.demofile, buffer, size );
+	DEM_GS_WriteDemoCmdHeader( GS_CMD_DEMO_BUFFER, cls.demorecfile );
+	FS_Write( cls.demorecfile, &size, sizeof( size ));
+	FS_Write( cls.demorecfile, buffer, size );
 }
 
 static void DEM_GS_WriteUserCmd( int cmdnumber )
@@ -576,10 +576,10 @@ static qboolean DEM_GS_StartPlayback( file_t *file )
 static qboolean DEM_GS_Read( void *buf, size_t size )
 {
 	// FS_Read returns 1 for empty reads
-	if( size == 0 || FS_Read( cls.demofile, buf, size ) == size )
+	if( size == 0 || FS_Read( cls.demoplayfile, buf, size ) == size )
 		return true;
 
-	Con_Printf( S_ERROR "Unexpected end of demo, file offset = %d\n", (int)FS_Tell( cls.demofile ));
+	Con_Printf( S_ERROR "Unexpected end of demo, file offset = %d\n", (int)FS_Tell( cls.demoplayfile ));
 	CL_DemoCompleted();
 	return false;
 }
@@ -588,7 +588,7 @@ static qboolean DEM_GS_ReadDemoCmdHeader( byte *cmd, float *dt )
 {
 	int frame;
 
-	if( FS_Read( cls.demofile, cmd, sizeof( *cmd )) != sizeof( *cmd ))
+	if( FS_Read( cls.demoplayfile, cmd, sizeof( *cmd )) != sizeof( *cmd ))
 	{
 		// unfinalized demo without directory ends here
 		CL_DemoCompleted();
@@ -616,7 +616,7 @@ static void DEM_GS_MoveToNextSection( void )
 		demo.entry = &demo.entries[demo.entryIndex];
 
 		// ready to continue reading, reset clock.
-		FS_Seek( cls.demofile, demo.entry->offset, SEEK_SET );
+		FS_Seek( cls.demoplayfile, demo.entry->offset, SEEK_SET );
 	}
 	else demo.entryIndex++;
 
@@ -876,7 +876,7 @@ static qboolean DEM_GS_ReadMessage( byte *buffer, size_t *length )
 	size_t curpos;
 	byte cmd;
 
-	if( !cls.demofile )
+	if( !cls.demoplayfile )
 	{
 		CL_DemoCompleted();
 		return false;
@@ -890,7 +890,7 @@ static qboolean DEM_GS_ReadMessage( byte *buffer, size_t *length )
 
 	do
 	{
-		curpos = FS_Tell( cls.demofile );
+		curpos = FS_Tell( cls.demoplayfile );
 
 		if( !DEM_GS_ReadDemoCmdHeader( &cmd, &demo.timestamp ))
 			return false;
@@ -908,7 +908,7 @@ static qboolean DEM_GS_ReadMessage( byte *buffer, size_t *length )
 			// never skip first message
 			if( demo.framecount != 0 )
 			{
-				FS_Seek( cls.demofile, curpos, SEEK_SET );
+				FS_Seek( cls.demoplayfile, curpos, SEEK_SET );
 				return false; // not time yet.
 			}
 		}
@@ -952,7 +952,7 @@ static qboolean DEM_GS_ReadMessage( byte *buffer, size_t *length )
 	//  frame update for this host_frame tag, then we'll just skip this message.
 	if( cls.timedemo && cls.td_lastframe == host.framecount )
 	{
-		FS_Seek( cls.demofile, curpos, SEEK_SET );
+		FS_Seek( cls.demoplayfile, curpos, SEEK_SET );
 		return false;
 	}
 
