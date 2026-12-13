@@ -1125,7 +1125,6 @@ void SV_RemoteCommand( netadr_t from, sizebuf_t *msg )
 
 	static char outputbuf[2048];
 	char remaining[1024];
-	char *p = remaining;
 
 	adr = NET_AdrToString( from );
 
@@ -1135,9 +1134,9 @@ void SV_RemoteCommand( netadr_t from, sizebuf_t *msg )
 	remaining[0] = 0;
 	for( int i = 2; i < Cmd_Argc(); i++ )
 	{
-		p += Q_strncpy( p, "\"", sizeof( remaining ) - ( p - remaining ));
-		p += Q_strncpy( p, Cmd_Argv( i ), sizeof( remaining ) - ( p - remaining ));
-		p += Q_strncpy( p, "\" ", sizeof( remaining ) - ( p - remaining ));
+		Q_strncat( remaining, "\"", sizeof( remaining ));
+		Q_strncat( remaining, Cmd_Argv( i ), sizeof( remaining ));
+		Q_strncat( remaining, "\" ", sizeof( remaining ));
 	}
 
 	SV_BeginRedirect( &host.rd, from, RD_PACKET, outputbuf, sizeof( outputbuf ) - 16, SV_FlushRedirect );
