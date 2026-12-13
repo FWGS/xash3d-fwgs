@@ -82,36 +82,6 @@ static struct
 	int angle_position;
 } demo;
 
-static int CL_GetDemoNetProtocol( connprotocol_t proto )
-{
-	switch( proto )
-	{
-	case PROTO_CURRENT:
-		return PROTOCOL_VERSION;
-	case PROTO_QUAKE:
-		return PROTOCOL_VERSION_QUAKE;
-	case PROTO_GOLDSRC:
-		return PROTOCOL_GOLDSRC_VERSION_DEMO;
-	}
-
-	return PROTOCOL_VERSION;
-}
-
-static connprotocol_t CL_GetProtocolFromDemo( int net_protocol )
-{
-	switch( net_protocol )
-	{
-	case PROTOCOL_VERSION:
-		return PROTO_CURRENT;
-	case PROTOCOL_VERSION_QUAKE:
-		return PROTO_QUAKE;
-	case PROTOCOL_GOLDSRC_VERSION_DEMO:
-		return PROTO_GOLDSRC;
-	}
-
-	return PROTO_CURRENT;
-}
-
 /*
 =======================================================================
 
@@ -268,7 +238,7 @@ static qboolean DEM_Xash_StartRecord( file_t *file, file_t *header )
 
 	demo.header.id = IDEMOHEADER;
 	demo.header.dem_protocol = DEMO_PROTOCOL;
-	demo.header.net_protocol = CL_GetDemoNetProtocol( cls.net_protocol );
+	demo.header.net_protocol = cls.net_protocol == PROTO_GOLDSRC ? PROTOCOL_GOLDSRC_VERSION_DEMO : PROTOCOL_VERSION;
 	demo.header.host_fps = host_maxfps.value ? bound( MIN_FPS, host_maxfps.value, maxfps ) : maxfps;
 	Q_strncpy( demo.header.mapname, clgame.mapname, sizeof( demo.header.mapname ));
 	Q_strncpy( demo.header.comment, clgame.maptitle, sizeof( demo.header.comment ));
@@ -678,7 +648,7 @@ static qboolean DEM_Xash_StartPlayback( file_t *file )
 	demo.framecount = 0;
 
 	// must be after DemoStartPlayback, as CL_Disconnect_f resets the protocol
-	cls.net_protocol = CL_GetProtocolFromDemo( demo.header.net_protocol );
+	cls.net_protocol = demo.header.net_protocol == PROTOCOL_GOLDSRC_VERSION_DEMO ? PROTO_GOLDSRC : PROTO_CURRENT;
 
 	// g-cont. is this need?
 	Q_strncpy( cls.servername, cls.demoname, sizeof( cls.servername ));
