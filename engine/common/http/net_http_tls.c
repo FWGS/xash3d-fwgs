@@ -180,14 +180,16 @@ tlsctx_t *HTTP_TlsNew( int socket, const char *hostname )
 	}
 
 	int authmode = MBEDTLS_SSL_VERIFY_REQUIRED;
-	if( http_tls_insecure.value != 0 || !g_tls.has_ca )
+	if( http_tls_insecure.value != 0 )
 	{
-		if( !g_tls.has_ca )
-			Con_Printf( S_WARN "TLS: no CA bundle loaded, peer cert will not be verified\n" );
-		else
-			Con_Printf( S_WARN "TLS: http_tls_insecure is set, peer cert will not be verified\n" );
-
+		Con_Printf( S_WARN "TLS: http_tls_insecure is set, peer cert will not be verified\n" );
 		authmode = MBEDTLS_SSL_VERIFY_NONE;
+	}
+	else if( !g_tls.has_ca )
+	{
+		Con_Printf( S_ERROR "TLS: no CA bundle loaded, peer cert can't be verified\n" );
+		HTTP_TlsFree( ctx );
+		return NULL;
 	}
 
 	mbedtls_ssl_conf_authmode( &ctx->conf, authmode );
