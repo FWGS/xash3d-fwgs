@@ -3397,6 +3397,13 @@ static void SV_ParseClientMove( sv_client_t *cl, sizebuf_t *msg )
 	{
 		// if the checksum fails, ignore the rest of the packet
 		int size = MSG_GetRealBytesRead( msg ) - key - 1;
+
+		if( size < 0 )
+		{
+			Con_Reportf( S_ERROR "%s: truncated command packet from %s\n", __func__, cl->name );
+			return;
+		}
+
 		int checksum2 = CRC32_BlockSequence( msg->pData + key + 1, size, cl->netchan.incoming_sequence );
 
 		if( checksum2 != checksum1 )

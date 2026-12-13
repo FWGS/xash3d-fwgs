@@ -154,6 +154,9 @@ byte CRC32_BlockSequence( byte *base, int length, int sequence )
 
 	if( sequence < 0 ) sequence = abs( sequence );
 
+	if( length < 0 )
+		length = 0;
+
 	if( length > 60 ) length = 60;
 	memcpy( buffer, base, length );
 
