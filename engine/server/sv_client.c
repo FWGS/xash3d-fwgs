@@ -1910,7 +1910,13 @@ static void SV_UserinfoChanged( sv_client_t *cl )
 		{
 			// dup name
 			Q_snprintf( name2, sizeof( name2 ), "%s (%u)", name1, dupc++ );
-			Info_SetValueForKey( cl->userinfo, "name", name2, sizeof( cl->userinfo ));
+
+			if( !Info_SetValueForKey( cl->userinfo, "name", name2, sizeof( cl->userinfo )))
+			{
+				Q_strncpy( name1, "unnamed", sizeof( name1 ));
+				continue;
+			}
+
 			val = Info_ValueForKey( cl->userinfo, "name" );
 			Q_strncpy( cl->name, name2, sizeof( cl->name ));
 		}
