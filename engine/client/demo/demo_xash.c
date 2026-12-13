@@ -89,6 +89,11 @@ CLIENT SIDE DEMO RECORDING
 
 =======================================================================
 */
+// a1ba: not even a build option! in theory in near future nobody should use
+// Xash's demo container format. First we remove writing ability, then we provide
+// converter (online or offline?) and then we remove this file altogether.
+#define XASH_DEPRECATED_DEMO_WRITER 0
+#if XASH_DEPRECATED_DEMO_WRITER
 /*
 ====================
 CL_WriteDemoCmdHeader
@@ -322,6 +327,7 @@ static void DEM_Xash_StopRecord( file_t *file )
 
 	demo.header.host_fps = 0.0;
 }
+#endif // XASH_DEPRECATED_DEMO_WRITER
 
 /*
 =======================================================================
@@ -977,10 +983,12 @@ const demo_handler_t demo_handler_xash =
 	.ListDemo = DEM_Xash_ListDemo,
 	.GetComment = DEM_Xash_GetComment,
 
+#if XASH_DEPRECATED_DEMO_WRITER
 	.StartRecord = DEM_Xash_StartRecord,
 	.StopRecord = DEM_Xash_StopRecord,
 	.WriteNetPacket = DEM_Xash_WriteNetPacket,
 	.WriteUserCmd = DEM_Xash_WriteUserCmd,
 	.WriteUserMessage = DEM_Xash_WriteUserMessage,
 	.WriteJumpTime = DEM_Xash_WriteJumpTime,
+#endif // XASH_DEPRECATED_DEMO_WRITER
 };
