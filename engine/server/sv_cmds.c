@@ -1302,29 +1302,29 @@ SV_InitOperatorCommands
 */
 void SV_InitOperatorCommands( void )
 {
-	Cmd_AddCommand( "heartbeat", SV_Heartbeat_f, "send a heartbeat to the master server" );
-	Cmd_AddCommand( "kick", SV_Kick_f, "kick a player off the server by number or name" );
-	Cmd_AddCommand( "status", SV_Status_f, "print server status information" );
-	Cmd_AddCommand( "status2", SV_Status2_f, "print verbose server status information" );
-	Cmd_AddCommand( "stat", SV_StatusFormatted_f, "print server status information, tab-separated" );
-	Cmd_AddCommand( "stats", SV_Stats_f, "print server statistics" );
-	Cmd_AddCommand( "localinfo", SV_LocalInfo_f, "examine or change the localinfo string" );
+	Cmd_AddRestrictedCommand( "heartbeat", SV_Heartbeat_f, "send a heartbeat to the master server" );
+	Cmd_AddRestrictedCommand( "kick", SV_Kick_f, "kick a player off the server by number or name" );
+	Cmd_AddRestrictedCommand( "status", SV_Status_f, "print server status information" );
+	Cmd_AddRestrictedCommand( "status2", SV_Status2_f, "print verbose server status information" );
+	Cmd_AddRestrictedCommand( "stat", SV_StatusFormatted_f, "print server status information, tab-separated" );
+	Cmd_AddRestrictedCommand( "stats", SV_Stats_f, "print server statistics" );
+	Cmd_AddRestrictedCommand( "localinfo", SV_LocalInfo_f, "examine or change the localinfo string" );
 	Cmd_AddRestrictedCommand( "serverinfo", SV_ServerInfo_f, "examine or change the serverinfo string" );
-	Cmd_AddCommand( "clientinfo", SV_ClientInfo_f, "print user infostring (player num required)" );
-	Cmd_AddCommand( "clientuseragent", SV_ClientUserAgent_f, "print user agent (player num required)" );
+	Cmd_AddRestrictedCommand( "clientinfo", SV_ClientInfo_f, "print user infostring (player num required)" );
+	Cmd_AddRestrictedCommand( "clientuseragent", SV_ClientUserAgent_f, "print user agent (player num required)" );
 	Cmd_AddCommand( "playersonly", SV_PlayersOnly_f, "freezes time, except for players" );
-	Cmd_AddCommand( "restart", SV_Restart_f, "restarting current level" );
-	Cmd_AddCommand( "entpatch", SV_EntPatch_f, "write entity patch to allow external editing" );
-	Cmd_AddCommand( "edict_usage", SV_EdictUsage_f, "show info about edicts usage" );
-	Cmd_AddCommand( "entity_info", SV_EntityInfo_f, "show more info about edicts" );
-	Cmd_AddCommand( "shutdownserver", SV_KillServer_f, "shutdown current server" );
-	Cmd_AddCommand( "changelevel", SV_ChangeLevel_f, "change level" );
-	Cmd_AddCommand( "changelevel2", SV_ChangeLevel2_f, "smooth change level" );
-	Cmd_AddCommand( "redirect", Rcon_Redirect_f, "force enable rcon redirection" );
-	Cmd_AddCommand( "logaddress", SV_SetLogAddress_f, "sets address and port for remote logging host" );
-	Cmd_AddCommand( "log", SV_ServerLog_f, "enables logging to file" );
-	Cmd_AddCommand( "str64stats", SV_PrintStr64Stats_f, "print engine pool string statistics" );
-	Cmd_AddCommand( "sv_list_messages", SV_ListMessages_f, "list registered user messages" );
+	Cmd_AddRestrictedCommand( "restart", SV_Restart_f, "restarting current level" );
+	Cmd_AddRestrictedCommand( "entpatch", SV_EntPatch_f, "write entity patch to allow external editing" );
+	Cmd_AddRestrictedCommand( "edict_usage", SV_EdictUsage_f, "show info about edicts usage" );
+	Cmd_AddRestrictedCommand( "entity_info", SV_EntityInfo_f, "show more info about edicts" );
+	Cmd_AddRestrictedCommand( "shutdownserver", SV_KillServer_f, "shutdown current server" );
+	Cmd_AddRestrictedCommand( "changelevel", SV_ChangeLevel_f, "change level" );
+	Cmd_AddRestrictedCommand( "changelevel2", SV_ChangeLevel2_f, "smooth change level" );
+	Cmd_AddRestrictedCommand( "redirect", Rcon_Redirect_f, "force enable rcon redirection" );
+	Cmd_AddRestrictedCommand( "logaddress", SV_SetLogAddress_f, "sets address and port for remote logging host" );
+	Cmd_AddRestrictedCommand( "log", SV_ServerLog_f, "enables logging to file" );
+	Cmd_AddRestrictedCommand( "str64stats", SV_PrintStr64Stats_f, "print engine pool string statistics" );
+	Cmd_AddRestrictedCommand( "sv_list_messages", SV_ListMessages_f, "list registered user messages" );
 
 	if( host.type == HOST_NORMAL )
 	{

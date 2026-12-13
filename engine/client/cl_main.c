@@ -3895,24 +3895,24 @@ static void CL_InitLocal( void )
 	Cvar_RegisterVariable( &cl_fixmodelinterpolationartifacts );
 
 	// server commands
-	Cmd_AddCommand ("noclip", NULL, "enable or disable no clipping mode" );
-	Cmd_AddCommand ("notarget", NULL, "notarget mode (monsters do not see you)" );
-	Cmd_AddCommand ("fullupdate", NULL, "re-init HUD on start demo recording" );
-	Cmd_AddCommand ("give", NULL, "give specified item or weapon" );
-	Cmd_AddCommand ("drop", NULL, "drop current/specified item or weapon" );
-	Cmd_AddCommand ("gametitle", NULL, "show game logo" );
-	Cmd_AddRestrictedCommand ("kill", NULL, "die instantly" );
-	Cmd_AddCommand ("god", NULL, "enable godmode" );
-	Cmd_AddCommand ("fov", NULL, "set client field of view" );
+	Cmd_AddCommand( "noclip", NULL, "enable or disable no clipping mode" );
+	Cmd_AddCommand( "notarget", NULL, "notarget mode (monsters do not see you)" );
+	Cmd_AddCommand( "fullupdate", NULL, "re-init HUD on start demo recording" );
+	Cmd_AddCommand( "give", NULL, "give specified item or weapon" );
+	Cmd_AddCommand( "drop", NULL, "drop current/specified item or weapon" );
+	Cmd_AddCommand( "gametitle", NULL, "show game logo" );
+	Cmd_AddRestrictedCommand( "kill", NULL, "die instantly" );
+	Cmd_AddCommand( "god", NULL, "enable godmode" );
+	Cmd_AddCommand( "fov", NULL, "set client field of view" );
 
-	Cmd_AddRestrictedCommand ("ent_list", NULL, "list entities on server" );
-	Cmd_AddRestrictedCommand ("ent_fire", NULL, "fire entity command (be careful)" );
-	Cmd_AddRestrictedCommand ("ent_info", NULL, "dump entity information" );
-	Cmd_AddRestrictedCommand ("ent_create", NULL, "create entity with specified values (be careful)" );
-	Cmd_AddRestrictedCommand ("ent_getvars", NULL, "put parameters of specified entities to client's' ent_last_* cvars" );
+	Cmd_AddRestrictedCommand( "ent_list", NULL, "list entities on server" );
+	Cmd_AddRestrictedCommand( "ent_fire", NULL, "fire entity command (be careful)" );
+	Cmd_AddRestrictedCommand( "ent_info", NULL, "dump entity information" );
+	Cmd_AddRestrictedCommand( "ent_create", NULL, "create entity with specified values (be careful)" );
+	Cmd_AddRestrictedCommand( "ent_getvars", NULL, "put parameters of specified entities to client's' ent_last_* cvars" );
 
 	// register our commands
-	Cmd_AddCommand ("pause", NULL, "pause the game (if the server allows pausing)" );
+	Cmd_AddCommand( "pause", NULL, "pause the game (if the server allows pausing)" );
 	Cmd_AddRestrictedCommand( "localservers", CL_LocalServers_f, "collect info about local servers" );
 	Cmd_AddRestrictedCommand( "internetservers", CL_InternetServers_f, "collect info about internet servers" );
 	Cmd_AddRestrictedCommand( "ui_queryserver", CL_QueryServer_f, "query server info from console" );
@@ -3920,44 +3920,44 @@ static void CL_InitLocal( void )
 	Cmd_AddCommand( "mp3", CL_MP3_f, "Play mp3-track (based on virtual cd-player)" );
 	Cmd_AddRestrictedCommand( "waveplaylen", CL_WavePlayLen_f, "Get approximate length of wave file" );
 
-	Cmd_AddRestrictedCommand ("setinfo", CL_SetInfo_f, "examine or change the userinfo string (alias of userinfo)" );
-	Cmd_AddRestrictedCommand ("userinfo", CL_SetInfo_f, "examine or change the userinfo string (alias of setinfo)" );
-	Cmd_AddCommand ("physinfo", CL_Physinfo_f, "print current client physinfo" );
-	Cmd_AddCommand ("disconnect", CL_Disconnect_f, "disconnect from server" );
+	Cmd_AddRestrictedCommand( "setinfo", CL_SetInfo_f, "examine or change the userinfo string (alias of userinfo)" );
+	Cmd_AddRestrictedCommand( "userinfo", CL_SetInfo_f, "examine or change the userinfo string (alias of setinfo)" );
+	Cmd_AddCommand( "physinfo", CL_Physinfo_f, "print current client physinfo" );
+	Cmd_AddCommand( "disconnect", CL_Disconnect_f, "disconnect from server" );
 	Cmd_AddRestrictedCommand( "record", CL_Record_f, "record a demo" );
-	Cmd_AddCommand ("playdemo", CL_PlayDemo_f, "play a demo" );
-	Cmd_AddCommand ("timedemo", CL_TimeDemo_f, "demo benchmark" );
+	Cmd_AddRestrictedCommand( "playdemo", CL_PlayDemo_f, "play a demo" );
+	Cmd_AddRestrictedCommand( "timedemo", CL_TimeDemo_f, "demo benchmark" );
 	Cmd_AddRestrictedCommand( "killdemo", CL_DeleteDemo_f, "delete a specified demo file" );
-	Cmd_AddCommand ("startdemos", CL_StartDemos_f, "start playing back the selected demos sequentially" );
-	Cmd_AddCommand ("demos", CL_Demos_f, "restart looping demos defined by the last startdemos command" );
-	Cmd_AddCommand ("movie", CL_PlayVideo_f, "play a movie" );
-	Cmd_AddCommand ("stop", CL_Stop_f, "stop playing or recording a demo" );
-	Cmd_AddCommand( "listdemo", CL_ListDemo_f, "list demo entries" );
-	Cmd_AddCommand ("info", NULL, "collect info about local servers with specified protocol" );
-	Cmd_AddCommand ("escape", CL_Escape_f, "escape from game to menu" );
-	Cmd_AddCommand ("togglemenu", CL_Escape_f, "toggle between game and menu" );
-	Cmd_AddCommand ("pointfile", CL_ReadPointFile_f, "show leaks on a map (if present of course)" );
-	Cmd_AddCommand ("linefile", CL_ReadLineFile_f, "show leaks on a map (if present of course)" );
-	Cmd_AddCommand ("fullserverinfo", CL_FullServerinfo_f, "sent by server when serverinfo changes" );
-	Cmd_AddCommand ("upload", CL_BeginUpload_f, "uploading file to the server" );
+	Cmd_AddCommand( "startdemos", CL_StartDemos_f, "start playing back the selected demos sequentially" );
+	Cmd_AddCommand( "demos", CL_Demos_f, "restart looping demos defined by the last startdemos command" );
+	Cmd_AddCommand( "movie", CL_PlayVideo_f, "play a movie" );
+	Cmd_AddCommand( "stop", CL_Stop_f, "stop playing or recording a demo" );
+	Cmd_AddRestrictedCommand( "listdemo", CL_ListDemo_f, "list demo entries" );
+	Cmd_AddCommand( "info", NULL, "collect info about local servers with specified protocol" );
+	Cmd_AddCommand( "escape", CL_Escape_f, "escape from game to menu" );
+	Cmd_AddCommand( "togglemenu", CL_Escape_f, "toggle between game and menu" );
+	Cmd_AddCommand( "pointfile", CL_ReadPointFile_f, "show leaks on a map (if present of course)" );
+	Cmd_AddCommand( "linefile", CL_ReadLineFile_f, "show leaks on a map (if present of course)" );
+	Cmd_AddCommand( "fullserverinfo", CL_FullServerinfo_f, "sent by server when serverinfo changes" );
+	Cmd_AddCommand( "upload", CL_BeginUpload_f, "uploading file to the server" );
 
 	Cmd_AddRestrictedCommand( "replaybufferdat", CL_ReplayBufferDat_f, "development and debugging tool" );
 
-	Cmd_AddRestrictedCommand ("quit", CL_Quit_f, "quit from game" );
-	Cmd_AddRestrictedCommand ("exit", CL_Quit_f, "quit from game" );
+	Cmd_AddRestrictedCommand( "quit", CL_Quit_f, "quit from game" );
+	Cmd_AddRestrictedCommand( "exit", CL_Quit_f, "quit from game" );
 
-	Cmd_AddCommand ("screenshot", CL_GenericShot_f, "takes a screenshot of the next rendered frame" );
-	Cmd_AddCommand ("snapshot", CL_GenericShot_f, "takes a snapshot of the next rendered frame" );
-	Cmd_AddCommand ("envshot", CL_GenericShot_f, "takes a six-sides cubemap shot with specified name" );
-	Cmd_AddCommand ("skyshot", CL_GenericShot_f, "takes a six-sides envmap (skybox) shot with specified name" );
-	Cmd_AddCommand ("levelshot", CL_LevelShot_f, "same as \"screenshot\", used for create plaque images" );
-	Cmd_AddCommand ("saveshot", CL_GenericShot_f, "used for create save previews with LoadGame menu" );
+	Cmd_AddRestrictedCommand( "screenshot", CL_GenericShot_f, "takes a screenshot of the next rendered frame" );
+	Cmd_AddRestrictedCommand( "snapshot", CL_GenericShot_f, "takes a snapshot of the next rendered frame" );
+	Cmd_AddRestrictedCommand( "envshot", CL_GenericShot_f, "takes a six-sides cubemap shot with specified name" );
+	Cmd_AddRestrictedCommand( "skyshot", CL_GenericShot_f, "takes a six-sides envmap (skybox) shot with specified name" );
+	Cmd_AddRestrictedCommand( "levelshot", CL_LevelShot_f, "same as \"screenshot\", used for create plaque images" );
+	Cmd_AddRestrictedCommand( "saveshot", CL_GenericShot_f, "used for create save previews with LoadGame menu" );
 
-	Cmd_AddRestrictedCommand ("connect", CL_Connect_f, "connect to a server by hostname" );
-	Cmd_AddCommand ("reconnect", CL_Reconnect_f, "reconnect to current level" );
-	Cmd_AddCommand ("retry", CL_Retry_f, "retry connection to last server" );
+	Cmd_AddRestrictedCommand( "connect", CL_Connect_f, "connect to a server by hostname" );
+	Cmd_AddCommand( "reconnect", CL_Reconnect_f, "reconnect to current level" );
+	Cmd_AddCommand( "retry", CL_Retry_f, "retry connection to last server" );
 
-	Cmd_AddRestrictedCommand ("rcon", CL_Rcon_f, "sends a command to the server console (rcon_password and rcon_address required)" );
+	Cmd_AddRestrictedCommand( "rcon", CL_Rcon_f, "sends a command to the server console (rcon_password and rcon_address required)" );
 
 	Cmd_AddCommand( "richpresence_gamemode", Cmd_Null_f, "compatibility command, does nothing" );
 	Cmd_AddCommand( "richpresence_update", Cmd_Null_f, "compatibility command, does nothing" );
