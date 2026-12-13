@@ -609,9 +609,14 @@ void GAME_EXPORT Mod_LoadCacheFile( const char *filename, cache_user_t *cu )
 		return;
 	}
 
-	cu->data = Mem_Malloc( com_studiocache, size );
+	// R_StudioGetAnim reads the sequence group header and bounds animindex by its length
+	cu->data = Mem_Calloc( com_studiocache, Q_max( size, (fs_offset_t)sizeof( studioseqhdr_t )));
 	memcpy( cu->data, buf, size );
 	Mem_Free( buf );
+
+	studioseqhdr_t *pseqhdr = cu->data;
+	if( LittleLong( IDSEQGRPHEADER ) == *(uint *)pseqhdr )
+		pseqhdr->length = size;
 
 	// this handles when studio model renderer tries to load sequence files on it's own
 	// which is what they always do in HLSDK

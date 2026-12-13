@@ -572,14 +572,47 @@ void Mod_SwapStudioSeqGroupAnims( studiohdr_t *phdr, mstudioseqdesc_t *pseq, byt
 
 /*
 ====================
+Mod_StudioAnimFits
+
+====================
+*/
+static qboolean Mod_StudioAnimFits( const studiohdr_t *phdr, const mstudioseqdesc_t *pseqdesc, size_t size )
+{
+	if( pseqdesc->animindex < 0 || phdr->numbones < 0 )
+		return false;
+
+	// bone setup reads at most four blends
+	const uint64_t numblends = bound( 1, pseqdesc->numblends, 4 );
+
+	return (uint64_t)pseqdesc->animindex + numblends * phdr->numbones * sizeof( mstudioanim_t ) <= size;
+}
+
+/*
+====================
 StudioGetAnim
 
 ====================
 */
 void *R_StudioGetAnim( studiohdr_t *m_pStudioHeader, model_t *m_pSubModel, mstudioseqdesc_t *pseqdesc )
 {
+	static mstudioanim_t s_nullanim[MAXSTUDIOBONES * 4];
+
 	if( pseqdesc->seqgroup == 0 )
+	{
+		if( !Mod_StudioAnimFits( m_pStudioHeader, pseqdesc, Q_max( m_pStudioHeader->length, 0 )))
+		{
+			Con_Reportf( S_ERROR "%s: %s has animation data out of bounds\n", __func__, m_pSubModel->name );
+			return s_nullanim;
+		}
+
 		return ((byte *)m_pStudioHeader + pseqdesc->animindex);
+	}
+
+	if( pseqdesc->seqgroup < 0 || pseqdesc->seqgroup >= MAXSTUDIOGROUPS )
+	{
+		Con_Reportf( S_ERROR "%s: %s has invalid sequence group %i\n", __func__, m_pSubModel->name, pseqdesc->seqgroup );
+		return s_nullanim;
+	}
 
 	cache_user_t *paSequences = (cache_user_t *)m_pSubModel->submodels;
 	if( paSequences == NULL )
@@ -605,7 +638,7 @@ void *R_StudioGetAnim( studiohdr_t *m_pStudioHeader, model_t *m_pSubModel, mstud
 		byte *buf = FS_LoadFile( filepath, &filesize, false );
 		if( !buf || !filesize )
 			Host_Error( "%s: can't load %s\n", __func__, filepath );
-		if( LittleLong( IDSEQGRPHEADER ) != *(uint *)buf )
+		if( filesize < (fs_offset_t)sizeof( studioseqhdr_t ) || LittleLong( IDSEQGRPHEADER ) != *(uint *)buf )
 			Host_Error( "%s: %s is corrupted\n", __func__, filepath );
 
 		Con_Printf( "loading: %s\n", filepath );
@@ -614,11 +647,22 @@ void *R_StudioGetAnim( studiohdr_t *m_pStudioHeader, model_t *m_pSubModel, mstud
 		memcpy( paSequences[pseqdesc->seqgroup].data, buf, filesize );
 		Mem_Free( buf );
 
+		// the cache entry doesn't keep its size, animindex is checked against this
+		((studioseqhdr_t *)paSequences[pseqdesc->seqgroup].data)->length = filesize;
+
 		Mod_SwapStudioSeqGroupAnims( m_pStudioHeader, pseqdesc,
 			(byte *)paSequences[pseqdesc->seqgroup].data );
 	}
 
-	return ((byte *)paSequences[pseqdesc->seqgroup].data + pseqdesc->animindex);
+	studioseqhdr_t *pseqhdr = paSequences[pseqdesc->seqgroup].data;
+
+	if( LittleLong( IDSEQGRPHEADER ) != *(uint *)pseqhdr || !Mod_StudioAnimFits( m_pStudioHeader, pseqdesc, Q_max( pseqhdr->length, 0 )))
+	{
+		Con_Reportf( S_ERROR "%s: %s has animation data out of bounds\n", __func__, m_pSubModel->name );
+		return s_nullanim;
+	}
+
+	return ((byte *)pseqhdr + pseqdesc->animindex);
 }
 
 /*
@@ -889,9 +933,10 @@ static void Mod_StudioComputeBounds( void *buffer, vec3_t mins, vec3_t maxs, qbo
 	{
 		pseqdesc = (mstudioseqdesc_t *)((byte *)pstudiohdr + pstudiohdr->seqindex) + i;
 
-		if( pseqdesc->seqgroup == 0 )
-			panim = (mstudioanim_t *)((byte *)pstudiohdr + pseqdesc->animindex);
-		else continue;
+		if( pseqdesc->seqgroup != 0 || !Mod_StudioAnimFits( pstudiohdr, pseqdesc, Q_max( pstudiohdr->length, 0 )))
+			continue;
+
+		panim = (mstudioanim_t *)((byte *)pstudiohdr + pseqdesc->animindex);
 
 		for( j = 0; j < pstudiohdr->numbones; j++ )
 		{
