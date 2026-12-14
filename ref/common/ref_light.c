@@ -274,13 +274,14 @@ start:
 		float s = DotProduct( mid, info->lmvecs[0] ) + info->lmvecs[0][3];
 		float t = DotProduct( mid, info->lmvecs[1] ) + info->lmvecs[1][3];
 
-		if( s < info->lightmapmins[0] || t < info->lightmapmins[1] )
+		// NaN must not pass
+		if( !( s >= info->lightmapmins[0] && t >= info->lightmapmins[1] ))
 			continue;
 
 		float ds = s - info->lightmapmins[0];
 		float dt = t - info->lightmapmins[1];
 
-		if ( ds > info->lightextents[0] || dt > info->lightextents[1] )
+		if( !( ds <= info->lightextents[0] && dt <= info->lightextents[1] ))
 			continue;
 
 		cv->r = cv->g = cv->b = cv->a = 0;
