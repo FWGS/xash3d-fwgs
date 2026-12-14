@@ -1357,7 +1357,6 @@ static void GAME_EXPORT pfnChangeLevel( const char *level, const char *landmark 
 {
 	static uint	last_spawncount = 0;
 	char		landname[MAX_QPATH];
-	char		*text;
 
 	if( COM_StringEmptyOrNULL( level ) || sv.state != ss_active )
 		return; // ???
@@ -1374,10 +1373,15 @@ static void GAME_EXPORT pfnChangeLevel( const char *level, const char *landmark 
 	// emulate this bug for compatibility
 	if( !COM_StringEmptyOrNULL( landmark ))
 	{
-		text = (char *)landname;
-		while( *landmark && ((byte)*landmark) != ' ' )
-			*text++ = *landmark++;
-		*text = '\0';
+		size_t len = 0;
+
+		while( landmark[len] && landmark[len] != ' ' && len < sizeof( landname ) - 1 )
+		{
+			landname[len] = landmark[len];
+			len++;
+		}
+
+		landname[len] = '\0';
 	}
 #else
 	Q_strncpy( landname, landmark, sizeof( landname ));
