@@ -4870,6 +4870,7 @@ static qboolean SV_ParseEdict( char **pfile, edict_t *ent )
 {
 	KeyValueData	pkvd[256]; // per one entity
 	qboolean		adjust_origin = false, customentity;
+	qboolean		toomany = false;
 	int		numpairs = 0;
 	const char	*classname = NULL;
 
@@ -4938,20 +4939,26 @@ static qboolean SV_ParseEdict( char **pfile, edict_t *ent )
 		for( len = Q_strlen( keyname ); len > 0 && keyname[len - 1] == ' '; len-- )
 			keyname[len - 1] = '\0';
 
+		// the rest of the entity still has to be read up to the closing brace
+		if( numpairs >= ARRAYSIZE( pkvd ))
+		{
+			if( !toomany )
+			{
+				if( classname )
+					Con_Printf( S_ERROR "%s: too many keyvalue pairs for %s!\n", __func__, classname );
+				else Con_Printf( S_ERROR "%s: too many keyvalue pairs!\n", __func__ );
+			}
+
+			toomany = true;
+			continue;
+		}
+
 		// create keyvalue strings
 		pkvd[numpairs].szClassName = (char*)""; // unknown at this moment
 		pkvd[numpairs].szKeyName = copystring( keyname );
 		pkvd[numpairs].szValue = copystring( value );
 		pkvd[numpairs].fHandled = false;
 		numpairs++;
-
-		if( numpairs > ARRAYSIZE( pkvd ))
-		{
-			if( classname )
-				Con_Printf( S_ERROR "%s: too many keyvalue pairs for %s!\n", __func__, classname );
-			else Con_Printf( S_ERROR "%s: too many keyvalue pairs!\n", __func__ );
-			break;
-		}
 	}
 
 	if( classname == NULL )
