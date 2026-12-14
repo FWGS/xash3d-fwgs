@@ -1535,13 +1535,14 @@ static qboolean SV_RecursiveLightPoint( model_t *model, mnode_t *node, const vec
 		s = DotProduct( mid, info->lmvecs[0] ) + info->lmvecs[0][3];
 		t = DotProduct( mid, info->lmvecs[1] ) + info->lmvecs[1][3];
 
-		if( s < info->lightmapmins[0] || t < info->lightmapmins[1] )
+		// NaN must not pass
+		if( !( s >= info->lightmapmins[0] && t >= info->lightmapmins[1] ))
 			continue;
 
 		ds = s - info->lightmapmins[0];
 		dt = t - info->lightmapmins[1];
 
-		if ( ds > info->lightextents[0] || dt > info->lightextents[1] )
+		if( !( ds <= info->lightextents[0] && dt <= info->lightextents[1] ))
 			continue;
 
 		if( !surf->samples )
