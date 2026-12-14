@@ -214,6 +214,9 @@ def options(opt):
 	grp.add_option('--disable-rpath', action = 'store_false', dest = 'ENABLE_RPATH', default = True,
 		help = 'disables rpath, duh!')
 
+	grp.add_option('--enable-install-headers', action = 'store_true', dest = 'INSTALL_HEADERS', default = False,
+		help = 'install SDK headers alongside binaries [default: %(default)s]')
+
 	# a1ba: special option for me
 	grp.add_option('--enable-msvcdeps', action='store_true', dest='MSVCDEPS', default=False, help='')
 	grp.add_option('--enable-wafcache', action='store_true', dest='WAFCACHE', default=False, help='')
@@ -543,6 +546,7 @@ def configure(conf):
 	conf.env.TESTS         = conf.options.TESTS
 	conf.env.ENABLE_UTILS  = conf.options.ENABLE_UTILS
 	conf.env.ENABLE_FUZZER = conf.options.ENABLE_FUZZER
+	conf.env.INSTALL_HEADERS = conf.options.INSTALL_HEADERS
 	conf.env.FREEVGUI_XASH_SUPPORT = True
 
 	conf.env.LAUNCHER = conf.env.DEST_OS not in ['android', 'nswitch', 'psvita', 'ps4', 'dos', 'emscripten'] and not conf.env.IOS and not conf.env.MAGX and not conf.env.STATIC_LINKING
@@ -644,6 +648,7 @@ def configure(conf):
 	# indicate if we are packaging for Linux/BSD
 	if conf.options.PACKAGING:
 		conf.env.PREFIX = conf.options.prefix
+		conf.env.INCLUDEDIR = '${PREFIX}/include/xash3d'
 		if conf.env.SAILFISH:
 			# Harbour allows shipping libraries only in /usr/share/<name>/lib, including the game libraries in rodir
 			conf.env.LIBDIR = os.path.join(conf.env.PREFIX, 'share', conf.env.SAILFISH_PACKAGE, 'lib')
@@ -655,6 +660,7 @@ def configure(conf):
 			conf.env.LIBDIR += '/xash3d'
 	else:
 		conf.env.SHAREDIR = conf.env.LIBDIR = conf.env.BINDIR = conf.env.PREFIX
+		conf.env.INCLUDEDIR = os.path.join(conf.env.PREFIX, 'include')
 
 	# there was a check for system libbacktrace but we can't be sure if it supports fileline or not
 	# therefore, always build libbacktrace ourselves

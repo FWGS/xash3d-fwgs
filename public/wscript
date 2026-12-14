@@ -141,10 +141,20 @@ def configure(conf):
 	del conf.env.DEFINES_export
 
 def build(bld):
+	includes = ['.', '../common', '../pm_shared', '../engine']
+
 	bld(name = 'sdk_includes',
-		export_includes = '. ../common ../pm_shared ../engine',
+		export_includes = includes,
 		export_defines = bld.env.EXPORT_DEFINES_LIST,
 		use = 'library_suffix_includes')
+
+	if bld.env.INSTALL_HEADERS:
+		# ref_api.h needs engine internals, zlib isn't exported to game DLLs
+		excl = ['ref_api.h', 'zlib_wrapper.h']
+		for i in includes:
+			bld.install_files(bld.env.INCLUDEDIR, bld.path.find_dir(i).ant_glob('*.h', excl = excl), cwd = bld.srcnode, relative_trick = True)
+
+		bld.install_files(bld.env.INCLUDEDIR + '/public', bld.srcnode.ant_glob('3rdparty/library_suffix/include/*.h'))
 
 	# build it separately to slightly improve rebuild times
 	bld.stlib(source = 'build_vcs.c',
