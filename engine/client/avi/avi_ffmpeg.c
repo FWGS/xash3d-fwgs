@@ -60,6 +60,8 @@ struct movie_state_s
 	int channels;
 	int rate;
 	enum AVSampleFormat s_fmt;
+	int in_channels;
+	int in_fmt;
 
 	byte *cached_audio;
 	size_t cached_audio_buf_len; // absolute size of cached_audio array
@@ -307,6 +309,10 @@ static void AVI_HandleAudio( movie_state_t *Avi, const AVFrame *frame )
 	int samples = frame->nb_samples;
 	size_t len = samples * pav_get_bytes_per_sample( Avi->s_fmt ) * Avi->channels;
 
+	// resampler was set up for the format stream had when it was opened
+	if( samples <= 0 || frame->ch_layout.nb_channels != Avi->in_channels || frame->format != Avi->in_fmt )
+		return;
+
 	// allocate data
 	if( !Avi->cached_audio )
 	{
@@ -335,7 +341,9 @@ static void AVI_HandleAudio( movie_state_t *Avi, const AVFrame *frame )
 
 	uint8_t *ptr = Avi->cached_audio + Avi->cached_audio_len;
 	int outsamples = pswr_convert( Avi->swr_ctx, &ptr, samples, (void *)frame->data, samples );
-	Avi->cached_audio_len += outsamples * pav_get_bytes_per_sample( Avi->s_fmt ) * Avi->channels;
+
+	if( outsamples > 0 )
+		Avi->cached_audio_len += outsamples * pav_get_bytes_per_sample( Avi->s_fmt ) * Avi->channels;
 
 	// Con_Printf( "%s: got audio chunk of size %d samples\n", __func__, outsamples );
 }
@@ -548,13 +556,25 @@ void AVI_OpenVideo( movie_state_t *Avi, const char *filename, qboolean load_audi
 		if( Avi->audio_stream < 0 )
 			return;
 
-		Avi->channels = Q_min( Avi->audio_ctx->ch_layout.nb_channels, 2 );
+		const AVChannelLayout mono = AV_CHANNEL_LAYOUT_MONO;
+		const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+		const AVChannelLayout *out_layout = Avi->audio_ctx->ch_layout.nb_channels == 1 ? &mono : &stereo;
+
+		if( Avi->audio_ctx->ch_layout.nb_channels < 1 )
+		{
+			AVI_SpewError( quiet, "Invalid audio channels count\n" );
+			return;
+		}
+
+		Avi->in_channels = Avi->audio_ctx->ch_layout.nb_channels;
+		Avi->in_fmt = Avi->audio_ctx->sample_fmt;
+		Avi->channels = out_layout->nb_channels;
 		if( Avi->audio_ctx->sample_fmt == AV_SAMPLE_FMT_U8 || Avi->audio_ctx->sample_fmt == AV_SAMPLE_FMT_U8P )
 			Avi->s_fmt = AV_SAMPLE_FMT_U8;
 		else Avi->s_fmt = AV_SAMPLE_FMT_S16;
 		Avi->rate = Avi->audio_ctx->sample_rate;
 
-		if(( ret = pswr_alloc_set_opts2( &Avi->swr_ctx, &Avi->audio_ctx->ch_layout, Avi->s_fmt, Avi->rate,
+		if(( ret = pswr_alloc_set_opts2( &Avi->swr_ctx, out_layout, Avi->s_fmt, Avi->rate,
 			&Avi->audio_ctx->ch_layout, Avi->audio_ctx->sample_fmt, Avi->audio_ctx->sample_rate, 0, 0 )) < 0 )
 		{
 			AVI_SpewAvError( quiet, "swr_alloc_set_opts2", ret );
