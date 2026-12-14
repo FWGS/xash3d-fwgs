@@ -329,6 +329,14 @@ static wfile_t *W_Open( const char *filename, int *error, uint flags )
 
 	wad->infotableofs = header.infotableofs; // save infotableofs position
 
+	if( wad->infotableofs < 0 || lumpcount > ( FS_FileLength( wad->handle ) - wad->infotableofs ) / (fs_offset_t)sizeof( dlumpinfo_t ))
+	{
+		Con_Reportf( S_ERROR "%s: %s has corrupted lump allocation table\n", __func__, filename );
+		if( error ) *error = WAD_LOAD_CORRUPTED;
+		FS_CloseWAD( wad );
+		return NULL;
+	}
+
 	if( FS_Seek( wad->handle, wad->infotableofs, SEEK_SET ) == -1 )
 	{
 		Con_Reportf( S_ERROR "%s: %s can't find lump allocation table\n", __func__, filename );
@@ -577,6 +585,12 @@ static byte *W_ReadLump( searchpath_t *search, const char *path, int pack_ind, f
 
 	// no wads loaded
 	if( !wad || !lump ) return NULL;
+
+	if( lump->filepos < 0 || lump->disksize < 0 || lump->disksize > FS_FileLength( wad->handle ) - lump->filepos )
+	{
+		Con_Reportf( S_ERROR "%s: %s is corrupted\n", __func__, lump->name );
+		return NULL;
+	}
 
 	oldpos = FS_Tell( wad->handle ); // don't forget restore original position
 
