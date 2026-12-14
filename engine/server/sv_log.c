@@ -132,11 +132,6 @@ void Log_Printf( const char *fmt, ... )
 	}
 }
 
-static void Log_PrintServerCvar( const char *var_name, const char *var_value, const void *unused2, void *unused3 )
-{
-	Log_Printf( "Server cvar \"%s\" = \"%s\"\n", var_name, var_value );
-}
-
 /*
 ==================
 Log_PrintServerVars
@@ -149,7 +144,17 @@ void Log_PrintServerVars( void )
 		return;
 
 	Log_Printf( "Server cvars start\n" );
-	Cvar_LookupVars( FCVAR_SERVER, NULL, NULL, (setpair_t)Log_PrintServerCvar );
+
+	for( const cvar_t *cvar = Cvar_GetList(); cvar; cvar = cvar->next )
+	{
+		if( !FBitSet( cvar->flags, FCVAR_SERVER ))
+			continue;
+
+		if( FBitSet( cvar->flags, FCVAR_PROTECTED ))
+			Log_Printf( "Server cvar \"%s\" = \"%s\"\n", cvar->name, "***PROTECTED***" );
+		else Log_Printf( "Server cvar \"%s\" = \"%s\"\n", cvar->name, cvar->string );
+	}
+
 	Log_Printf( "Server cvars end\n" );
 }
 
