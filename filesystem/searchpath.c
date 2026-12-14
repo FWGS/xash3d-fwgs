@@ -668,6 +668,9 @@ qboolean FS_InitStdio( qboolean unused_set_to_true, const char *rootdir, const c
 			if( !FS_SysFolderExists( buf ))
 				continue;
 
+			if( FI.numgames >= MAX_MODS )
+				break;
+
 			if( FI.games[FI.numgames] == NULL )
 				FI.games[FI.numgames] = Mem_Malloc( fs_mempool, sizeof( *FI.games[FI.numgames] ));
 
@@ -708,6 +711,9 @@ qboolean FS_InitStdio( qboolean unused_set_to_true, const char *rootdir, const c
 			}
 		}
 
+		if( FI.numgames >= MAX_MODS )
+			continue;
+
 		if( FI.games[FI.numgames] == NULL )
 			FI.games[FI.numgames] = Mem_Calloc( fs_mempool, sizeof( *FI.games[FI.numgames] ));
 
@@ -716,6 +722,9 @@ qboolean FS_InitStdio( qboolean unused_set_to_true, const char *rootdir, const c
 	}
 
 	stringlistfreecontents( &dirs );
+
+	if( FI.numgames >= MAX_MODS )
+		Con_Printf( S_WARN "%s: game list is full (%i), some games may be missing\n", __func__, MAX_MODS );
 
 	Con_Reportf( "%s: done\n", __func__ );
 
