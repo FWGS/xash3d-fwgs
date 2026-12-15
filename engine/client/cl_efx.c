@@ -1109,6 +1109,9 @@ void GAME_EXPORT R_ParticleExplosion2( const vec3_t org, int colorStart, int col
 	int colorMod = 0;
 	int packedColor = Host_IsQuakeCompatible( ) ? 255 : 0; // use old code for blob particles
 
+	if( colorLength <= 0 )
+		colorLength = 1;
+
 	for( int i = 0; i < 512; i++ )
 	{
 		particle_t *p = R_AllocParticle( NULL );
