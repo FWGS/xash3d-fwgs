@@ -102,6 +102,7 @@ struct
 	float		realstarttime;
 	float		timestamp;
 	float		lasttime;
+	qboolean	has_lasttime;
 	int		entryIndex;
 
 	// interpolation stuff
@@ -628,7 +629,7 @@ static void CL_ReadDemoUserCmd( qboolean discard )
 
 		// make sure what interp info contain angles from different frames
 		// or lerping will stop working
-		if( demo.lasttime != demo.timestamp )
+		if( !demo.has_lasttime || demo.lasttime != demo.timestamp )
 		{
 			// select entry into circular buffer
 			demo.angle_position = (demo.angle_position + 1) & ANGLE_MASK;
@@ -638,6 +639,7 @@ static void CL_ReadDemoUserCmd( qboolean discard )
 			a->starttime = demo.timestamp;
 			VectorCopy( pcmd->cmd.viewangles, a->viewangles );
 			demo.lasttime = demo.timestamp;
+			demo.has_lasttime = true;
 		}
 
 		// NOTE: we need to have the current outgoing sequence correct
@@ -724,6 +726,7 @@ static void CL_DemoStartPlayback( int mode )
 
 	memset( demo.cmds, 0, sizeof( demo.cmds ));
 	demo.angle_position = 1;
+	demo.has_lasttime = false;
 	demo.framecount = 0;
 	cls.lastoutgoingcommand = -1;
  	cls.nextcmdtime = host.realtime;
@@ -866,7 +869,7 @@ static qboolean CL_DemoReadMessageQuake( byte *buffer, size_t *length )
 
 	// make sure what interp info contain angles from different frames
 	// or lerping will stop working
-	if( demo.lasttime != demo.timestamp )
+	if( !demo.has_lasttime || demo.lasttime != demo.timestamp )
 	{
 		// select entry into circular buffer
 		demo.angle_position = (demo.angle_position + 1) & ANGLE_MASK;
@@ -876,6 +879,7 @@ static qboolean CL_DemoReadMessageQuake( byte *buffer, size_t *length )
 		a->starttime = demo.timestamp;
 		VectorCopy( viewangles, a->viewangles );
 		demo.lasttime = demo.timestamp;
+		demo.has_lasttime = true;
 	}
 
 	if( msglen < 0 )
