@@ -112,6 +112,7 @@ static struct touch_s
 	string wheel_end;
 	int wheel_count;
 	qboolean wheel_horizontal;
+	qboolean wheel_unprivileged;
 
 	float forward;
 	float side;
@@ -1799,6 +1800,13 @@ static void Touch_EditMove( touchEventType type, int fingerID, float x, float y,
 	}
 }
 
+static void Touch_AddWheelCommand( const char *command )
+{
+	if( touch.wheel_unprivileged )
+		Cbuf_AddFilteredText( command );
+	else Cbuf_AddText( command );
+}
+
 static void Touch_Motion( int fingerID, float x, float y, float dx, float dy )
 {
 	// process wheel
@@ -1808,14 +1816,14 @@ static void Touch_Motion( int fingerID, float x, float y, float dx, float dy )
 
 		if( touch.wheel_amount > 0.1f )
 		{
-			Cbuf_AddText( touch.wheel_down );
+			Touch_AddWheelCommand( touch.wheel_down );
 			touch.wheel_count++;
 			touch.wheel_amount = 0;
 		}
 
 		if( touch.wheel_amount < -0.1f )
 		{
-			Cbuf_AddText( touch.wheel_up );
+			Touch_AddWheelCommand( touch.wheel_up );
 			touch.wheel_count++;
 			touch.wheel_amount = 0;
 		}
@@ -1971,6 +1979,7 @@ static qboolean Touch_ButtonPress( touchbuttonlist_t *list, touchEventType type,
 
 				touch.wheel_finger = fingerID;
 				touch.wheel_amount = touch.wheel_count = 0;
+				touch.wheel_unprivileged = FBitSet( button->flags, TOUCH_FL_UNPRIVILEGED ) ? true : false;
 
 				Cmd_TokenizeString( button->command );
 
