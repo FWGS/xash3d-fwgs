@@ -1193,8 +1193,10 @@ Field_Set
 */
 MAYBE_UNUSED static void Field_Set( field_t *f, const char *string )
 {
+	int len = Q_strncpy( f->buffer, string, sizeof( f->buffer ));
+
 	f->scroll = 0;
-	f->cursor = Q_strncpy( f->buffer, string, sizeof( f->buffer ));
+	f->cursor = Q_min( len, (int)sizeof( f->buffer ) - 1 );
 }
 
 /*
