@@ -24,6 +24,13 @@ BOOL showingAlert = NO;
 @implementation Alert
 
 +(void)displayErrorAlertWithMessage:(NSString *)message {
+	if (!NSThread.isMainThread)
+	{
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[self displayErrorAlertWithMessage:message];
+		});
+		return;
+	}
 	if (!alertQueue)
 		alertQueue = [[NSMutableArray alloc] initWithCapacity:2];
 
