@@ -1602,7 +1602,9 @@ timedemo <demoname>
 */
 void CL_TimeDemo_f( void )
 {
-	CL_PlayDemo_f ();
+	CL_PlayDemo_f();
+	if( Cmd_Argc() < 2 || !cls.demoplayback )
+		return;
 
 	// cls.td_starttime will be grabbed at the second frame of the demo, so
 	// all the loading time doesn't get counted
