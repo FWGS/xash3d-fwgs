@@ -432,7 +432,7 @@ uint LZSS_Decompress( const byte *pInput, byte *pOutput, size_t input_len, size_
 
 		if( cmdByte & 0x01 )
 		{
-			if( pInput > pInputEnd )
+			if( pInput >= pInputEnd )
 				return 0;
 
 			int position = *pInput++ << LZSS_LOOKSHIFT;
