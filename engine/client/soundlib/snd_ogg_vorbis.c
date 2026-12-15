@@ -143,6 +143,7 @@ qboolean Sound_LoadOggVorbis( const char *name, const byte *buffer, fs_offset_t 
 	if( info->channels < 1 || info->channels > 2 )
 	{
 		Con_DPrintf( S_ERROR "%s: failed to load (%s): unsuppored channels count\n", __func__, file.name );
+		ov_clear( &vorbisFile );
 		return false;
 	}
 
@@ -150,18 +151,34 @@ qboolean Sound_LoadOggVorbis( const char *name, const byte *buffer, fs_offset_t 
 	sound.rate = info->rate;
 	sound.width = 2; // always 16-bit PCM
 	sound.type = WF_PCMDATA;
-	sound.samples = ov_pcm_total( &vorbisFile, -1 );
-	sound.size = sound.samples * sound.width * sound.channels;
+
+	int64_t total = ov_pcm_total( &vorbisFile, -1 );
+
+	if( total <= 0 || total > INT_MAX / ( sound.width * sound.channels ))
+	{
+		Con_DPrintf( S_ERROR "%s: failed to load (%s): invalid samples count\n", __func__, file.name );
+		ov_clear( &vorbisFile );
+		return false;
+	}
+
+	sound.samples = total;
+	sound.size = (size_t)total * sound.width * sound.channels;
 	sound.wav = (byte *)Mem_Calloc( host.soundpool, sound.size );
 
 	SetBits( sound.flags, SOUND_RESAMPLE );
 	Sound_ScanVorbisComments( &vorbisFile );
 
-	while(( ret = ov_read( &vorbisFile, (char *)sound.wav + written, sound.size - written, XASH_BIG_ENDIAN, sound.width, 1, &section )) != 0 )
+	while( written < sound.size )
 	{
+		ret = ov_read( &vorbisFile, (char *)sound.wav + written, sound.size - written, XASH_BIG_ENDIAN, sound.width, 1, &section );
+
+		if( ret == 0 )
+			break;
+
 		if( ret < 0 )
 		{
 			Con_DPrintf( S_ERROR "%s: failed to load (%s): %s\n", __func__, file.name, Vorbis_GetErrorDesc( ret ));
+			ov_clear( &vorbisFile );
 			return false;
 		}
 		written += ret;
@@ -232,15 +249,23 @@ int Stream_ReadOggVorbis( stream_t *stream, int needBytes, void *buffer )
 
 		if( !stream->buffsize )
 		{
-			stream->pos = ov_read( &ctx->vf, (char *)stream->temp, OUTBUF_SIZE, XASH_BIG_ENDIAN, stream->width, 1, &section );
-			if( stream->pos == 0 )
-			{
+			long ret = ov_read( &ctx->vf, (char *)stream->temp, OUTBUF_SIZE, XASH_BIG_ENDIAN, stream->width, 1, &section );
+
+			if( ret == 0 )
 				break; // end of file
-			}
-			else if( stream->pos < 0 )
+
+			if( ret < 0 )
 			{
-				Con_DPrintf( S_ERROR "%s: error during read: %s\n", __func__, Vorbis_GetErrorDesc( stream->pos ));
+				Con_DPrintf( S_ERROR "%s: error during read: %s\n", __func__, Vorbis_GetErrorDesc( ret ));
+
+				// decoder is able to continue after lost sync
+				if( ret == OV_HOLE )
+					continue;
+
+				break;
 			}
+
+			stream->pos = ret;
 		}
 
 		// check remaining size

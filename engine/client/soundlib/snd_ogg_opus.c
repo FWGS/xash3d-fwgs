@@ -153,6 +153,7 @@ qboolean Sound_LoadOggOpus( const char *name, const byte *buffer, fs_offset_t fi
 	if( opusHead->channel_count < 1 || opusHead->channel_count > 2 )
 	{
 		Con_DPrintf( S_ERROR "%s: failed to load (%s): unsuppored channels count\n", __func__, file.name );
+		op_free( of );
 		return false;
 	}
 
@@ -162,25 +163,43 @@ qboolean Sound_LoadOggOpus( const char *name, const byte *buffer, fs_offset_t fi
 	sound.rate = 48000;
 	sound.width = 2; // always 16-bit PCM
 	sound.type = WF_PCMDATA;
-	sound.samples = op_pcm_total( of, -1 );
-	sound.size = sound.samples * sound.width * sound.channels;
+
+	int64_t total = op_pcm_total( of, -1 );
+
+	if( total <= 0 || total > INT_MAX / ( sound.width * sound.channels ))
+	{
+		Con_DPrintf( S_ERROR "%s: failed to load (%s): invalid samples count\n", __func__, file.name );
+		op_free( of );
+		return false;
+	}
+
+	sound.samples = total;
+	sound.size = (size_t)total * sound.width * sound.channels;
 	sound.wav = (byte *)Mem_Calloc( host.soundpool, sound.size );
 
 	// skip undesired samples before playing sound
 	if(( ret = op_pcm_seek( of, opusHead->pre_skip )) < 0 )
 	{
 		Con_DPrintf( S_ERROR "%s: failed to pre-skip (%s): %s\n", __func__, file.name, Opus_GetErrorDesc( ret ));
+		op_free( of );
 		return false;
 	}
 
 	SetBits( sound.flags, SOUND_RESAMPLE );
 	Sound_ScanOpusComments( of );
 
-	while(( ret = op_read( of, (opus_int16 *)( sound.wav + written ), ( sound.size - written ) / sound.width, NULL )) != 0 )
+	// chained links may have a different channel count, so written can step over the size
+	while( written < sound.size )
 	{
+		ret = op_read( of, (opus_int16 *)( sound.wav + written ), ( sound.size - written ) / sound.width, NULL );
+
+		if( ret == 0 )
+			break;
+
 		if( ret < 0 )
 		{
 			Con_DPrintf( S_ERROR "%s: failed to read (%s): %s\n", __func__, file.name, Opus_GetErrorDesc( ret ));
+			op_free( of );
 			return false;
 		}
 		written += ret * sound.width * sound.channels;
@@ -264,12 +283,23 @@ int Stream_ReadOggOpus( stream_t *stream, int needBytes, void *buffer )
 		if( !stream->buffsize )
 		{
 			int ret = op_read( ctx->of, (opus_int16 *)stream->temp, OUTBUF_SIZE / stream->width, NULL );
+
 			if( ret == 0 )
 				break; // end of file
-			else if( ret < 0 )
+
+			if( ret < 0 )
+			{
 				Con_DPrintf( S_ERROR "%s: error during read: %s\n", __func__, Opus_GetErrorDesc( ret ));
-			else
-				stream->pos = ret * stream->width * stream->channels;
+
+				// decoder is able to continue after a hole
+				if( ret == OP_HOLE )
+					continue;
+
+				break;
+			}
+
+			// chained links may have a different channel count
+			stream->pos = Q_min( ret * stream->width * stream->channels, OUTBUF_SIZE );
 		}
 
 		// check remaining size
