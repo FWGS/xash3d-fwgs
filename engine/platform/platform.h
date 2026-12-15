@@ -77,6 +77,7 @@ qboolean Platform_CheckLibraryDirectDependency( const byte *data, size_t size, c
 #if XASH_POSIX
 double Posix_GetCPUTime( void );
 void Posix_Daemonize( void );
+void Posix_IgnoreSigpipe( void );
 void Posix_SetupSigtermHandling( void );
 char *Posix_Input( void );
 void Posix_InitConsole( void );
@@ -197,6 +198,7 @@ static inline void Platform_Init( qboolean con_showalways )
 #if XASH_POSIX
 	// daemonize as early as possible, because we need to close our file descriptors
 	Posix_Daemonize( );
+	Posix_IgnoreSigpipe( );
 #endif
 
 #if XASH_SDL
