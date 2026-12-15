@@ -40,6 +40,9 @@ qboolean CL_HasResourceFile( const resource_t *pResource, const char *filepath )
 {
 	char cachepath[MAX_SYSPATH];
 
+	if( !COM_IsSafeFileToDownload( filepath ))
+		return FS_FileExists( filepath, false );
+
 	// only the download cache is ours to verify and refetch, whatever the game itself provides is none of the server's business
 	COM_DownloadCachePath( cachepath, sizeof( cachepath ), filepath, false );
 
