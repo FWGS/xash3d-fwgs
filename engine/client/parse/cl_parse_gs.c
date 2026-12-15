@@ -229,8 +229,10 @@ static void CL_DeltaEntityGS( const delta_header_t *hdr, sizebuf_t *msg, frame_t
 	ent->index = newnum; // enumerate entity index
 	if( newent )
 	{
-		if( hdr->instanced )
+		if( hdr->instanced && hdr->instanced_baseline_index < cl.instanced_baseline_count )
 			from = &cl.instanced_baseline[hdr->instanced_baseline_index];
+		else if( hdr->instanced )
+			from = &nullent;
 		else if( hdr->offset != 0 )
 		{
 			// FIXME: the usage of `offset` is incorrect here as the entities might
@@ -253,6 +255,12 @@ static void CL_DeltaEntityGS( const delta_header_t *hdr, sizebuf_t *msg, frame_t
 
 	to->entityType = hdr->custom ? ENTITY_BEAM : ENTITY_NORMAL;
 	to->number = newnum;
+
+	if( pack >= MAX_VISIBLE_PACKET )
+	{
+		Con_DPrintf( S_ERROR "%s: too many entities in packet\n", __func__ );
+		return;
+	}
 
 	if( newent )
 	{
@@ -288,6 +296,9 @@ static int CL_ParsePacketEntitiesGS( sizebuf_t *msg, qboolean delta )
 	frame_t *oldframe;
 	int numbase = 0;
 	int playerbytes = 0;
+
+	if( !clgame.entities || !cls.num_client_entities )
+		Host_Error( "%s: client entities are not initialized\n", __func__ );
 
 	// save first uncompressed packet as timestamp
 	if( cls.changelevel && !delta && cls.demorecording )

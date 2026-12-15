@@ -769,6 +769,12 @@ static void CL_DeltaEntity( sizebuf_t *msg, frame_t *frame, int newnum, entity_s
 		return;
 	}
 
+	if( pack >= MAX_VISIBLE_PACKET )
+	{
+		Con_DPrintf( S_ERROR "%s: too many entities in packet\n", __func__ );
+		return;
+	}
+
 	if( newent )
 	{
 		// interpolation must be reset
@@ -803,6 +809,9 @@ int CL_ParsePacketEntities( sizebuf_t *msg, qboolean delta, connprotocol_t proto
 	int		oldindex, newnum, oldnum;
 	int		playerbytes = 0;
 	entity_state_t	*oldent;
+
+	if( !clgame.entities || !cls.num_client_entities )
+		Host_Error( "%s: client entities are not initialized\n", __func__ );
 
 	// save first uncompressed packet as timestamp
 	if( cls.changelevel && !delta && cls.demorecording )

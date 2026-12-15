@@ -421,6 +421,9 @@ static void CL_ParseQuakeEntityData( sizebuf_t *msg, int bits )
 		CL_SignonReply( PROTO_QUAKE );
 	}
 
+	if( !clgame.entities || !cls.num_client_entities )
+		Host_Error( "%s: client entities are not initialized\n", __func__ );
+
 	// alloc next slot to store update
 	state = &cls.packet_entities[cls.next_client_entities % cls.num_client_entities];
 	cl.validsequence = cls.netchan.incoming_sequence;
@@ -529,6 +532,12 @@ static void CL_ParseQuakeEntityData( sizebuf_t *msg, int bits )
 
 	if(( newnum - 1 ) == cl.playernum )
 		VectorCopy( state->origin, frame->clientdata.origin );
+
+	if( pack >= MAX_VISIBLE_PACKET )
+	{
+		Con_DPrintf( S_ERROR "%s: too many entities in packet\n", __func__ );
+		return;
+	}
 
 	if( forcelink )
 	{
