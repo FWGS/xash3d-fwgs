@@ -807,6 +807,11 @@ qboolean NET_IsReservedAdr( netadr_t a )
 		if( !memcmp( ip6, v4mapped_prefix, sizeof( v4mapped_prefix )))
 			return NET_IsReservedIPv4( &ip6[12] );
 
+		// Loopback, ::1/128
+		static const uint8_t s_loopback[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+		if( !memcmp( ip6, s_loopback, sizeof( s_loopback )))
+			return true;
+
 		// Private addresses, fc00::/7
 		if(( ip6[0] & 0xFE ) == 0xFC )
 			return true;
