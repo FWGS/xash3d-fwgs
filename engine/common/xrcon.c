@@ -291,14 +291,14 @@ static void XRcon_ProcessRxData( void )
 				return;
 			}
 
-			if( hdr.version != XRCON_CMND_VERSION && hdr.version != XRCON_CMND_VERSION_CS2RC )
-				Con_Printf( S_WARN "%s: unexpected version 0x%08X\n", __func__, hdr.version );
-
 			xrcon.parser.frame = hdr;
 			xrcon.parser.state = XRCON_PARSER_WAIT_PAYLOAD;
 
 			memmove( xrcon.rx_buffer, xrcon.rx_buffer + XRCON_HEADER_SIZE, xrcon.rx_pos - XRCON_HEADER_SIZE );
 			xrcon.rx_pos -= XRCON_HEADER_SIZE;
+
+			if( hdr.version != XRCON_CMND_VERSION && hdr.version != XRCON_CMND_VERSION_CS2RC )
+				Con_Printf( S_WARN "%s: unexpected version 0x%08X\n", __func__, hdr.version );
 		}
 		else if( xrcon.parser.state == XRCON_PARSER_WAIT_PAYLOAD )
 		{
@@ -306,22 +306,20 @@ static void XRcon_ProcessRxData( void )
 			if( xrcon.rx_pos < payload_length )
 				return;
 
-			if( xrcon.parser.frame.type == XRCON_TYPE_CMND )
-			{
-				char cmd[XRCON_MAX_FRAME_SIZE];
-				size_t cmd_len = Q_min( payload_length, sizeof( cmd ) - 1 );
-				memcpy( cmd, xrcon.rx_buffer, cmd_len );
-				cmd[cmd_len] = '\0';
-				XRcon_HandleCMND( cmd );
-			}
-			else
-			{
-				Con_Printf( S_WARN "%s: unknown message type 0x%08x\n", __func__, xrcon.parser.frame.type );
-			}
+			const uint32_t type = xrcon.parser.frame.type;
+			char cmd[XRCON_MAX_FRAME_SIZE];
+			size_t cmd_len = Q_min( payload_length, sizeof( cmd ) - 1 );
+
+			memcpy( cmd, xrcon.rx_buffer, cmd_len );
+			cmd[cmd_len] = '\0';
 
 			xrcon.parser.state = XRCON_PARSER_WAIT_HEADER;
 			memmove( xrcon.rx_buffer, xrcon.rx_buffer + payload_length, xrcon.rx_pos - payload_length );
 			xrcon.rx_pos -= payload_length;
+
+			if( type == XRCON_TYPE_CMND )
+				XRcon_HandleCMND( cmd );
+			else Con_Printf( S_WARN "%s: unknown message type 0x%08x\n", __func__, type );
 		}
 	}
 }
