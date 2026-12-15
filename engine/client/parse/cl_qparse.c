@@ -161,7 +161,7 @@ static void CL_ParseQuakeSound( sizebuf_t *msg )
 	channel &= 7;
 
 	// see precached sound
-	sound_t handle = cl.sound_index[sound];
+	sound_t handle = CL_SoundHandle( sound );
 
 	if( !cl.audio_prepped )
 		return; // too early
@@ -584,7 +584,7 @@ static void CL_ParseQuakeStaticSound( sizebuf_t *msg )
 	float vol = (float)MSG_ReadByte( msg ) / 255.0f;
 	float attn = (float)MSG_ReadByte( msg ) / 64.0f;
 
-	S_StartSound( org, 0, CHAN_STATIC, cl.sound_index[sound_num], vol, attn, PITCH_NORM, 0 );
+	S_StartSound( org, 0, CHAN_STATIC, CL_SoundHandle( sound_num ), vol, attn, PITCH_NORM, 0 );
 }
 
 /*

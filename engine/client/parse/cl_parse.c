@@ -97,7 +97,7 @@ static void CL_ParseSoundPacket( sizebuf_t *msg, qboolean restore )
 
 		handle = S_RegisterSound( sentenceName );
 	}
-	else handle = cl.sound_index[sound];	// see precached sound
+	else handle = CL_SoundHandle( sound );	// see precached sound
 
 	uint wordIndex = 0;
 	double samplePos = 0, forcedEnd = 0;

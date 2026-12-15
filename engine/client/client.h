@@ -936,6 +936,11 @@ static inline model_t *CL_ModelHandle( int modelindex )
 	return likely( modelindex >= 0 && modelindex < MAX_MODELS ) ? cl.models[modelindex] : NULL;
 }
 
+static inline int CL_SoundHandle( int soundindex )
+{
+	return likely( soundindex >= 0 && soundindex < MAX_SOUNDS ) ? cl.sound_index[soundindex] : 0;
+}
+
 static inline qboolean CL_IsThirdPerson( void )
 {
 	return clgame.dllFuncs.CL_IsThirdPerson();

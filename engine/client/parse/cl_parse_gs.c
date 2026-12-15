@@ -491,7 +491,7 @@ static void CL_ParseSoundPacketGS( sizebuf_t *msg )
 		Q_snprintf( sentenceName, sizeof( sentenceName ), "!%i", sound );
 		handle = S_RegisterSound( sentenceName );
 	}
-	else handle = cl.sound_index[sound];	// see precached sound
+	else handle = CL_SoundHandle( sound );	// see precached sound
 
 	if( !cl.audio_prepped )
 		return; // too early
@@ -526,7 +526,7 @@ static void CL_ParseSpawnStaticSound( sizebuf_t *msg )
 		Q_snprintf( sentenceName, sizeof( sentenceName ), "!%i", sound );
 		handle = S_RegisterSound( sentenceName );
 	}
-	else handle = cl.sound_index[sound];	// see precached sound
+	else handle = CL_SoundHandle( sound );	// see precached sound
 
 	S_AmbientSound( pos, entnum, handle, volume, attn, pitch, flags );
 }
