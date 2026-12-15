@@ -747,16 +747,17 @@ static dll_info_t libswscale_info =
 
 static qboolean AVI_LoadFFmpeg( void )
 {
+	// keep in dependency order, bundled libraries can't find each other on their own
 	if( !Sys_LoadLibrary( &libavutil_info ))
 		return false;
 
-	if( !Sys_LoadLibrary( &libavformat_info ))
+	if( !Sys_LoadLibrary( &libswresample_info ))
 		return false;
 
 	if( !Sys_LoadLibrary( &libavcodec_info ))
 		return false;
 
-	if( !Sys_LoadLibrary( &libswresample_info ))
+	if( !Sys_LoadLibrary( &libavformat_info ))
 		return false;
 
 	if( !Sys_LoadLibrary( &libswscale_info ))
