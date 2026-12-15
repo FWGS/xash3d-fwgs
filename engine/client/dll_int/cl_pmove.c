@@ -262,7 +262,7 @@ void GAME_EXPORT CL_SetUpPlayerPrediction( int dopred, int bIncludeLocalClient )
 		player->active = true;
 		player->movetype = state->movetype;
 		player->solid = state->solid;
-		player->usehull = state->usehull;
+		player->usehull = bound( 0, state->usehull, MAX_MAP_HULLS - 1 );
 
 		if( FBitSet( state->effects, EF_NODRAW ) && !bIncludeLocalClient && ( cl.playernum == i ))
 			continue;
@@ -804,7 +804,7 @@ static void CL_SetupPMove( playermove_t *pmove, const local_state_t *from, const
 	VectorClear( pmove->movedir );
 	pmove->flDuckTime = (float)cd->flDuckTime;
 	pmove->bInDuck = cd->bInDuck;
-	pmove->usehull = ps->usehull;
+	pmove->usehull = bound( 0, ps->usehull, MAX_MAP_HULLS - 1 );
 	pmove->flTimeStepSound = cd->flTimeStepSound;
 	pmove->iStepLeft = ps->iStepLeft;
 	pmove->flFallVelocity = ps->flFallVelocity;
