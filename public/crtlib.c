@@ -275,8 +275,11 @@ const byte *Q_memmem( const byte *haystack, size_t haystacklen, const byte *need
 {
 	const byte *i;
 
+	if( !needlelen )
+		return haystack;
+
 	// quickly find first matching symbol
-	while( haystacklen && ( i = memchr( haystack, needle[0], haystacklen )))
+	while( haystacklen >= needlelen && ( i = memchr( haystack, needle[0], haystacklen - needlelen + 1 )))
 	{
 		if( !memcmp( i, needle, needlelen ))
 			return i;
