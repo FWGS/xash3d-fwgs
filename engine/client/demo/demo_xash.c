@@ -719,6 +719,9 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 		return false; // paused
 	}
 
+	if( cls.timedemo && host.framecount == cls.td_startframe + 1 )
+		cls.td_starttime = host.realtime;
+
 	do
 	{
 		qboolean bSkipMessage = false;
