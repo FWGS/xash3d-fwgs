@@ -2852,7 +2852,7 @@ static void CL_PlayerDecal( int playernum, int customIndex, int entityIndex, flo
 	int		textureIndex = 0;
 	customization_t	*pCust = NULL;
 
-	if( playernum < MAX_CLIENTS )
+	if( playernum >= 0 && playernum < MAX_CLIENTS )
 		pCust = cl.players[playernum].customdata.pNext;
 
 	if( pCust != NULL && pCust->pBuffer != NULL && pCust->pInfo != NULL )
