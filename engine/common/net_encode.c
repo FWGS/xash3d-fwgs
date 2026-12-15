@@ -1987,7 +1987,9 @@ qboolean MSG_ReadDeltaEntity( sizebuf_t *msg, const entity_state_t *from, entity
 		else if( baseline_offset > 0 )
 		{
 			int backup = cls.next_client_entities - baseline_offset;
-			from = &cls.packet_entities[backup % cls.num_client_entities];
+
+			if( backup >= 0 && cls.num_client_entities > 0 )
+				from = &cls.packet_entities[backup % cls.num_client_entities];
 		}
 		else
 		{
