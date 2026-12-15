@@ -1242,6 +1242,12 @@ qboolean Netchan_CopyFileFragments( netchan_t *chan, sizebuf_t *msg )
 		Netchan_FlushIncoming( chan, FRAG_FILE_STREAM );
 		return false;
 	}
+	else if( filename[0] != '!' && ( chan->sock != NS_CLIENT || !CL_IsFileRequested( filename )))
+	{
+		Con_Printf( S_ERROR "file fragment received for unrequested file %s, ignoring\n", filename );
+		Netchan_FlushIncoming( chan, FRAG_FILE_STREAM );
+		return false;
+	}
 
 	Q_strncpy( chan->incomingfilename, filename, sizeof( chan->incomingfilename ));
 
