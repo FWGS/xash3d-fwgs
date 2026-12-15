@@ -1150,7 +1150,7 @@ qboolean Netchan_CopyNormalFragments( netchan_t *chan, sizebuf_t *msg, size_t *l
 	{
 #if !XASH_DEDICATED
 		byte buf[0x10000];
-		uint uDecompressedLen = sizeof( buf );
+		uint uDecompressedLen = Q_min( sizeof( buf ), MSG_GetMaxBytes( msg ));
 		int bz2_err = BZ2_bzBuffToBuffDecompress( buf, &uDecompressedLen, MSG_GetData( msg ) + 4, size - 4, 1, 0 );
 
 		if( bz2_err != BZ_OK )
