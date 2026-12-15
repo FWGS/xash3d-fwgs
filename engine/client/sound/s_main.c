@@ -84,6 +84,9 @@ static int S_AdjustLoopedSamplePosition( const wavdata_t *source, int current_sa
 
 int S_RetrieveAudioSamples( const wavdata_t *source, const void **output_buffer, int start_position, int num_samples, qboolean enable_looping )
 {
+	if( start_position < 0 )
+		return 0;
+
 	// handle looping
 	start_position = S_AdjustLoopedSamplePosition( source, start_position, enable_looping );
 
@@ -857,8 +860,11 @@ void S_RestoreSound( const vec3_t pos, int ent, int chan, sound_t handle, float 
 	// so we should keep all sounds an actual and waiting for player spawn.
 
 	// apply the sample offests
-	target_chan->sample = sample;
-	target_chan->forced_end = end;
+	if( sample >= 0.0 && sample < INT_MAX )
+		target_chan->sample = sample;
+
+	if( end >= 0.0 && end < INT_MAX )
+		target_chan->forced_end = end;
 
 	S_NotifyChannelUpdate( target_chan - snd.channels, target_chan, handle );
 
