@@ -3335,6 +3335,70 @@ static void CL_RegisterCustomization( resource_t *resource )
 
 /*
 ====================
+CL_FindNeededResource
+
+====================
+*/
+static resource_t *CL_FindNeededResource( const char *filename )
+{
+	int		sound_len = sizeof( DEFAULT_SOUNDPATH ) - 1;
+	byte		rgucMD5_hash[16];
+
+	for( resource_t *p = cl.resourcesneeded.pNext; p != &cl.resourcesneeded; p = p->pNext )
+	{
+		if( !Q_strnicmp( filename, "!MD5", 4 ))
+		{
+			COM_HexConvert( filename + 4, 32, rgucMD5_hash );
+
+			if( !memcmp( p->rgucMD5_hash, rgucMD5_hash, 16 ))
+				return p;
+		}
+		else if( p->type == t_sound )
+		{
+			const char *pfilename = filename;
+
+			if( !Q_strnicmp( filename, DEFAULT_SOUNDPATH, sound_len ))
+				pfilename += sound_len;
+
+			if( !Q_stricmp( p->szFileName, pfilename ))
+				return p;
+		}
+		else
+		{
+			if( !Q_stricmp( p->szFileName, filename ))
+				return p;
+		}
+	}
+
+	return NULL;
+}
+
+/*
+====================
+CL_IsFileRequested
+
+====================
+*/
+qboolean CL_IsFileRequested( const char *filename )
+{
+	if( CL_FindNeededResource( filename ))
+		return true;
+
+	// the server sends studio model textures along with the model itself
+	for( resource_t *p = cl.resourcesneeded.pNext; p != &cl.resourcesneeded; p = p->pNext )
+	{
+		if( p->type != t_model || Q_stricmp( COM_FileExtension( p->szFileName ), "mdl" ))
+			continue;
+
+		if( !Q_stricmp( Mod_StudioTexName( p->szFileName ), filename ))
+			return true;
+	}
+
+	return false;
+}
+
+/*
+====================
 CL_ProcessFile
 
 A file has been received via the fragmentation/reassembly layer, put it in the right spot and
@@ -3343,8 +3407,6 @@ A file has been received via the fragmentation/reassembly layer, put it in the r
 */
 void CL_ProcessFile( qboolean successfully_received, const char *filename )
 {
-	int		sound_len = sizeof( DEFAULT_SOUNDPATH ) - 1;
-	byte		rgucMD5_hash[16];
 	resource_t	*p;
 
 	if( !COM_StringEmptyOrNULL( filename ) && successfully_received )
@@ -3357,33 +3419,9 @@ void CL_ProcessFile( qboolean successfully_received, const char *filename )
 		Con_Printf( S_ERROR "server failed to transmit file '%s'\n", CL_CleanFileName( filename ));
 	}
 
-	for( p = cl.resourcesneeded.pNext; p != &cl.resourcesneeded; p = p->pNext )
-	{
-		if( !Q_strnicmp( filename, "!MD5", 4 ))
-		{
-			COM_HexConvert( filename + 4, 32, rgucMD5_hash );
+	p = CL_FindNeededResource( filename );
 
-			if( !memcmp( p->rgucMD5_hash, rgucMD5_hash, 16 ))
-				break;
-		}
-		else if( p->type == t_sound )
-		{
-			const char *pfilename = filename;
-
-			if( !Q_strnicmp( filename, DEFAULT_SOUNDPATH, sound_len ))
-				pfilename += sound_len;
-
-			if( !Q_stricmp( p->szFileName, pfilename ))
-				break;
-		}
-		else
-		{
-			if( !Q_stricmp( p->szFileName, filename ))
-					break;
-		}
-	}
-
-	if( p != &cl.resourcesneeded )
+	if( p != NULL )
 	{
 		if( successfully_received )
 			ClearBits( p->ucFlags, RES_WASMISSING );
