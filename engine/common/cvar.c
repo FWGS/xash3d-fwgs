@@ -1026,6 +1026,25 @@ qboolean Cvar_CommandWithPrivilegeCheck( convar_t *v, qboolean isPrivileged )
 
 /*
 ============
+Cvar_WriteVariable
+
+Command buffer and tokenizer disagree on escapes, so a value that
+has quotes or line breaks can't be read back as a single argument
+============
+*/
+void Cvar_WriteVariable( file_t *f, const char *name, const char *value )
+{
+	if( Q_strpbrk( value, "\"\r\n" ))
+	{
+		Con_Printf( S_WARN "%s: not saving %s, value can't be quoted\n", __func__, name );
+		return;
+	}
+
+	FS_Printf( f, "%s \"%s\"\n", name, value );
+}
+
+/*
+============
 Cvar_WriteVariables
 
 Writes lines containing "variable value" for all variables
@@ -1037,7 +1056,7 @@ void Cvar_WriteVariables( file_t *f, int group )
 	for( convar_t *var = cvar_vars; var; var = var->next )
 	{
 		if( FBitSet( var->flags, group ))
-			FS_Printf( f, "%s \"%s\"\n", var->name, var->string );
+			Cvar_WriteVariable( f, var->name, var->string );
 	}
 }
 
