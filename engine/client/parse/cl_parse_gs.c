@@ -415,7 +415,7 @@ static int CL_ParsePacketEntitiesGS( sizebuf_t *msg, qboolean delta )
 	if( cls.signon == ( SIGNONS - 1 ))
 	{
 		cls.signon = SIGNONS;
-		CL_SignonReply( PROTO_GOLDSRC );
+		CL_SignonReply( cls.net_protocol );
 	}
 
 	return playerbytes;
@@ -558,6 +558,7 @@ dispatch messages
 */
 void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 {
+	const connprotocol_t proto = cls.net_protocol;
 	size_t		bufStart, playerbytes;
 	int		cmd, param1;
 	const char	*s;
@@ -583,10 +584,10 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 		// record command for debugging spew on parse problem
 		CL_Parse_RecordCommand( cmd, bufStart );
 
-		if( CL_ParseCommonMessage( msg, PROTO_GOLDSRC, cmd, bufStart ))
+		if( CL_ParseCommonMessage( msg, proto, cmd, bufStart ))
 			continue;
 
-		if( CL_ParseCommonHLMessage( msg, PROTO_GOLDSRC, cmd, bufStart ))
+		if( CL_ParseCommonHLMessage( msg, proto, cmd, bufStart ))
 			continue;
 
 		// other commands
@@ -601,14 +602,14 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 			break;
 		case svc_event:
 			MSG_StartBitWriting( msg );
-			CL_ParseEvent( msg, PROTO_GOLDSRC );
+			CL_ParseEvent( msg, proto );
 			MSG_EndBitWriting( msg );
 			cl.frames[cl.parsecountmod].graphdata.event += MSG_GetNumBytesRead( msg ) - bufStart;
 			break;
 		case svc_goldsrc_version:
 			param1 = MSG_ReadLong( msg );
-			if( param1 != PROTOCOL_GOLDSRC_VERSION )
-				Host_Error( "Server use invalid protocol (%i should be %i)\n", param1, PROTOCOL_GOLDSRC_VERSION );
+			if( param1 != CL_GetProtocolVersion( proto ))
+				Host_Error( "Server use invalid protocol (%i should be %i)\n", param1, CL_GetProtocolVersion( proto ));
 			break;
 		case svc_sound:
 			CL_ParseSoundPacketGS( msg );
@@ -619,7 +620,7 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 			break;
 		case svc_clientdata:
 			MSG_StartBitWriting( msg );
-			CL_ParseClientData( msg, PROTO_GOLDSRC );
+			CL_ParseClientData( msg, proto );
 			MSG_EndBitWriting( msg );
 			cl.frames[cl.parsecountmod].graphdata.client += MSG_GetNumBytesRead( msg ) - bufStart;
 			break;
@@ -639,13 +640,13 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 			break;
 		case svc_event_reliable:
 			MSG_StartBitWriting( msg );
-			CL_ParseReliableEvent( msg, PROTO_GOLDSRC );
+			CL_ParseReliableEvent( msg, proto );
 			MSG_EndBitWriting( msg );
 			cl.frames[cl.parsecountmod].graphdata.event += MSG_GetNumBytesRead( msg ) - bufStart;
 			break;
 		case svc_spawnbaseline:
 			MSG_StartBitWriting( msg );
-			CL_ParseBaseline( msg, PROTO_GOLDSRC );
+			CL_ParseBaseline( msg, proto );
 			MSG_EndBitWriting( msg );
 			break;
 		case svc_setpause:
@@ -675,7 +676,7 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 			break;
 		case svc_resourcelist:
 			MSG_StartBitWriting( msg );
-			CL_ParseResourceList( msg, PROTO_GOLDSRC );
+			CL_ParseResourceList( msg, proto );
 			MSG_EndBitWriting( msg );
 			break;
 		case svc_deltamovevars:
@@ -691,7 +692,7 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 			MSG_ReadFloat( msg );
 			break;
 		default:
-			CL_ParseUserMessage( msg, cmd, PROTO_GOLDSRC );
+			CL_ParseUserMessage( msg, cmd, proto );
 			cl.frames[cl.parsecountmod].graphdata.usr += MSG_GetNumBytesRead( msg ) - bufStart;
 			break;
 		}

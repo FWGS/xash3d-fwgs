@@ -367,7 +367,7 @@ void CL_ParseReliableEvent( sizebuf_t *msg, connprotocol_t proto )
 	event_index = MSG_ReadUBitLong( msg, MAX_EVENT_BITS );
 
 	// reliable events not use delta-compression just null-compression
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		Delta_ReadGSFields( msg, DT_EVENT_T, &nullargs, &args, 0.0f );
 		if( MSG_ReadOneBit( msg ))
@@ -404,7 +404,7 @@ void CL_ParseEvent( sizebuf_t *msg, connprotocol_t proto )
 	int		entity_bits;
 	int		num_events = MSG_ReadUBitLong( msg, 5 );
 
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 		entity_bits = MAX_GOLDSRC_ENTITY_BITS;
 	else
 		entity_bits = MAX_ENTITY_BITS;
@@ -422,7 +422,7 @@ void CL_ParseEvent( sizebuf_t *msg, connprotocol_t proto )
 
 			if( MSG_ReadOneBit( msg ))
 			{
-				if( proto == PROTO_GOLDSRC )
+				if( COM_IsGoldSrcProtocol( proto ))
 					Delta_ReadGSFields( msg, DT_EVENT_T, &nullargs, &args, 0.0f );
 				else MSG_ReadDeltaEvent( msg, &nullargs, &args );
 			}
