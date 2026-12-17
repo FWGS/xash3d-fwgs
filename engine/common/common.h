@@ -734,8 +734,20 @@ typedef enum connprotocol_e
 	PROTO_CURRENT = 0, // Xash3D 49
 	// RIP Xash3D 48
 	PROTO_QUAKE = 2, // Quake 15
-	PROTO_GOLDSRC, // GoldSrc 48
+	PROTO_GOLDSRC_STEAM, // GoldSrc 48
+	PROTO_GOLDSRC_WON46, // GoldSrc 46
+	PROTO_GOLDSRC_WON45, // GoldSrc 45
 } connprotocol_t;
+
+static inline qboolean COM_IsGoldSrcProtocol( connprotocol_t proto )
+{
+	return proto == PROTO_GOLDSRC_STEAM || proto == PROTO_GOLDSRC_WON46 || proto == PROTO_GOLDSRC_WON45;
+}
+
+static inline qboolean COM_IsGoldSrcWONProtocol( connprotocol_t proto )
+{
+	return proto == PROTO_GOLDSRC_WON46 || proto == PROTO_GOLDSRC_WON45;
+}
 
 // shared calls
 struct physent_s;

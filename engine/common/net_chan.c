@@ -826,7 +826,7 @@ void Netchan_CreateFileFragmentsFromBuffer( netchan_t *chan, const char *filenam
 
 	int chunksize = chan->pfnBlockSize( chan->client, FRAGSIZE_FRAG );
 
-	if( chan->gs_netchan )
+	if( chan->gs_netchan && chan->use_bz2 )
 	{
 #if !XASH_DEDICATED
 		uint uCompressedSize = size + 600;
@@ -843,7 +843,7 @@ void Netchan_CreateFileFragmentsFromBuffer( netchan_t *chan, const char *filenam
 		Host_Error( "%s: BZ2 compression is not supported for server\n", __func__ );
 #endif
 	}
-	else
+	else if( !chan->gs_netchan )
 	{
 		uint uCompressedSize = 0;
 		byte *pbOut = LZSS_Compress( pbuf, size, &uCompressedSize );
@@ -878,7 +878,7 @@ void Netchan_CreateFileFragmentsFromBuffer( netchan_t *chan, const char *filenam
 			MSG_WriteString( &buf->frag_message, filename );
 
 			// write compressor name and uncompressed size
-			if( chan->gs_netchan )
+			if( chan->gs_netchan && chan->use_bz2 )
 			{
 				MSG_WriteString( &buf->frag_message, compressor );
 				MSG_WriteLong( &buf->frag_message, originalSize );
@@ -954,11 +954,18 @@ int Netchan_CreateFileFragments( netchan_t *chan, const char *filename )
 	fs_offset_t originalSize = filesize;
 	int chunksize = chan->pfnBlockSize( chan->client, FRAGSIZE_FRAG );
 
-	Q_snprintf( compressedfilename, sizeof( compressedfilename ), "%s.ztmp", filename );
-	int compressedFileTime = FS_FileTime( compressedfilename, false );
-	int fileTime = FS_FileTime( filename, false );
+	qboolean try_compress = !chan->gs_netchan || chan->use_bz2;
+	int compressedFileTime = -1;
+	int fileTime = 0;
 
-	if( compressedFileTime >= fileTime )
+	if( try_compress )
+	{
+		Q_snprintf( compressedfilename, sizeof( compressedfilename ), "%s.ztmp", filename );
+		compressedFileTime = FS_FileTime( compressedfilename, false );
+		fileTime = FS_FileTime( filename, false );
+	}
+
+	if( try_compress && compressedFileTime >= fileTime )
 	{
 		// if compressed file already created and newer than source
 		fs_offset_t compressedSize = FS_FileSize( compressedfilename, false );
@@ -968,7 +975,7 @@ int Netchan_CreateFileFragments( netchan_t *chan, const char *filename )
 			filesize = compressedSize;
 		}
 	}
-	else
+	else if( try_compress )
 	{
 		uncompressed = FS_LoadFile( filename, &filesize, false );
 		if( chan->gs_netchan )
@@ -1005,9 +1012,9 @@ int Netchan_CreateFileFragments( netchan_t *chan, const char *filename )
 		Mem_Free( uncompressed );
 	}
 
-	// filename string + null terminator; for gs_netchan also compressor string + null + uint32 original size
+	// filename string + null terminator, for gs_netchan with bz2 also compressor string + null + uint32 original size
 	int header_size = Q_strlen( filename ) + 1;
-	if( chan->gs_netchan )
+	if( chan->gs_netchan && chan->use_bz2 )
 		header_size += Q_strlen( compressor ) + 1 + 4;
 
 	if( unlikely( chunksize < 0 || chunksize < header_size + 1 ))
@@ -1039,7 +1046,7 @@ int Netchan_CreateFileFragments( netchan_t *chan, const char *filename )
 			MSG_WriteString( &buf->frag_message, filename );
 
 			// write compressor name and uncompressed size
-			if( chan->gs_netchan )
+			if( chan->gs_netchan && chan->use_bz2 )
 			{
 				MSG_WriteString( &buf->frag_message, compressor );
 				MSG_WriteLong( &buf->frag_message, (uint)originalSize );
@@ -1217,7 +1224,7 @@ qboolean Netchan_CopyFileFragments( netchan_t *chan, sizebuf_t *msg )
 
 	Q_strncpy( filename, MSG_ReadString( msg ), sizeof( filename ));
 	compressor[0] = 0;
-	if( chan->gs_netchan )
+	if( chan->gs_netchan && chan->use_bz2 )
 	{
 		Q_strncpy( compressor, MSG_ReadString( msg ), sizeof( compressor ));
 		uncompressedSize = MSG_ReadLong( msg );
