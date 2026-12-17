@@ -6,7 +6,7 @@
 git submodule update --init --checkout 3rdparty/maintui || die
 
 curl -L "http://libsdl.org/release/SDL2-devel-$SDL_VERSION-VC.zip" -o SDL2.zip
-unzip -q SDL2.zip
+7z x SDL2.zip
 mv "SDL2-$SDL_VERSION" SDL2_VC
 
 if [ "$GH_CPU_ARCH" = "i386" ]; then
@@ -14,7 +14,7 @@ if [ "$GH_CPU_ARCH" = "i386" ]; then
 
 	# YY-Thunks obj for Windows XP support
 	curl -L "https://github.com/Chuyu-Team/YY-Thunks/releases/download/$YY_THUNKS_VERSION/YY-Thunks-Objs.zip" -o yy-thunks.zip
-	unzip -q -j -o yy-thunks.zip 'objs/x86/YY_Thunks_for_WinXP.obj' -d 3rdparty/yy-thunks
+	7z e yy-thunks.zip "objs/x86/YY_Thunks_for_WinXP.obj" -o"3rdparty/yy-thunks" -y
 	rm yy-thunks.zip
 fi
 
@@ -27,6 +27,6 @@ mv mingw64 pkgconf
 FFMPEG_ARCHIVE=$(get_ffmpeg_archive)
 curl -L "https://github.com/FWGS/FFmpeg-Builds/releases/download/latest/$FFMPEG_ARCHIVE.zip" -o ffmpeg.zip
 if [ -f ffmpeg.zip ]; then
-	unzip -x ffmpeg.zip
+	7z x ffmpeg.zip
 	mv "$FFMPEG_ARCHIVE" ffmpeg
 fi
