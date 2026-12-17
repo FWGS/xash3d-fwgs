@@ -153,6 +153,9 @@ qboolean Image_LoadFNT( const char *name, const byte *buffer, fs_offset_t filesi
 	if( !Image_LumpValidSize( name ))
 		return false;
 
+	if( filesize < sizeof( font ) - 4 + image.width * image.height + sizeof( short ) + 768 )
+		return false;
+
 	const byte *fin = buffer + sizeof( font ) - 4;
 	const byte *pal = fin + (image.width * image.height);
 	int numcolors = pal[0] | (pal[1] << 8);
@@ -371,9 +374,17 @@ qboolean Image_LoadLMP( const char *name, const byte *buffer, fs_offset_t filesi
 			}
 		}
 		pal = fin + pixels;
-		numcolors = pal[0] | (pal[1] << 8);
-		if( numcolors != 256 ) pal = NULL; // corrupted lump ?
-		else pal += sizeof( short );
+
+		if( filesize < sizeof( lmp ) + pixels + sizeof( short ) + 768 )
+		{
+			pal = NULL; // corrupted lump ?
+		}
+		else
+		{
+			numcolors = pal[0] | (pal[1] << 8);
+			if( numcolors != 256 ) pal = NULL; // corrupted lump ?
+			else pal += sizeof( short );
+		}
 	}
 	else if( image.hint != IL_HINT_HL )
 	{
@@ -444,6 +455,9 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 
 	if( image.hint != IL_HINT_Q1 && filesize >= (int)sizeof(mip) + ((pixels * 85)>>6) + sizeof(short) + 768)
 	{
+		if( mip.offsets[0] > filesize - ((( pixels * 85 ) >> 6 ) + sizeof( short ) + 768 ))
+			return false;
+
 		// half-life 1.0.0.1 mip version with palette
 		fin = (byte *)buffer + mip.offsets[0];
 		pal = (byte *)buffer + mip.offsets[0] + (((image.width * image.height) * 85)>>6);
@@ -531,6 +545,9 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 	}
 	else if( image.hint != IL_HINT_HL && filesize >= (int)sizeof(mip) + ((pixels * 85)>>6))
 	{
+		if( mip.offsets[0] > filesize - (( pixels * 85 ) >> 6 ))
+			return false;
+
 		// quake1 1.01 mip version without palette
 		fin = (byte *)buffer + mip.offsets[0];
 		pal = NULL; // clear palette
