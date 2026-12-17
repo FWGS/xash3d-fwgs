@@ -1628,13 +1628,20 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
 
 }
 
-void Touch_Draw( void )
+void Touch_Draw( qboolean in_menu )
 {
 	if( !touch.initialized || ( !touch_enable.value && !touch.clientonly ))
 		return;
 
-	if( cls.key_dest != key_game && !touch_in_menu.value )
+	if( in_menu )
+	{
+		if( cls.key_dest == key_game || !touch_in_menu.value )
+			return;
+	}
+	else if( cls.key_dest != key_game )
+	{
 		return;
+	}
 
 	if( cls.state == ca_cinematic )
 		return;

@@ -69,7 +69,7 @@ typedef enum
 } touchEventType;
 
 #if XASH_NO_TOUCH
-static inline void Touch_Draw( void ) { }
+static inline void Touch_Draw( qboolean in_menu ) { }
 static inline void Touch_SetClientOnly( byte state ) { }
 static inline void Touch_RemoveButton( const char *name, qboolean privileged ) { }
 static inline void Touch_HideButtons( const char *name, unsigned char hide, qboolean privileged ) { }
@@ -85,7 +85,7 @@ static inline void Touch_KeyEvent( int key, int down ) { }
 static inline qboolean Touch_WantVisibleCursor( void ) { return false; }
 static inline void Touch_NotifyResize( void ) { }
 #else
-void Touch_Draw( void );
+void Touch_Draw( qboolean in_menu );
 void Touch_SetClientOnly( byte state );
 void Touch_RemoveButton( const char *name, qboolean privileged );
 void Touch_HideButtons( const char *name, unsigned char hide, qboolean privileged );
