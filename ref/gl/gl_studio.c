@@ -1487,12 +1487,26 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
 	if( ptexturehdr == NULL )
 		return;
 
+	int numtextures = ptexturehdr->numtextures;
+
 	// NOTE: user may ignore to call StudioRemapColors and remap_info will be unavailable
-	if( m_fDoRemap ) ptexture = gEngfuncs.CL_GetRemapInfoForEntity( RI.currententity )->ptexture;
+	if( m_fDoRemap )
+	{
+		const remap_info_t *info = gEngfuncs.CL_GetRemapInfoForEntity( RI.currententity );
+
+		if( info->ptexture )
+		{
+			ptexture = info->ptexture;
+			numtextures = info->numtextures;
+		}
+	}
+
 	if( !ptexture ) ptexture = (mstudiotexture_t *)((byte *)ptexturehdr + ptexturehdr->textureindex); // fallback
 
 	if( r_lightmap->value && !r_fullbright->value )
 		GL_Bind( XASH_TEXTURE0, tr.whiteTexture );
+	else if( index < 0 || index >= numtextures )
+		GL_Bind( XASH_TEXTURE0, tr.defaultTexture );
 	else GL_Bind( XASH_TEXTURE0, ptexture[index].index );
 }
 
