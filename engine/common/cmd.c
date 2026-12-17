@@ -1281,11 +1281,8 @@ static void Cmd_UnprivilegedExec_f( void )
 	Q_strncpy( cfgpath, Cmd_Argv( 1 ), sizeof( cfgpath ));
 	COM_DefaultExtension( cfgpath, ".cfg", sizeof( cfgpath ));
 
-	if( SV_GetMaxClients() == 1 )
-		allow = true;
-
 #if !XASH_DEDICATED
-	if( !allow && !Q_stricmp( GI->gamefolder, "tfc" ))
+	if( !Q_stricmp( GI->gamefolder, "tfc" ))
 	{
 		const char *const unprivileged_whitelist[] =
 		{
