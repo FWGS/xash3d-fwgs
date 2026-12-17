@@ -60,6 +60,9 @@ le_struct_begin( dds_dxt10_swap )
 	le_struct_field( dds_header_dxt10_t, miscFlags2 )
 le_struct_end();
 
+// IMAGE_MAXWIDTH has 14 mip levels, anything past that is a 1x1 image
+#define DDS_MAX_MIPS 16
+
 static qboolean Image_CheckDXT3Alpha( dds_t *hdr, byte *fin )
 {
 	for( int y = 0; y < hdr->dwHeight; y += 4 )
@@ -252,8 +255,10 @@ static size_t Image_DXTCalcMipmapSize( dds_t *hdr )
 {
 	size_t	buffsize = 0;
 
+	int mips = bound( 1, hdr->dwMipMapCount, DDS_MAX_MIPS );
+
 	// now correct buffer size
-	for( int i = 0; i < Q_max( 1, ( hdr->dwMipMapCount )); i++ )
+	for( int i = 0; i < mips; i++ )
 	{
 		int width = Q_max( 1, ( hdr->dwWidth >> i ));
 		int height = Q_max( 1, ( hdr->dwHeight >> i ));
@@ -280,8 +285,10 @@ static uint Image_DXTCalcSize( const char *name, dds_t *hdr, size_t filesize )
 	}
 	else if( hdr->dwFlags & ( DDS_LINEARSIZE|DDS_PITCH ))
 	{
+		size_t minsize = Image_ComputeSize( image.type, hdr->dwWidth, hdr->dwHeight, image.depth );
+
 		// just in case (no need, really)
-		buffsize = hdr->dwLinearSize;
+		buffsize = Q_max( hdr->dwLinearSize, minsize );
 	}
 	else
 	{
@@ -342,17 +349,32 @@ qboolean Image_LoadDDS( const char *name, const byte *buffer, fs_offset_t filesi
 	int headersOffset = sizeof( header );
 	if( header.dsPixelFormat.dwFourCC == TYPE_DX10 )
 	{
+		if( filesize < sizeof( header ) + sizeof( header2 ))
+			return false;
+
 		memcpy( &header2, buffer + sizeof( header ), sizeof( header2 ));
 		le_struct_swap( dds_dxt10_swap, &header2 );
 		headersOffset += sizeof( header2 );
 	}
 
+	uint depth = FBitSet( header.dwFlags, DDS_DEPTH ) ? header.dwDepth : 1;
+
+	// image state keeps dimensions in 16 bits, and volume shouldn't overflow size calculations
+	if( header.dwWidth > IMAGE_MAXWIDTH || header.dwHeight > IMAGE_MAXHEIGHT || depth > IMAGE_MAXWIDTH || (uint64_t)header.dwWidth * header.dwHeight * depth > IMAGE_MAXWIDTH * IMAGE_MAXHEIGHT )
+	{
+		Con_DPrintf( S_ERROR "%s: (%s) dims out of range [%ux%ux%u]\n", __func__, name, header.dwWidth, header.dwHeight, depth );
+		return false;
+	}
+
+	if( FBitSet( header.dwFlags, DDS_MIPMAPCOUNT ) && header.dwMipMapCount > DDS_MAX_MIPS )
+	{
+		Con_DPrintf( S_ERROR "%s: (%s) have too many mipmaps (%u)\n", __func__, name, header.dwMipMapCount );
+		return false;
+	}
+
 	image.width = header.dwWidth;
 	image.height = header.dwHeight;
-
-	if( header.dwFlags & DDS_DEPTH )
-		image.depth = header.dwDepth;
-	else image.depth = 1;
+	image.depth = depth;
 
 	if( !Image_ValidSize( name )) return false;
 
