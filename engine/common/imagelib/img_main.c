@@ -228,6 +228,14 @@ static qboolean FS_AddSideToPack( int adjust_flags )
 {
 	qboolean	resampled = false;
 
+	// sides are packed as 32-bit images of the same size
+	if( image.type != PF_RGBA_32 && image.type != PF_BGRA_32 )
+	{
+		Mem_Free( image.rgba );
+		image.rgba = NULL;
+		return false;
+	}
+
 	// first side set average size for all cubemap sides!
 	if( !image.cubemap )
 	{
@@ -246,12 +254,20 @@ static qboolean FS_AddSideToPack( int adjust_flags )
 	// flip image if needed
 	byte *flipped = Image_FlipInternal( image.rgba, &image.width, &image.height, image.source_type, adjust_flags );
 	if( !flipped ) return false; // try to reasmple dxt?
-	if( flipped != image.rgba ) image.rgba = Image_Copy( image.size );
+	if( flipped != image.rgba )
+	{
+		Mem_Free( image.rgba );
+		image.rgba = Image_Copy( image.width * image.height * 4 );
+	}
 
 	// resampling image if needed
 	byte *out = Image_ResampleInternal((uint *)image.rgba, image.width, image.height, image.source_width, image.source_height, image.source_type, &resampled );
 	if( !out ) return false; // try to reasmple dxt?
-	if( resampled ) image.rgba = Image_Copy( image.size );
+	if( resampled )
+	{
+		Mem_Free( image.rgba );
+		image.rgba = Image_Copy( image.size );
+	}
 
 	image.cubemap = Mem_Realloc( host.imagepool, image.cubemap, image.ptr + image.size );
 	memcpy( image.cubemap + image.ptr, image.rgba, image.size ); // add new side
