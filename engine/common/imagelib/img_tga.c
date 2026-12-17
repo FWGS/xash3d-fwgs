@@ -40,6 +40,8 @@ qboolean Image_LoadTGA( const char *name, const byte *buffer, fs_offset_t filesi
 	byte	red = 0, green = 0, blue = 0, alpha = 0;
 	uint	reflectivity[3] = { 0, 0, 0 };
 	tga_t	targa_header;
+	const byte *buf_end = buffer + filesize;
+	int	pixel_bytes = 0;
 
 	if( filesize < sizeof( tga_t ))
 		return false;
@@ -58,6 +60,9 @@ qboolean Image_LoadTGA( const char *name, const byte *buffer, fs_offset_t filesi
 	targa_header.height = image.height = buf_p[0] + buf_p[1] * 256;	buf_p += 2;
 	targa_header.pixel_size = *buf_p++;
 	targa_header.attributes = *buf_p++;
+	if( buf_end - buf_p < targa_header.id_length )
+		return false;
+
 	if( targa_header.id_length != 0 ) buf_p += targa_header.id_length;	// skip TARGA image comment
 
 	// check for tga file
@@ -83,6 +88,12 @@ qboolean Image_LoadTGA( const char *name, const byte *buffer, fs_offset_t filesi
 			Con_DPrintf( S_ERROR "%s: (%s) colormap_index is not supported for type 1 and 9\n", __func__, name );
 			return false;
 		}
+		if( buf_end - buf_p < targa_header.colormap_length * (( targa_header.colormap_size + 7 ) / 8 ))
+		{
+			Con_DPrintf( S_ERROR "%s: (%s) colormap is truncated\n", __func__, name );
+			return false;
+		}
+		pixel_bytes = 1;
 		if( targa_header.colormap_size == 24 )
 		{
 			for( int i = 0; i < targa_header.colormap_length; i++ )
@@ -117,6 +128,7 @@ qboolean Image_LoadTGA( const char *name, const byte *buffer, fs_offset_t filesi
 			Con_DPrintf( S_ERROR "%s: (%s) Only 32 or 24 bit images supported for type 2 and 10\n", __func__, name );
 			return false;
 		}
+		pixel_bytes = targa_header.pixel_size / 8;
 	}
 	else if( targa_header.image_type == 3 || targa_header.image_type == 11 )
 	{
@@ -126,6 +138,7 @@ qboolean Image_LoadTGA( const char *name, const byte *buffer, fs_offset_t filesi
 			Con_DPrintf( S_ERROR "%s: (%s) Only 8 bit images supported for type 3 and 11\n", __func__, name );
 			return false;
 		}
+		pixel_bytes = targa_header.pixel_size / 8;
 	}
 
 	columns = targa_header.width;
@@ -154,6 +167,9 @@ qboolean Image_LoadTGA( const char *name, const byte *buffer, fs_offset_t filesi
 
 		if( compressed )
 		{
+			if( buf_p >= buf_end )
+				goto truncated;
+
 			pixelcount = *buf_p++;
 			if( pixelcount & 0x80 )  // run-length packet
 				readpixelcount = 1;
@@ -164,6 +180,9 @@ qboolean Image_LoadTGA( const char *name, const byte *buffer, fs_offset_t filesi
 		{
 			if( readpixelcount-- > 0 )
 			{
+				if( buf_end - buf_p < pixel_bytes )
+					goto truncated;
+
 				switch( targa_header.image_type )
 				{
 				case 1:
@@ -234,6 +253,13 @@ qboolean Image_LoadTGA( const char *name, const byte *buffer, fs_offset_t filesi
 	image.depth = 1;
 
 	return true;
+
+truncated:
+	Con_DPrintf( S_ERROR "%s: (%s) file is truncated\n", __func__, name );
+	Mem_Free( image.rgba );
+	image.rgba = NULL;
+
+	return false;
 }
 
 /*
