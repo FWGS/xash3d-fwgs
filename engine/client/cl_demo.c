@@ -40,7 +40,9 @@ GNU General Public License for more details.
 #define IDEMOHEADER		(('M'<<24)+('E'<<16)+('D'<<8)+'I') // little-endian "IDEM"
 #define DEMO_PROTOCOL	3
 
-#define PROTOCOL_GOLDSRC_VERSION_DEMO (PROTOCOL_GOLDSRC_VERSION | (BIT( 7 ))) // should be 48, only to differentiate it from PROTOCOL_LEGACY_VERSION
+#define PROTOCOL_GOLDSRC_STEAM_VERSION_DEMO (PROTOCOL_GOLDSRC_STEAM_VERSION | (BIT( 7 ))) // should be 48, only to differentiate it from PROTOCOL_LEGACY_VERSION
+#define PROTOCOL_GOLDSRC_WON46_VERSION_DEMO (PROTOCOL_GOLDSRC_WON46_VERSION | (BIT( 7 )))
+#define PROTOCOL_GOLDSRC_WON45_VERSION_DEMO (PROTOCOL_GOLDSRC_WON45_VERSION | (BIT( 7 )))
 
 const char *demo_cmd[dem_lastcmd+1] =
 {
@@ -119,8 +121,12 @@ static int CL_GetDemoNetProtocol( connprotocol_t proto )
 		return PROTOCOL_VERSION;
 	case PROTO_QUAKE:
 		return PROTOCOL_VERSION_QUAKE;
-	case PROTO_GOLDSRC:
-		return PROTOCOL_GOLDSRC_VERSION_DEMO;
+	case PROTO_GOLDSRC_STEAM:
+		return PROTOCOL_GOLDSRC_STEAM_VERSION_DEMO;
+	case PROTO_GOLDSRC_WON46:
+		return PROTOCOL_GOLDSRC_WON46_VERSION_DEMO;
+	case PROTO_GOLDSRC_WON45:
+		return PROTOCOL_GOLDSRC_WON45_VERSION_DEMO;
 	}
 
 	return PROTOCOL_VERSION;
@@ -134,8 +140,12 @@ static connprotocol_t CL_GetProtocolFromDemo( int net_protocol )
 		return PROTO_CURRENT;
 	case PROTOCOL_VERSION_QUAKE:
 		return PROTO_QUAKE;
-	case PROTOCOL_GOLDSRC_VERSION_DEMO:
-		return PROTO_GOLDSRC;
+	case PROTOCOL_GOLDSRC_STEAM_VERSION_DEMO:
+		return PROTO_GOLDSRC_STEAM;
+	case PROTOCOL_GOLDSRC_WON46_VERSION_DEMO:
+		return PROTO_GOLDSRC_WON46;
+	case PROTOCOL_GOLDSRC_WON45_VERSION_DEMO:
+		return PROTO_GOLDSRC_WON45;
 	}
 
 	return PROTO_CURRENT;
@@ -1454,10 +1464,13 @@ static qboolean CL_ParseDemoHeader( const char *callee, const char *filename, fi
 		return false;
 	}
 
-	if( hdr->net_protocol != PROTOCOL_VERSION && hdr->net_protocol != PROTOCOL_GOLDSRC_VERSION_DEMO )
+	if( hdr->net_protocol != PROTOCOL_VERSION
+		&& hdr->net_protocol != PROTOCOL_GOLDSRC_STEAM_VERSION_DEMO
+		&& hdr->net_protocol != PROTOCOL_GOLDSRC_WON46_VERSION_DEMO
+		&& hdr->net_protocol != PROTOCOL_GOLDSRC_WON45_VERSION_DEMO )
 	{
 		Con_Printf( S_ERROR "%s: net protocol outdated (%i should be %i or %i)\n",
-			callee, hdr->net_protocol, PROTOCOL_VERSION, PROTOCOL_GOLDSRC_VERSION );
+			callee, hdr->net_protocol, PROTOCOL_VERSION, PROTOCOL_GOLDSRC_STEAM_VERSION );
 		return false;
 	}
 

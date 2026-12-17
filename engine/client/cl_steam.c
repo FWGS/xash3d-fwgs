@@ -262,7 +262,7 @@ static qboolean SteamBroker_ProcessFrame( void )
 					Con_Printf( "%s: SteamID: %"PRIu64", ticket: [%d, %d, %d, %d...]\n", __func__, steam_id, ticket_data[0], ticket_data[1], ticket_data[2], ticket_data[3] );
 
 					memcpy( cls.steamid, &steam_id, sizeof( cls.steamid ));
-					CL_SendGoldSrcConnectPacket( broker.serveradr, broker.challenge, ticket_data, ticket_size );
+					CL_SendGoldSrcConnectPacket( PROTO_GOLDSRC_STEAM, broker.serveradr, broker.challenge, ticket_data, ticket_size );
 					cls.broker_wait = false;
 				}
 				else

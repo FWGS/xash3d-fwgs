@@ -1851,7 +1851,7 @@ void CL_ParseTempEntity( sizebuf_t *msg, connprotocol_t proto )
 	sound_t	hSound;
 	const char *name;
 
-	if( proto != PROTO_GOLDSRC )
+	if( !PROTO_IsGoldSrc( proto ))
 	{
 		int iSize = MSG_ReadWord( msg );
 
