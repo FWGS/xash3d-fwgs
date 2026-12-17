@@ -609,6 +609,19 @@ void Con_PageDown( int lines )
 
 /*
 ================
+Con_PageLines
+
+One line less than what was drawn last frame,
+so the edge line stays on screen as a reference
+================
+*/
+static int Con_PageLines( void )
+{
+	return Q_max( 1, con.draw_lastline - con.draw_firstline );
+}
+
+/*
+================
 Con_Top
 ================
 */
@@ -1956,13 +1969,25 @@ void Key_Console( int key )
 	}
 
 	// console scrolling
-	if( key == K_PGUP || key == K_DPAD_UP )
+	if( key == K_PGUP )
+	{
+		Con_PageUp( Con_PageLines( ));
+		return;
+	}
+
+	if( key == K_PGDN )
+	{
+		Con_PageDown( Con_PageLines( ));
+		return;
+	}
+
+	if( key == K_DPAD_UP )
 	{
 		Con_PageUp( 1 );
 		return;
 	}
 
-	if( key == K_PGDN || key == K_DPAD_DOWN )
+	if( key == K_DPAD_DOWN )
 	{
 		Con_PageDown( 1 );
 		return;
@@ -1984,15 +2009,15 @@ void Key_Console( int key )
 		return;
 	}
 
-	// ctrl-home = top of console
-	if( key == K_HOME && Key_IsDown( K_CTRL ))
+	// ctrl-home = top of console, plain home too when there is no line to edit
+	if( key == K_HOME && ( Key_IsDown( K_CTRL ) || COM_StringEmpty( con.input.buffer )))
 	{
 		Con_Top();
 		return;
 	}
 
-	// ctrl-end = bottom of console
-	if( key == K_END && Key_IsDown( K_CTRL ))
+	// ctrl-end = bottom of console, plain end too when there is no line to edit
+	if( key == K_END && ( Key_IsDown( K_CTRL ) || COM_StringEmpty( con.input.buffer )))
 	{
 		Con_Bottom();
 		return;
@@ -2295,11 +2320,13 @@ Calculates the last visible line index and how much to show
 of it based on con.backscroll.
 ================
 */
-static void Con_LastVisibleLine( int *lastline )
+static void Con_LastVisibleLine( int rows, int *lastline )
 {
 	int lines_seen = 0;
+	int maxscroll = CON_LINES_COUNT > rows + 1 ? CON_LINES_COUNT - rows : 0;
 
-	con.backscroll = Q_max( 0, con.backscroll );
+	// stop when the first line reaches the top of console
+	con.backscroll = bound( 0, con.backscroll, maxscroll );
 	*lastline = 0;
 
 	// now count until we saw con_backscroll actual lines
@@ -2373,9 +2400,10 @@ static void Con_DrawSolidConsole( int lines )
 	if( CON_LINES_COUNT > 0 )
 	{
 		int	ymax = safe.bottom - (con.curFont->charHeight * 2.0f);
+		int	rows = ( ymax - safe.top ) / con.curFont->charHeight - 2; // one row is taken by backscroll arrows
 		int	lastline;
 
-		Con_LastVisibleLine( &lastline );
+		Con_LastVisibleLine( Q_max( 1, rows ), &lastline );
 		y = ymax - con.curFont->charHeight;
 
 		if( con.backscroll )
