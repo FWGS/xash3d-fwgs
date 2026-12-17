@@ -876,6 +876,8 @@ static void Mod_StudioAccumulateBoneVerts( vec3_t mins, vec3_t maxs, int *numver
 
 	VectorScale( delta, 0.5f, point );
 	Mod_StudioBoundVertex( mins, maxs, numverts, point );
+	VectorScale( delta, -0.5f, point );
+	Mod_StudioBoundVertex( mins, maxs, numverts, point );
 
 	VectorClear( bone_mins );
 	VectorClear( bone_maxs );
