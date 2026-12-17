@@ -187,7 +187,7 @@ qboolean Sound_LoadWAV( const char *name, const byte *buffer, fs_offset_t filesi
 	// find "RIFF" chunk
 	FindChunk( name, "RIFF" );
 
-	if( !iff_dataPtr || !IsFourCC( iff_dataPtr + 8, "WAVE" ))
+	if( !iff_dataPtr || iff_end - iff_dataPtr < 12 || !IsFourCC( iff_dataPtr + 8, "WAVE" ))
 	{
 		Con_DPrintf( S_ERROR "%s: %s missing 'RIFF/WAVE' chunks\n", __func__, name );
 		return false;
@@ -197,7 +197,7 @@ qboolean Sound_LoadWAV( const char *name, const byte *buffer, fs_offset_t filesi
 	iff_data = iff_dataPtr + 12;
 	FindChunk( name, "fmt " );
 
-	if( !iff_dataPtr )
+	if( !iff_dataPtr || iff_chunkLen < 16 )
 	{
 		Con_DPrintf( S_ERROR "%s: %s missing 'fmt ' chunk\n", __func__, name );
 		return false;
@@ -274,8 +274,8 @@ qboolean Sound_LoadWAV( const char *name, const byte *buffer, fs_offset_t filesi
 		return false;
 	}
 
-	iff_dataPtr += 4;
-	int samples = GetLittleLong() / sound.width;
+	iff_dataPtr += 8;
+	int samples = iff_chunkLen / sound.width;
 
 	if( sound.samples )
 	{
@@ -388,7 +388,7 @@ stream_t *Stream_OpenWAV( const char *filename )
 	int 	last_chunk = 0;
 	char	chunkName[4];
 	file_t	*file;
-	short	t;
+	short	t = 0;
 
 	if( !filename || !*filename )
 		return NULL;
@@ -411,7 +411,7 @@ stream_t *Stream_OpenWAV( const char *filename )
 	{
 		Con_DPrintf( S_ERROR "%s: %s missing WAVE chunk, truncated\n", __func__, filename );
 		FS_Close( file );
-		return false;
+		return NULL;
 	}
 
 	if( !IsFourCC( chunkName, "WAVE" ))
@@ -452,6 +452,13 @@ stream_t *Stream_OpenWAV( const char *filename )
 
 	FS_Read( file, &t, sizeof( t ));
 	sound.width = LittleShort( t ) / 8;
+
+	if(( sound.channels != 1 && sound.channels != 2 ) || ( sound.width != 1 && sound.width != 2 ))
+	{
+		Con_DPrintf( S_ERROR "%s: %s has unsupported channels count or sample width\n", __func__, filename );
+		FS_Close( file );
+		return NULL;
+	}
 
 	sound.loopstart = 0;
 
