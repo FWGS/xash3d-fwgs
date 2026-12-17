@@ -1045,9 +1045,24 @@ static void R_DrawSurfaceDecals( void )
 
 }
 
+static qboolean R_LightMapFits( const msurface_t *surf )
+{
+	const mextrasurf_t *info = surf->info;
+	const int sample_size = gEngfuncs.Mod_SampleSizeForFace( surf );
+	const int tmax = ( info->lightextents[1] / sample_size ) + 1;
+	int smax = ( info->lightextents[0] / sample_size ) + 1;
+
+	if( FBitSet( surf->flags, SURF_CONVEYOR ))
+		smax = ( info->lightextents[0] * 3 / sample_size ) + 1;
+
+	return smax > 0 && tmax > 0 && smax <= ARRAYSIZE( blocklights ) / tmax;
+}
+
 /*
 ================
 D_CacheSurface
+
+returns NULL for surfaces that can't be lit through blocklights
 ================
 */
 surfcache_t *D_CacheSurface( msurface_t *surface, int miplevel )
@@ -1113,6 +1128,9 @@ surfcache_t *D_CacheSurface( msurface_t *surface, int miplevel )
 				CACHESPOT( surface )[i]->image = NULL;
 		}
 	}
+
+	if( !R_LightMapFits( surface ))
+		return NULL;
 //
 // determine shape of surface
 //
