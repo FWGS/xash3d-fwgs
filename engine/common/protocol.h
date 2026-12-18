@@ -284,7 +284,9 @@ extern const char *const svc_goldsrc_strings[svc_lastmsg+1];
 #define NET_EXT_NETCHAN_COOKIE  (1U<<1) // per-connection 64-bit netchan cookie validated on every sequenced packet
 
 // GoldSrc protocol definitions
-#define PROTOCOL_GOLDSRC_VERSION 48
+#define PROTOCOL_GOLDSRC_STEAM_VERSION 48
+#define PROTOCOL_GOLDSRC_WON46_VERSION 46
+#define PROTOCOL_GOLDSRC_WON45_VERSION 45
 
 #define svc_goldsrc_version           svc_changing
 #define svc_goldsrc_stopsound         svc_resource
@@ -306,9 +308,10 @@ extern const char *const svc_goldsrc_strings[svc_lastmsg+1];
 #define MAX_GOLDSRC_BACKUP_CMDS   8
 #define MAX_GOLDSRC_TOTAL_CMDS    16
 #define MAX_GOLDSRC_EXTENDED_TOTAL_CMDS 62
-#define MAX_GOLDSRC_MODEL_BITS    10
-#define MAX_GOLDSRC_RESOURCE_BITS 12
-#define MAX_GOLDSRC_ENTITY_BITS   11
+#define MAX_GOLDSRC_MODEL_BITS      10
+#define MAX_GOLDSRC_RESOURCE_BITS   12
+#define MAX_GOLDSRC_ENTITY_BITS     11
+#define MAX_GOLDSRC_WON_WEAPON_BITS 5 // 5 bits == 32 predictable weapons
 // #define MAX_GOLDSRC_EDICTS        BIT( MAX_ENTITY_BITS )
 #define MAX_GOLDSRC_EDICTS        ( BIT( MAX_ENTITY_BITS ) + ( MAX_CLIENTS * 15 ))
 #define LAST_GOLDSRC_EDICT        ( BIT( MAX_ENTITY_BITS ) - 1 )

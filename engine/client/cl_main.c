@@ -236,7 +236,7 @@ static void CL_CreateResourceList( void )
 		Cvar_DirectSet( &cl_logoext, "bmp" );
 
 	Q_snprintf( szFileName, sizeof( szFileName ), "logos/remapped.%s", cl_logoext.string );
-	if( cls.net_protocol == PROTO_GOLDSRC )
+	if( PROTO_IsGoldSrc( cls.net_protocol ))
 	{
 		CL_ConvertImageToWAD3( szFileName );
 		Q_strncpy( szFileName, "tempdecal.wad", sizeof( szFileName ));
@@ -339,7 +339,7 @@ static void CL_CheckClientState( void )
 		Cvar_SetValue( "scr_loading", 0.0f );	// reset progress bar
 		Netchan_ReportFlow( &cls.netchan );
 
-		if( cls.net_protocol == PROTO_GOLDSRC )
+		if( PROTO_IsGoldSrc( cls.net_protocol ))
 		{
 			CL_ServerCommand(true, "specmode 4\n");
 			CL_ServerCommand(true, "specmode 4\n");
@@ -368,7 +368,7 @@ static int CL_GetGoldSrcFragmentSize( void *unused, fragsize_t mode )
 	switch( mode )
 	{
 	case FRAGSIZE_SPLIT:
-		return 1200; // MAX_RELIABLE_PAYLOAD
+		return PROTO_IsGoldSrcWON( cls.net_protocol ) ? 0 : 1200; // MAX_RELIABLE_PAYLOAD
 	case FRAGSIZE_UNRELIABLE:
 		return 1400; // MAX_ROUTABLE_PACKET
 	default:
@@ -413,7 +413,7 @@ void CL_SignonReply( connprotocol_t proto )
 	switch( cls.signon )
 	{
 	case 1:
-		CL_ServerCommand( true, proto == PROTO_GOLDSRC ? "sendents" : "begin" );
+		CL_ServerCommand( true, PROTO_IsGoldSrc( proto ) ? "sendents" : "begin" );
 		if( host_developer.value >= DEV_EXTENDED )
 			Mem_PrintStats();
 		break;
@@ -844,7 +844,7 @@ void CL_WriteUsercmd( connprotocol_t proto, sizebuf_t *msg, int from, int to )
 	t = &cl.commands[to].cmd;
 
 	// write it into the buffer
-	if( proto == PROTO_GOLDSRC )
+	if( PROTO_IsGoldSrc( proto ))
 	{
 		MSG_StartBitWriting( msg );
 		Delta_WriteGSFields( msg, DT_USERCMD_T, f, t, 0.0f );
@@ -877,7 +877,7 @@ static void CL_WritePacket( void )
 	// ... but GoldSrc don't have (real) ca_validate state, so we consider
 	// ca_validate the same as ca_active, otherwise we don't pass validation
 	// of server-side mods like ReAuthCheck
-	const connstate_t min_state = proto == PROTO_GOLDSRC ? ca_validate : ca_active;
+	const connstate_t min_state = PROTO_IsGoldSrc( proto ) ? ca_validate : ca_active;
 
 	// don't send anything if playing back a demo
 	if( cls.demoplayback || cls.state < ca_connected || cls.state == ca_cinematic )
@@ -896,7 +896,9 @@ static void CL_WritePacket( void )
 
 	switch( proto )
 	{
-	case PROTO_GOLDSRC:
+	case PROTO_GOLDSRC_STEAM:
+	case PROTO_GOLDSRC_WON46:
+	case PROTO_GOLDSRC_WON45:
 		maxbackup = MAX_GOLDSRC_BACKUP_CMDS;
 		maxcmds = MAX_GOLDSRC_TOTAL_CMDS;
 		break;
@@ -909,7 +911,7 @@ static void CL_WritePacket( void )
 	numbackup = bound( 0, cl_cmdbackup.value, maxbackup );
 
 	// allow extended usercmd limit
-	if( proto == PROTO_GOLDSRC && cls.build_num >= 5971 )
+	if( proto == PROTO_GOLDSRC_STEAM && cls.build_num >= 5971 )
 		maxcmds = MAX_GOLDSRC_EXTENDED_TOTAL_CMDS - numbackup;
 
 	// clamp cmdrate
@@ -951,13 +953,13 @@ static void CL_WritePacket( void )
 		// goldsrc starts writing clc_move earlier but it doesn't make sense if it's not going to be sent
 		MSG_BeginClientCmd( &buf, clc_move );
 
-		if( proto == PROTO_GOLDSRC )
+		if( PROTO_IsGoldSrc( proto ))
 			MSG_WriteByte( &buf, 0 ); // command length
 
 		key = MSG_GetRealBytesWritten( &buf );
 		MSG_WriteByte( &buf, 0 );
 
-		if( proto == PROTO_GOLDSRC && voice_loopback.value )
+		if( PROTO_IsGoldSrc( proto ) && voice_loopback.value )
 			SetBits( packet_loss, BIT( 7 ) ); // set 7-th bit to tell server that we want voice loopback
 
 		MSG_WriteByte( &buf, packet_loss );
@@ -973,7 +975,7 @@ static void CL_WritePacket( void )
 		}
 
 		// finalize message
-		if( proto == PROTO_GOLDSRC )
+		if( PROTO_IsGoldSrc( proto ))
 		{
 			int size = MSG_GetRealBytesWritten( &buf ) - key - 1;
 
@@ -1200,37 +1202,54 @@ static void CL_WriteSteamTicket( sizebuf_t *send )
 	*(uint32_t*)(cls.steamid + 4) = LittleLong( ((uint32_t*)buf)[5] );
 }
 
-void CL_SendGoldSrcConnectPacket( netadr_t adr, int challenge, const void *ticket, size_t ticketlen )
+void CL_SendGoldSrcConnectPacket( connprotocol_t proto, netadr_t adr, int challenge, const void *ticket, size_t ticketlen )
 {
 	sizebuf_t send;
 	byte send_buf[2048];
 	char protinfo[MAX_INFO_STRING];
+	int gs_proto = CL_GetProtocolVersion( proto );
 
 	protinfo[0] = 0;
 
-	Info_SetValueForKey( protinfo, "prot", "3", sizeof( protinfo )); // steam auth type
-	Info_SetValueForKeyf( protinfo, "unique", sizeof( protinfo ), "%i", 0xffffffff );
-	Info_SetValueForKey( protinfo, "raw", "steam", sizeof( protinfo ));
-	CL_GetCDKey( protinfo, sizeof( protinfo ));
+	if( PROTO_IsGoldSrcWON( proto ))
+	{
+		string key;
+
+		ID_GetMD5ForAddress( key, adr, sizeof( key ));
+		Info_SetValueForKey( protinfo, "prot", "2", sizeof( protinfo ));
+		Info_SetValueForKeyf( protinfo, "unique", sizeof( protinfo ), "%i", 0xffffffff );
+		Info_SetValueForKey( protinfo, "raw", key, sizeof( protinfo ));
+	}
+	else
+	{
+		Info_SetValueForKey( protinfo, "prot", "3", sizeof( protinfo )); // steam auth type
+		Info_SetValueForKeyf( protinfo, "unique", sizeof( protinfo ), "%i", 0xffffffff );
+		Info_SetValueForKey( protinfo, "raw", "steam", sizeof( protinfo ));
+		CL_GetCDKey( protinfo, sizeof( protinfo ));
+	}
+
 	const char *name = Info_ValueForKey( cls.userinfo, "name" );
 	if( cl_advertise_engine_in_name.value && Q_strnicmp( name, "[Xash3D]", 8 ))
 		Info_SetValueForKeyf( cls.userinfo, "name", sizeof( cls.userinfo ), "[Xash3D]%s", name );
 
 	MSG_Init( &send, "GoldSrcConnect", send_buf, sizeof( send_buf ));
 	MSG_WriteLong( &send, NET_HEADER_OUTOFBANDPACKET );
-	MSG_WriteStringf( &send, C2S_CONNECT" %i %i \"%s\" \"%s\"\n",
-		PROTOCOL_GOLDSRC_VERSION, challenge, protinfo, cls.userinfo );
-	MSG_SeekToBit( &send, -8, SEEK_CUR ); // rewrite null terminator
-	if( ticket == NULL )
-		CL_WriteSteamTicket( &send );
-	else
-		MSG_WriteBytes( &send, ticket, ticketlen );
+	MSG_WriteStringf( &send, C2S_CONNECT " %i %i \"%s\" \"%s\"\n",
+		gs_proto, challenge, protinfo, cls.userinfo );
+	if( !PROTO_IsGoldSrcWON( proto ))
+	{
+		MSG_SeekToBit( &send, -8, SEEK_CUR ); // rewrite null terminator
+		if( ticket == NULL )
+			CL_WriteSteamTicket( &send );
+		else
+			MSG_WriteBytes( &send, ticket, ticketlen );
+	}
 
 	if( MSG_CheckOverflow( &send ))
 		Con_Printf( S_ERROR "%s: %s overflow!\n", __func__, MSG_GetName( &send ) );
 
 	NET_SendPacket( NS_CLIENT, MSG_GetNumBytesWritten( &send ), MSG_GetData( &send ), adr );
-	Con_Printf( "Trying to connect with GoldSrc 48 protocol\n" );
+	Con_Printf( "Trying to connect with GoldSrc %i protocol\n", gs_proto );
 }
 
 /*
@@ -1263,7 +1282,7 @@ static void CL_SendConnectPacket( connprotocol_t proto, int challenge )
 	IN_LockInputDevices( adrtype != NA_LOOPBACK ? true : false );
 
 	// GoldSrc doesn't need useragent string
-	if( adrtype != NA_LOOPBACK && proto != PROTO_GOLDSRC )
+	if( adrtype != NA_LOOPBACK && !PROTO_IsGoldSrc( proto ))
 	{
 		Info_SetValueForKeyf( protinfo, "d", sizeof( protinfo ),  "%d", input_devices );
 		Info_SetValueForKey( protinfo, "v", XASH_VERSION, sizeof( protinfo ) );
@@ -1275,11 +1294,11 @@ static void CL_SendConnectPacket( connprotocol_t proto, int challenge )
 	cls.broker_wait = false;
 	cls.netchan_pending_cookie = 0;
 
-	if( proto == PROTO_GOLDSRC )
+	if( PROTO_IsGoldSrc( proto ))
 	{
 		// if the cl_ticket_generator is set to "steam" we need to get ticket
 		// from steam broker, which is asynchronous process by nature
-		if( !Q_stricmp( cl_ticket_generator.string, "steam" ))
+		if( proto == PROTO_GOLDSRC_STEAM && !Q_stricmp( cl_ticket_generator.string, "steam" ))
 		{
 			if( SteamBroker_InitiateGameConnection( adr, challenge ))
 			{
@@ -1290,7 +1309,7 @@ static void CL_SendConnectPacket( connprotocol_t proto, int challenge )
 			}
 		}
 
-		CL_SendGoldSrcConnectPacket( adr, challenge, NULL, 0 );
+		CL_SendGoldSrcConnectPacket( proto, adr, challenge, NULL, 0 );
 	}
 	else
 	{
@@ -1367,6 +1386,12 @@ static void CL_SendBandwidthTest( netadr_t to, qboolean start )
 
 static void CL_SendGetChallenge( netadr_t to )
 {
+	if( PROTO_IsGoldSrcWON( cls.net_protocol ))
+	{
+		Netchan_OutOfBandPrint( NS_CLIENT, to, C2S_GETCHALLENGE "\n" );
+		return;
+	}
+
 	// always send GoldSrc-styled getchallenge message
 	// Xash servers will ignore it but for GoldSrc it will help
 	// in auto-detection
@@ -1488,14 +1513,26 @@ static qboolean CL_StringToProtocol( const char *s, connprotocol_t *proto )
 		return true;
 	}
 
-	if( !Q_stricmp( s, "goldsrc" ) || !Q_stricmp( s, "gs" ))
+	if( !Q_stricmp( s, "goldsrc" ) || !Q_stricmp( s, "gs" ) || !Q_strcmp( s, "48" ))
 	{
-		*proto = PROTO_GOLDSRC;
+		*proto = PROTO_GOLDSRC_STEAM;
+		return true;
+	}
+
+	if( !Q_stricmp( s, "won" ) || !Q_strcmp( s, "46" ))
+	{
+		*proto = PROTO_GOLDSRC_WON46;
+		return true;
+	}
+
+	if( !Q_stricmp( s, "won45" ) || !Q_strcmp( s, "45" ))
+	{
+		*proto = PROTO_GOLDSRC_WON45;
 		return true;
 	}
 
 	// quake protocol only used for demos
-	Con_Printf( "Unknown protocol. Supported are: 49 (current), gs (goldsrc)\n" );
+	Con_Printf( "Unknown protocol. Supported are: 49 (current), 48/gs (goldsrc), 46/won (goldsrc won), 45/won45 (goldsrc won 45)\n" );
 	return false;
 }
 
@@ -1663,7 +1700,7 @@ static void CL_SendDisconnectMessage( connprotocol_t proto )
 
 	MSG_Init( &buf, "LastMessage", data, sizeof( data ));
 	MSG_BeginClientCmd( &buf, clc_stringcmd );
-	if( proto == PROTO_GOLDSRC )
+	if( PROTO_IsGoldSrc( proto ))
 		MSG_WriteString( &buf, "dropclient\n" );
 	else MSG_WriteString( &buf, "disconnect" );
 
@@ -1699,8 +1736,13 @@ void CL_SetupNetchanForProtocol( connprotocol_t proto )
 
 	switch( proto )
 	{
-	case PROTO_GOLDSRC:
+	case PROTO_GOLDSRC_STEAM:
 		SetBits( flags, NETCHAN_USE_MUNGE | NETCHAN_USE_BZIP2 | NETCHAN_GOLDSRC );
+		pfnBlockSize = CL_GetGoldSrcFragmentSize;
+		break;
+	case PROTO_GOLDSRC_WON46:
+	case PROTO_GOLDSRC_WON45:
+		SetBits( flags, NETCHAN_USE_MUNGE | NETCHAN_GOLDSRC );
 		pfnBlockSize = CL_GetGoldSrcFragmentSize;
 		break;
 	default:
@@ -2298,7 +2340,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 		// FIXME: this is invalid, `m` servers might be geniune 47 proto servers
 		// but many servers that reply with legacy format are 47/48
 		// so at least let the user to connect them
-		p = PROTOCOL_GOLDSRC_VERSION;
+		p = PROTOCOL_GOLDSRC_STEAM_VERSION;
 
 		MSG_ReadString( msg ); // address
 		Q_strncpy( host, MSG_ReadString( msg ), sizeof( host ));
@@ -2718,7 +2760,7 @@ static void CL_ClientConnect( connprotocol_t proto, const char *c, netadr_t from
 		return;
 	}
 
-	if( proto == PROTO_GOLDSRC )
+	if( PROTO_IsGoldSrc( proto ))
 	{
 		if( Q_strcmp( c, S2C_GOLDSRC_CONNECTION ))
 		{
@@ -2818,9 +2860,12 @@ static void CL_Print( const char *c, const char *args, netadr_t from, sizebuf_t 
 
 static void CL_Challenge( const char *c, netadr_t from, sizebuf_t *msg )
 {
-	// connection challenge is text and always comes as literal A00000000,
+	// connection challenge is text (A00000000 or A <challenge> <auth>),
 	// query challenge is binary: challenge type byte and the challenge value
-	if( c[0] == S2C_GOLDSRC_CHALLENGE[0] && Q_strcmp( c, S2C_GOLDSRC_CHALLENGE ))
+	qboolean is_gs_conn_challenge = !Q_strcmp( c, S2C_GOLDSRC_CHALLENGE )
+		|| ( c[0] == S2C_GOLDSRC_CHALLENGE[0] && c[1] == '\0' && Cmd_Argc() >= 3 );
+
+	if( c[0] == S2C_GOLDSRC_CHALLENGE[0] && !is_gs_conn_challenge )
 	{
 		CL_NetRequestChallenge( from, msg );
 		return;
@@ -2833,15 +2878,18 @@ static void CL_Challenge( const char *c, netadr_t from, sizebuf_t *msg )
 		return;
 
 	// try to autodetect protocol by challenge response
-	if( !Q_strcmp( c, S2C_GOLDSRC_CHALLENGE ))
+	if( is_gs_conn_challenge )
 	{
-		cls.net_protocol = PROTO_GOLDSRC;
+		int auth_proto = Q_atoi( Cmd_Argv( 2 ));
 
-		cls.steam_auth = Q_atoi( Cmd_Argv( 2 )) == 3;
+		cls.steam_auth = auth_proto == 3;
+
+		if( !PROTO_IsGoldSrcWON( cls.net_protocol ))
+			cls.net_protocol = auth_proto == 2 ? PROTO_GOLDSRC_WON46 : PROTO_GOLDSRC_STEAM;
 
 		if( Cmd_Argc( ) == 5 && cls.steam_auth )
 		{
-			// arg 2 auth protocol, we only support steam
+			// arg 2 auth protocol
 			// arg 3 if steam is server's steam id
 			// arg 4 if steam is server's VAC status
 			cls.server_steamid = strtoull( Cmd_Argv( 3 ), NULL, 10 );
@@ -2913,6 +2961,26 @@ static void CL_Reject( const char *c, const char *args, netadr_t from )
 
 	if( !CL_IsFromConnectingServer( from ))
 		return;
+
+	if( PROTO_IsGoldSrc( cls.net_protocol ) && c[0] == S2C_GOLDSRC_REJECT )
+	{
+		connprotocol_t fallback_proto = cls.net_protocol;
+
+		if( cls.net_protocol == PROTO_GOLDSRC_STEAM && Q_strstr( args + 1, "older protocol ( 46 )" ))
+			fallback_proto = PROTO_GOLDSRC_WON46;
+		else if( cls.net_protocol != PROTO_GOLDSRC_WON45 && Q_strstr( args + 1, "older protocol ( 45 )" ))
+			fallback_proto = PROTO_GOLDSRC_WON45;
+
+		if( fallback_proto != cls.net_protocol )
+		{
+			Con_Printf( "Server uses GoldSrc protocol %i, retrying...\n", CL_GetProtocolVersion( fallback_proto ));
+			cls.net_protocol = fallback_proto;
+			cls.connect_time = host.realtime;
+			cls.connect_retry = 1;
+			CL_SendGetChallenge( from );
+			return;
+		}
+	}
 
 	CL_ErrorMsg( c, args, from, NULL );
 
@@ -3142,7 +3210,9 @@ static void CL_ReadNetMessage( void )
 	case PROTO_QUAKE:
 		parsefn = CL_ParseQuakeMessage;
 		break;
-	case PROTO_GOLDSRC:
+	case PROTO_GOLDSRC_STEAM:
+	case PROTO_GOLDSRC_WON46:
+	case PROTO_GOLDSRC_WON45:
 		parsefn = CL_ParseGoldSrcServerMessage;
 		break;
 	default:
@@ -3533,7 +3603,9 @@ void CL_UpdateInfo( const char *key, const char *value )
 {
 	switch( cls.net_protocol )
 	{
-	case PROTO_GOLDSRC:
+	case PROTO_GOLDSRC_STEAM:
+	case PROTO_GOLDSRC_WON46:
+	case PROTO_GOLDSRC_WON45:
 		if( cl_advertise_engine_in_name.value && !Q_stricmp( key, "name" ) && Q_strnicmp( value, "[Xash3D]", 8 ))
 		{
 			CL_ServerCommand( true, "setinfo \"%s\" \"[Xash3D]%s\"\n", key, value );

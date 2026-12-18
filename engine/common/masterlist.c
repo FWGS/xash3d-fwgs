@@ -67,7 +67,7 @@ static size_t NET_BuildMasterServerScanRequest( char *buf, size_t size, uint32_t
 
 	Info_SetValueForKey( info, "gamedir", GI->gamefolder, remaining );
 
-	if( proto != PROTO_GOLDSRC )
+	if( !PROTO_IsGoldSrc( proto ))
 	{
 		char temp[32];
 
@@ -142,7 +142,7 @@ static qboolean NET_SendToMasters( netsrc_t sock, size_t len, const void *data, 
 	{
 		if( master->gs )
 		{
-			if( proto != PROTO_GOLDSRC )
+			if( !PROTO_IsGoldSrc( proto ))
 				continue;
 		}
 		else
@@ -219,7 +219,7 @@ NET_QueryServerByAddress
 */
 void NET_QueryServerByAddress( netadr_t adr, connprotocol_t proto )
 {
-	if( proto == PROTO_GOLDSRC )
+	if( PROTO_IsGoldSrc( proto ))
 	{
 #if !XASH_DEDICATED
 		CL_ServerQueryTrack( adr );
@@ -271,7 +271,7 @@ static int NET_ParseMasterStaticBody( const byte *body, size_t size )
 		if( adr.port == 0 )
 			adr.port = MSG_BigShort( PORT_SERVER );
 
-		NET_QueryServerByAddress( adr, gs ? PROTO_GOLDSRC : PROTO_CURRENT );
+		NET_QueryServerByAddress( adr, gs ? PROTO_GOLDSRC_STEAM : PROTO_CURRENT );
 		count++;
 	}
 
@@ -341,8 +341,8 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
 	// goldsrc don't have nat traversal extensions
 	if( !nat )
 	{
-		len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), 0, false, filter, PROTO_GOLDSRC );
-		wait |= NET_SendToMasters( NS_CLIENT, len, buf, PROTO_GOLDSRC );
+		len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), 0, false, filter, PROTO_GOLDSRC_STEAM );
+		wait |= NET_SendToMasters( NS_CLIENT, len, buf, PROTO_GOLDSRC_STEAM );
 	}
 
 	NET_MasterStaticQuery();
@@ -480,7 +480,7 @@ qboolean NET_IsMasterAdr( netadr_t adr, connprotocol_t *proto )
 		return false;
 
 	if( proto )
-		*proto = master->gs ? PROTO_GOLDSRC : PROTO_CURRENT;
+		*proto = master->gs ? PROTO_GOLDSRC_STEAM : PROTO_CURRENT;
 
 	return true;
 }
