@@ -1715,9 +1715,12 @@ static void R_StudioApplyFresnelReflection( const short *command, byte *color )
         0.85f * powf( 1.0f - ndotv, 5.0f );
 
     // Gloss + Fresnel intensity
+    // gl_specular enables the gloss-map reflection pass; r_fresnel can
+    // independently enable the same effect for compatibility with existing configs.
+    float intensity = gl_specular.value > 0.0f ? gl_specular.value : r_fresnel.value;
     float reflection = bound(
         0.0f,
-        gloss * fresnel,
+        gloss * fresnel * bound( 0.0f, intensity, 1.0f ),
         1.0f
     );
 
@@ -3303,7 +3306,7 @@ static void R_StudioRenderSpecular( void )
 	int renderfx = RI.currententity->curstate.renderfx;
 	g_studio.chromeRoughness = RI.currententity == tr.viewent ? bound( 0.0f, gl_roughness.value, 1.0f ) : 0.0f;
 	g_studio.pbrReflectionPass = RI.currententity == tr.viewent && gl_pbr_reflection.value;
-	g_studio.fresnelReflectionPass = r_fresnel.value > 0.0f;
+	g_studio.fresnelReflectionPass = gl_specular.value > 0.0f || r_fresnel.value > 0.0f;
 	if( renderfx == kRenderFxGlowShell )
 		RI.currententity->curstate.renderfx = kRenderFxNone;
 
