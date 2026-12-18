@@ -135,6 +135,21 @@ static r_studio_interface_t	*pStudioDraw;
 static studio_draw_state_t	g_studio;		// global studio state
 static rgbdata_t			*r_studio_normalmaps[MAX_TEXTURES];
 static qboolean			r_studio_normalmaps_checked[MAX_TEXTURES];
+enum
+{
+	STUDIO_MATERIAL_PBR,
+	STUDIO_MATERIAL_ROUGHNESS,
+	STUDIO_MATERIAL_SPECULAR,
+	STUDIO_MATERIAL_COUNT
+};
+static rgbdata_t			*r_studio_materialmaps[STUDIO_MATERIAL_COUNT][MAX_TEXTURES];
+static qboolean			r_studio_materialmaps_checked[STUDIO_MATERIAL_COUNT][MAX_TEXTURES];
+static const char			*r_studio_materialmap_names[STUDIO_MATERIAL_COUNT] =
+{
+	"pbr",
+	"roughness",
+	"specular"
+};
 
 // global variables
 static qboolean m_fDoRemap;
@@ -1513,6 +1528,50 @@ static rgbdata_t *R_StudioFindNormalMap( model_t *mod, mstudiotexture_t *texture
 	return r_studio_normalmaps[diffuse];
 }
 
+static void R_StudioLoadMaterialMaps( model_t *mod, mstudiotexture_t *texture )
+{
+	if( !mod || !texture || !Mod_AllowMaterials() )
+		return;
+
+	int diffuse = texture->index;
+	if( diffuse <= 0 || diffuse == tr.defaultTexture || diffuse >= MAX_TEXTURES )
+		return;
+
+	for( int i = 0; i < STUDIO_MATERIAL_COUNT; i++ )
+	{
+		if( r_studio_materialmaps_checked[i][diffuse] )
+			continue;
+
+		r_studio_materialmaps_checked[i][diffuse] = true;
+
+		char modelname[MAX_OSPATH], texturename[MAX_OSPATH], path[MAX_OSPATH];
+		Q_strncpy( modelname, mod->name, sizeof( modelname ));
+		COM_StripExtension( modelname );
+		COM_FileBase( texture->name, texturename, sizeof( texturename ));
+
+		int length = Q_snprintf( path, sizeof( path ), "materials/%s/%s_%s.tga",
+			modelname, texturename, r_studio_materialmap_names[i] );
+		if( length < 0 || length >= sizeof( path ))
+		{
+			gEngfuncs.Con_Printf( S_ERROR "%s: material map path is too long for %s/%s\n",
+				__func__, modelname, texturename );
+			continue;
+		}
+
+		if( !gEngfuncs.fsapi->FileExists( path, false ))
+			continue;
+
+		r_studio_materialmaps[i][diffuse] = gEngfuncs.FS_LoadImage( path, NULL, 0 );
+		if( r_studio_materialmaps[i][diffuse] )
+			R_TextureReplacementReport( modelname, 1, path );
+		else
+		{
+			R_TextureReplacementReport( modelname, -1, path );
+			gEngfuncs.Con_Printf( S_ERROR "%s: failed to load studio material map %s\n", __func__, path );
+		}
+	}
+}
+
 static void R_StudioGetCommandTexcoord( const short *command, float *s, float *t )
 {
 	if( FBitSet( g_nFaceFlags, STUDIO_NF_UV_COORDS ))
@@ -2375,6 +2434,7 @@ static void R_StudioDrawPoints( void )
 		short *ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
 
 		g_nFaceFlags = ptexture[pskinref[pmesh->skinref]].flags | g_nForceFaceFlags;
+		R_StudioLoadMaterialMaps( RI.currentmodel, &ptexture[pskinref[pmesh->skinref]] );
 		g_studio.normalmap = R_StudioFindNormalMap( RI.currentmodel, &ptexture[pskinref[pmesh->skinref]] );
 		g_studio.texturewidth = ptexture[pskinref[pmesh->skinref]].width;
 		g_studio.textureheight = ptexture[pskinref[pmesh->skinref]].height;
@@ -3830,6 +3890,13 @@ void Mod_StudioUnloadTextures( void *data )
 				gEngfuncs.FS_FreeImage( r_studio_normalmaps[ptexture[i].index] );
 			r_studio_normalmaps[ptexture[i].index] = NULL;
 			r_studio_normalmaps_checked[ptexture[i].index] = false;
+			for( int j = 0; j < STUDIO_MATERIAL_COUNT; j++ )
+			{
+				if( r_studio_materialmaps[j][ptexture[i].index] )
+					gEngfuncs.FS_FreeImage( r_studio_materialmaps[j][ptexture[i].index] );
+				r_studio_materialmaps[j][ptexture[i].index] = NULL;
+				r_studio_materialmaps_checked[j][ptexture[i].index] = false;
+			}
 		}
 		GL_FreeTexture( ptexture[i].index );
 	}
