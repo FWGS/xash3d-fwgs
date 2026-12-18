@@ -33,6 +33,9 @@ typedef struct
 
 // never gonna change, just shut up const warning
 CVAR_DEFINE_AUTO( r_shadows, "0", 0, "draw ugly shadows" );
+CVAR_DEFINE_AUTO( r_studio_lambert, "1", FCVAR_GLCONFIG, "enable modified Lambert shading on studio models (0-1)" );
+CVAR_DEFINE_AUTO( r_studio_elights, "1", FCVAR_GLCONFIG, "enable dynamic entity lights on studio models (0-1)" );
+CVAR_DEFINE_AUTO( r_studio_lighting_environment, "0", FCVAR_GLCONFIG, "apply map ambient lighting as an ambient floor on studio models (0-1)" );
 
 static const vec3_t hullcolor[8] =
 {
@@ -1253,7 +1256,7 @@ static void R_StudioEntityLight( alight_t *lightinfo )
 
 	g_studio.numlocallights = 0;
 
-	if( !ent || !r_dynamic->value || !gl_light.value )
+	if( !ent || !r_dynamic->value || !gl_light.value || r_studio_elights.value <= 0.0f )
 		return;
 
 	for( int i = 0; i < MAX_LOCALLIGHTS; i++ )
@@ -1338,6 +1341,12 @@ static void R_StudioSetupLighting( alight_t *plight )
 		scale = RI.currententity->curstate.scale;
 
 	g_studio.ambientlight = plight->ambientlight;
+	if( r_studio_lighting_environment.value > 0.0f )
+	{
+		float environment = bound( 0.0f, r_lighting_ambient.value, 1.0f ) * 255.0f;
+		float blend = bound( 0.0f, r_studio_lighting_environment.value, 1.0f );
+		g_studio.ambientlight += ( Q_max( g_studio.ambientlight, environment ) - g_studio.ambientlight ) * blend;
+	}
 	g_studio.shadelight = plight->shadelight;
 	VectorCopy( plight->plightvec, g_studio.lightvec );
 
@@ -1379,7 +1388,7 @@ static void R_StudioLighting( float *lv, int bone, int flags, vec3_t normal )
 
 		illum += g_studio.shadelight;
 
-		float r = SHADE_LAMBERT;
+		float r = 1.0f + ( SHADE_LAMBERT - 1.0f ) * bound( 0.0f, r_studio_lambert.value, 1.0f );
 
  		// do modified hemispherical lighting
 		if( r <= 1.0f )
