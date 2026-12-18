@@ -99,6 +99,7 @@ typedef struct
 	vec3_t		chromeright[MAXSTUDIOBONES];	// chrome vector "right" in bone reference frames
 	vec3_t		chromeup[MAXSTUDIOBONES];	// chrome vector "up" in bone reference frames
 	int		chromeage[MAXSTUDIOBONES];	// last time chrome vectors were updated
+	float		chromeRoughness;
 
 	// glowshell stuff
 	int		normaltable[MAXSTUDIOVERTS];	// glowshell uses this
@@ -1156,6 +1157,13 @@ static void R_StudioSetupChrome( float *pchrome, int bone, vec3_t normal )
 	// calc t coord
 	n = DotProduct( normal, g_studio.chromeup[bone] );
 	pchrome[1] = (n + 1.0f) * 32.0f;
+
+	if( g_studio.chromeRoughness > 0.0f )
+	{
+		float scale = 1.0f - bound( 0.0f, g_studio.chromeRoughness, 1.0f ) * 0.85f;
+		pchrome[0] = 32.0f + ( pchrome[0] - 32.0f ) * scale;
+		pchrome[1] = 32.0f + ( pchrome[1] - 32.0f ) * scale;
+	}
 }
 
 /*
@@ -1519,6 +1527,26 @@ static void R_StudioGetCommandTexcoord( const short *command, float *s, float *t
 	}
 }
 
+static void R_StudioApplyFabric( const short *command, byte *color )
+{
+	if( !gl_pbr.value || RI.currententity != tr.viewent ||
+		( g_nFaceFlags & ( STUDIO_NF_CHROME|STUDIO_NF_FULLBRIGHT|STUDIO_NF_ADDITIVE )))
+		return;
+
+	float s, t;
+	R_StudioGetCommandTexcoord( command, &s, &t );
+
+	const float frequency = 32.0f * M_PI2_F;
+	float warpS = sinf( t * frequency ) * 0.18f;
+	float warpT = sinf( s * frequency ) * 0.18f;
+	float threadS = cosf( s * frequency + warpS );
+	float threadT = cosf( t * frequency + warpT );
+	float weave = 0.97f + 0.015f * ( threadS + threadT );
+
+	for( int i = 0; i < 3; i++ )
+		color[i] = bound( 0, (int)( color[i] * weave ), 255 );
+}
+
 static void R_StudioAccumulateTangent( const short *a, const short *b, const short *c, vec3_t *pstudioverts, int numnorms )
 {
 	int normalIndices[3] = { a[1], b[1], c[1] };
@@ -1677,11 +1705,13 @@ static void R_StudioSetColorArray( short *ptricmds, vec3_t *pstudionorms, byte *
 			R_StudioLighting( &lightlevel, bone, g_nFaceFlags, normal );
 			VectorScale( g_studio.lightcolor, lightlevel, colorValue );
 			R_LightLambert( g_studio.lightpos[ptricmds[0]], normal, colorValue, color );
+			R_StudioApplyFabric( ptricmds, color );
 			return;
 		}
 	}
 
 	R_LightLambert( g_studio.lightpos[ptricmds[0]], pstudionorms[ptricmds[1]], lv, color );
+	R_StudioApplyFabric( ptricmds, color );
 }
 
 static void R_StudioSetColorBegin( short *ptricmds, vec3_t *pstudionorms )
@@ -3079,6 +3109,7 @@ static void R_StudioRenderFinal( void )
 static void R_StudioRenderSpecular( void )
 {
 	int renderfx = RI.currententity->curstate.renderfx;
+	g_studio.chromeRoughness = RI.currententity == tr.viewent ? bound( 0.0f, gl_roughness.value, 1.0f ) : 0.0f;
 	if( renderfx == kRenderFxGlowShell )
 		RI.currententity->curstate.renderfx = kRenderFxNone;
 
@@ -3087,6 +3118,7 @@ static void R_StudioRenderSpecular( void )
 	R_StudioRenderFinal();
 	R_StudioSetForceFaceFlags( 0 );
 
+	g_studio.chromeRoughness = 0.0f;
 	RI.currententity->curstate.renderfx = renderfx;
 }
 
