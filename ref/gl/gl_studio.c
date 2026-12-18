@@ -93,6 +93,7 @@ typedef struct
 	int		texturewidth;
 	int		textureheight;
 	qboolean		pbrReflectionPass;
+	qboolean		fresnelReflectionPass;
 
 	// lighting state
 	float		ambientlight;
@@ -1665,6 +1666,23 @@ static void R_StudioApplyPBRReflection( const short *command, byte *color )
 		color[i] = bound( 0, (int)( color[i] * reflection ), 255 );
 }
 
+static void R_StudioApplyFresnelReflection( const short *command, byte *color )
+{
+	if( !g_studio.fresnelReflectionPass || g_studio.pbrReflectionPass )
+		return;
+	if( command[1] < 0 || command[1] >= MAXSTUDIOVERTS )
+		return;
+
+	float chromeS = g_studio.chrome[command[1]][0] / 32.0f - 1.0f;
+	float chromeT = g_studio.chrome[command[1]][1] / 32.0f - 1.0f;
+	float ndotv = sqrtf( Q_max( 0.0f, 1.0f - chromeS * chromeS - chromeT * chromeT ));
+	float ndotvClamped = bound( 0.0f, ndotv, 1.0f );
+	float fresnel = 0.04f + 0.96f * powf( 1.0f - ndotvClamped, 5.0f );
+
+	for( int i = 0; i < 3; i++ )
+		color[i] = bound( 0, (int)( color[i] * fresnel ), 255 );
+}
+
 static void R_StudioAccumulateTangent( const short *a, const short *b, const short *c, vec3_t *pstudioverts, int numnorms )
 {
 	int normalIndices[3] = { a[1], b[1], c[1] };
@@ -1825,6 +1843,7 @@ static void R_StudioSetColorArray( short *ptricmds, vec3_t *pstudionorms, byte *
 			R_LightLambert( g_studio.lightpos[ptricmds[0]], normal, colorValue, color );
 			R_StudioApplyFabric( ptricmds, color );
 			R_StudioApplyPBRReflection( ptricmds, color );
+			R_StudioApplyFresnelReflection( ptricmds, color );
 			return;
 		}
 	}
@@ -1832,6 +1851,7 @@ static void R_StudioSetColorArray( short *ptricmds, vec3_t *pstudionorms, byte *
 	R_LightLambert( g_studio.lightpos[ptricmds[0]], pstudionorms[ptricmds[1]], lv, color );
 	R_StudioApplyFabric( ptricmds, color );
 	R_StudioApplyPBRReflection( ptricmds, color );
+	R_StudioApplyFresnelReflection( ptricmds, color );
 }
 
 static void R_StudioSetColorBegin( short *ptricmds, vec3_t *pstudionorms )
@@ -3236,6 +3256,7 @@ static void R_StudioRenderSpecular( void )
 	int renderfx = RI.currententity->curstate.renderfx;
 	g_studio.chromeRoughness = RI.currententity == tr.viewent ? bound( 0.0f, gl_roughness.value, 1.0f ) : 0.0f;
 	g_studio.pbrReflectionPass = RI.currententity == tr.viewent && gl_pbr_reflection.value;
+	g_studio.fresnelReflectionPass = gl_fresnel.value > 0.0f;
 	if( renderfx == kRenderFxGlowShell )
 		RI.currententity->curstate.renderfx = kRenderFxNone;
 
@@ -3246,6 +3267,7 @@ static void R_StudioRenderSpecular( void )
 
 	g_studio.chromeRoughness = 0.0f;
 	g_studio.pbrReflectionPass = false;
+	g_studio.fresnelReflectionPass = false;
 	RI.currententity->curstate.renderfx = renderfx;
 }
 
@@ -3277,7 +3299,7 @@ static void R_StudioRenderModel( void )
 		R_StudioRenderFinal( );
 	}
 
-	if( gl_specular.value || ( RI.currententity == tr.viewent && gl_pbr_reflection.value ))
+	if( gl_specular.value || gl_fresnel.value || ( RI.currententity == tr.viewent && gl_pbr_reflection.value ))
 		R_StudioRenderSpecular();
 }
 

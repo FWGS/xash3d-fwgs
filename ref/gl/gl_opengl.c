@@ -31,6 +31,7 @@ CVAR_DEFINE_AUTO( gl_pbr_reflection, "0", FCVAR_GLCONFIG, "enable Fresnel fabric
 CVAR_DEFINE_AUTO( gl_light, "1", FCVAR_GLCONFIG, "enable dynamic lighting effects in the OpenGL renderer (0-1)" );
 CVAR_DEFINE_AUTO( gl_shadows, "0", FCVAR_GLCONFIG, "enable projected model shadows (0-1)" );
 CVAR_DEFINE_AUTO( gl_watershader, "0", FCVAR_GLCONFIG, "enable animated ripple distortion on water (0-1)" );
+CVAR_DEFINE_AUTO( gl_fresnel, "0", FCVAR_GLCONFIG, "enable real-time environment Fresnel reflections on studio models (0-1)" );
 CVAR_DEFINE_AUTO( gl_fog, "1", FCVAR_GLCONFIG, "allow for rendering fog using built-in OpenGL fog implementation" );
 CVAR_DEFINE_AUTO( gl_litwater_force, "0", FCVAR_GLCONFIG, "force enable lightmapped water, even if support not declared in the map" );
 CVAR_DEFINE_AUTO( r_lighting_ambient, "0.3", FCVAR_GLCONFIG, "map ambient lighting scale" );
@@ -1287,6 +1288,7 @@ static void GL_InitCommands( void )
 	gEngfuncs.Cvar_RegisterVariable( &gl_light );
 	gEngfuncs.Cvar_RegisterVariable( &gl_shadows );
 	gEngfuncs.Cvar_RegisterVariable( &gl_watershader );
+	gEngfuncs.Cvar_RegisterVariable( &gl_fresnel );
 	gEngfuncs.Cvar_RegisterVariable( &gl_fog );
 	gEngfuncs.Cvar_RegisterVariable( &gl_litwater_force );
 

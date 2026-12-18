@@ -801,6 +801,7 @@ extern convar_t	gl_pbr_reflection;
 extern convar_t	gl_light;
 extern convar_t	gl_shadows;
 extern convar_t	gl_watershader;
+extern convar_t	gl_fresnel;
 extern convar_t gl_fog;
 extern convar_t	gl_litwater_force;
 
