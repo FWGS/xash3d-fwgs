@@ -54,12 +54,12 @@ typedef struct sortedmesh_s
 
 enum
 {
-	STUDIO_MATERIAL_PBR,
-	STUDIO_MATERIAL_ROUGHNESS,
-	STUDIO_MATERIAL_SPECULAR,
-	STUDIO_MATERIAL_COUNT
+    STUDIO_MATERIAL_PBR,
+    STUDIO_MATERIAL_ROUGHNESS,
+    STUDIO_MATERIAL_SPECULAR,
+    STUDIO_MATERIAL_GLOSS,
+    STUDIO_MATERIAL_COUNT
 };
-
 typedef struct
 {
 	double		time;
@@ -148,13 +148,13 @@ static rgbdata_t			*r_studio_normalmaps[MAX_TEXTURES];
 static qboolean			r_studio_normalmaps_checked[MAX_TEXTURES];
 static rgbdata_t			*r_studio_materialmaps[STUDIO_MATERIAL_COUNT][MAX_TEXTURES];
 static qboolean			r_studio_materialmaps_checked[STUDIO_MATERIAL_COUNT][MAX_TEXTURES];
-static const char			*r_studio_materialmap_names[STUDIO_MATERIAL_COUNT] =
+static const char *r_studio_materialmap_names[STUDIO_MATERIAL_COUNT] =
 {
-	"pbr",
-	"roughness",
-	"specular"
+    "pbr",
+    "roughness",
+    "specular",
+    "gloss"
 };
-
 // global variables
 static qboolean m_fDoRemap;
 static mstudiomodel_t *m_pSubModel;
@@ -1668,22 +1668,69 @@ static void R_StudioApplyPBRReflection( const short *command, byte *color )
 
 static void R_StudioApplyFresnelReflection( const short *command, byte *color )
 {
-	if( !g_studio.fresnelReflectionPass || g_studio.pbrReflectionPass )
-		return;
-	if( command[1] < 0 || command[1] >= MAXSTUDIOVERTS )
-		return;
+    if( !command || !color || !m_pSubModel )
+        return;
 
-	float chromeS = g_studio.chrome[command[1]][0] / 32.0f - 1.0f;
-	float chromeT = g_studio.chrome[command[1]][1] / 32.0f - 1.0f;
-	float ndotv = sqrtf( Q_max( 0.0f, 1.0f - chromeS * chromeS - chromeT * chromeT ));
-	float ndotvClamped = bound( 0.0f, ndotv, 1.0f );
-	float fresnel = 0.04f + 0.96f * powf( 1.0f - ndotvClamped, 5.0f );
+    if( !g_studio.fresnelReflectionPass || g_studio.pbrReflectionPass )
+        return;
 
-	for( int i = 0; i < 3; i++ )
-		color[i] = bound( 0, (int)( color[i] * fresnel ), 255 );
-}
+    int normalIndex = command[1];
 
-static void R_StudioAccumulateTangent( const short *a, const short *b, const short *c, vec3_t *pstudioverts, int numnorms )
+    if( normalIndex < 0 ||
+        normalIndex >= m_pSubModel->numnorms ||
+        normalIndex >= MAXSTUDIOVERTS )
+        return;
+
+    float s, t;
+    R_StudioGetCommandTexcoord( command, &s, &t );
+
+    // Gloss mapping
+    float gloss = R_StudioSampleMaterialMap(
+        g_studio.materialmaps[STUDIO_MATERIAL_GLOSS],
+        s, t, 0.5f
+    );
+
+    gloss = bound( 0.0f, gloss, 1.0f );
+
+    // Reflection coordinates
+    float chromeS =
+        g_studio.chrome[normalIndex][0] / 32.0f - 1.0f;
+
+    float chromeT =
+        g_studio.chrome[normalIndex][1] / 32.0f - 1.0f;
+
+    // Approximate viewing angle
+    float ndotv = sqrtf(
+        Q_max(
+            0.0f,
+            1.0f - chromeS * chromeS - chromeT * chromeT
+        )
+    );
+
+    ndotv = bound( 0.0f, ndotv, 1.0f );
+
+    // Stronger Fresnel reflection
+    float fresnel =
+        0.15f +
+        0.85f * powf( 1.0f - ndotv, 5.0f );
+
+    // Gloss + Fresnel intensity
+    float reflection = bound(
+        0.0f,
+        gloss * fresnel,
+        1.0f
+    );
+
+    // Apply reflection intensity
+    for( int i = 0; i < 3; i++ )
+    {
+        color[i] = bound(
+            0,
+            (int)( color[i] * reflection ),
+            255
+        );
+    }
+}static void R_StudioAccumulateTangent( const short *a, const short *b, const short *c, vec3_t *pstudioverts, int numnorms )
 {
 	int normalIndices[3] = { a[1], b[1], c[1] };
 	if( normalIndices[0] < 0 || normalIndices[0] >= numnorms ||
