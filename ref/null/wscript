@@ -14,6 +14,6 @@ def build(bld):
 		target   = 'ref_null',
 		defines  = 'REF_DLL',
 		features = 'format',
-		use      = 'engine_includes sdk_includes werror yy_thunks',
+		use      = 'engine_includes sdk_includes public werror yy_thunks',
 		install_path = bld.env.LIBDIR
 	)
