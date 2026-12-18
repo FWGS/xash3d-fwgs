@@ -970,7 +970,7 @@ void R_DrawAliasModel( cl_entity_t *e )
 	{
 		.plightvec = dir,
 	};
-	R_EntityDynamicLight( e, &lighting, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_alias.time, g_alias.lightspot, g_alias.lightvec );
+	R_EntityDynamicLight( e, &lighting, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_alias.time, g_alias.lightspot, g_alias.lightvec, gl_light.value );
 
 	r_stats.c_alias_polys += m_pAliasHeader->numtris;
 	r_stats.c_alias_models_drawn++;
@@ -1055,7 +1055,7 @@ void R_DrawAliasModel( cl_entity_t *e )
 	pglAlphaFunc( GL_GREATER, DEFAULT_ALPHATEST );
 	pglDisable( GL_ALPHA_TEST );
 
-	if( r_shadows.value )
+	if( r_shadows.value || gl_shadows.value )
 	{
 		// need to compute transformation matrix
 		Matrix4x4_CreateFromEntity( RI.objectMatrix, e->angles, e->origin, 1.0f );
