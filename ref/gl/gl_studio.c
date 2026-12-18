@@ -291,6 +291,12 @@ static void R_StudioShaderInit( void )
 
 	pglAttachObjectARB( g_studio_shader.program, g_studio_shader.vertex_shader );
 	pglAttachObjectARB( g_studio_shader.program, g_studio_shader.fragment_shader );
+	/* Keep attribute locations stable across compatibility drivers. */
+	pglBindAttribLocationARB( g_studio_shader.program, 0, "a_Position" );
+	pglBindAttribLocationARB( g_studio_shader.program, 1, "a_Normal" );
+	pglBindAttribLocationARB( g_studio_shader.program, 2, "a_Tangent" );
+	pglBindAttribLocationARB( g_studio_shader.program, 3, "a_TexCoord" );
+	pglBindAttribLocationARB( g_studio_shader.program, 4, "a_Color" );
 	pglLinkProgramARB( g_studio_shader.program );
 
 #if XASH_GLES
@@ -2705,6 +2711,41 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 {
 	if( g_studio.numelems == startelems )
 		return;
+
+#if !XASH_GLES && !XASH_GL_STATIC
+	/*
+	 * GLSL 1.20 compatibility path. Keep GLES1/NanoGL and core contexts on
+	 * the legacy path until their explicit matrix and texture interfaces
+	 * are available. The bound diffuse texture and fixed-function MVP are
+	 * already established by the surrounding Studio material code.
+	 */
+	if( g_studio_shader.initialized && glConfig.context != CONTEXT_TYPE_GL_CORE )
+	{
+		R_StudioShaderBegin();
+
+		pglBindBufferARB( GL_ARRAY_BUFFER_ARB, 0 );
+		pglEnableVertexAttribArrayARB( 0 );
+		pglVertexAttribPointerARB( 0, 3, GL_FLOAT, GL_FALSE, sizeof( vec3_t ), g_studio.arrayverts );
+		pglEnableVertexAttribArrayARB( 3 );
+		pglVertexAttribPointerARB( 3, 2, GL_FLOAT, GL_FALSE, sizeof( vec2_t ), g_studio.arraycoord );
+		if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ))
+		{
+			pglEnableVertexAttribArrayARB( 4 );
+			pglVertexAttribPointerARB( 4, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof( g_studio.arraycolor[0] ), g_studio.arraycolor );
+		}
+		else
+		{
+			pglDisableVertexAttribArrayARB( 4 );
+			pglVertexAttrib4fARB( 4, 1.0f, 1.0f, 1.0f, 1.0f );
+		}
+
+		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_DiffuseMap" ), 0 );
+		GL_DrawRangeElements( GL_TRIANGLES, startverts, g_studio.numverts - 1,
+			g_studio.numelems - startelems, GL_UNSIGNED_SHORT, &g_studio.arrayelems[startelems] );
+		R_StudioShaderEnd();
+		return;
+	}
+#endif
 
 	pglEnableClientState( GL_VERTEX_ARRAY );
 	pglVertexPointer( 3, GL_FLOAT, 12, g_studio.arrayverts );
