@@ -19,6 +19,7 @@ GNU General Public License for more details.
 #include "cvardef.h"
 #include "xash3d_mathlib.h"
 #include "ref_api.h"
+#include "crtlib.h"
 
 /*
  * this initially was made to be able to run full client
@@ -29,17 +30,46 @@ GNU General Public License for more details.
 static ref_api_t      gEngfuncs;
 static ref_globals_t *gpGlobals;
 
+#define NULLTEX_MAX 8192
+
+typedef struct nulltex_s
+{
+	int  width;
+	int  height;
+	char name[256];
+} nulltex_t;
+static nulltex_t nulltex[NULLTEX_MAX];
+
+static int R_AllocNullTexture( const char *name, int width, int height )
+{
+	for( int i = 0; i < ARRAYSIZE( nulltex ); i++ )
+	{
+		if( !COM_StringEmpty( nulltex[i].name ))
+			continue;
+
+		nulltex[i].width = width;
+		nulltex[i].height = height;
+		Q_strncpy( nulltex[i].name, name, sizeof( nulltex[i].name ));
+		return i + 1;
+	}
+
+	return 0;
+}
+
+static nulltex_t *R_TextureForID( unsigned int texnum )
+{
+	if( texnum == 0 || texnum > ARRAYSIZE( nulltex ))
+		return NULL;
+
+	return &nulltex[texnum - 1];
+}
+
 static void R_SimpleStub( void )
 {
 	;
 }
 
 static void R_SimpleStubInt( int unused )
-{
-	;
-}
-
-static void R_SimpleStubUInt( unsigned int unused )
 {
 	;
 }
@@ -118,7 +148,11 @@ static const byte *R_GetTextureOriginalBuffer( unsigned int idx )
 
 static int GL_LoadTextureFromBuffer( const char *name, rgbdata_t *pic, texFlags_t flags, qboolean update )
 {
-	return 0;
+	// the image is already decoded, so just register it
+	if( !pic )
+		return 0;
+
+	return R_AllocNullTexture( name, pic->width, pic->height );
 }
 
 static void GL_ProcessTexture( int texnum, float gamma, int topColor, int bottomColor )
@@ -203,7 +237,6 @@ static void CL_RunLightStyles( lightstyle_t *ls )
 
 }
 
-
 static qboolean Mod_ProcessRenderData( model_t *mod, qboolean create, const byte *buffer, size_t buffersize )
 {
 	return true;
@@ -234,17 +267,33 @@ static intptr_t RefGetParm( int parm, int arg )
 	if( parm == PARM_GL_CONTEXT_TYPE )
 		return CONTEXT_TYPE_SOFTWARE;
 
+	if( parm == PARM_TEX_WIDTH || parm == PARM_TEX_HEIGHT )
+	{
+		nulltex_t *tex = R_TextureForID( (unsigned int)arg );
+
+		if( tex && !COM_StringEmpty( tex->name ))
+			return parm == PARM_TEX_WIDTH ? tex->width : tex->height;
+	}
+
 	return 0;
 }
 
 static int GL_FindTexture( const char *name )
 {
+	for( int i = 0; i < ARRAYSIZE( nulltex ); i++ )
+	{
+		if( !COM_StringEmpty( nulltex[i].name ) && !strcmp( nulltex[i].name, name ))
+			return i + 1;
+	}
+
 	return 0;
 }
 
 static const char *GL_TextureName( unsigned int texnum )
 {
-	return NULL;
+	nulltex_t *tex = R_TextureForID( texnum );
+
+	return ( tex && !COM_StringEmpty( tex->name )) ? tex->name : NULL;
 }
 
 static const byte *GL_TextureData( unsigned int texnum )
@@ -254,12 +303,37 @@ static const byte *GL_TextureData( unsigned int texnum )
 
 static int GL_LoadTexture( const char *name, const byte *buf, size_t size, int flags )
 {
-	return 0;
+	rgbdata_t *pic;
+	int texnum;
+
+	texnum = GL_FindTexture( name );
+	if( texnum )
+		return texnum;
+
+	// decode via imagelib, exactly like the real renderers do; this is renderer
+	// independent, so "imagelib accepts it" is our definition of "it loaded"
+	pic = gEngfuncs.FS_LoadImage( name, buf, size );
+	if( !pic )
+		return 0;
+
+	texnum = R_AllocNullTexture( name, pic->width, pic->height );
+	gEngfuncs.FS_FreeImage( pic );
+
+	return texnum;
 }
 
 static int GL_CreateTexture( const char *name, int width, int height, const void *buffer, texFlags_t flags )
 {
-	return 0;
+	// no encoded image to decode here; the caller supplies the dimensions
+	return R_AllocNullTexture( name, width, height );
+}
+
+static void GL_FreeTexture( unsigned int texnum )
+{
+	nulltex_t *tex = R_TextureForID( texnum );
+
+	if( tex )
+		tex->name[0] = 0;
 }
 
 static void R_OverrideTextureSourceSize( unsigned int textnum, unsigned int srcWidth, unsigned int srcHeight )
@@ -404,7 +478,7 @@ static const ref_interface_t gReffuncs =
 	.GL_TextureName  = GL_TextureName,
 	.GL_TextureData  = GL_TextureData,
 	.GL_LoadTexture  = GL_LoadTexture,
-	.GL_FreeTexture  = R_SimpleStubUInt,
+	.GL_FreeTexture  = GL_FreeTexture,
 	.R_OverrideTextureSourceSize = R_OverrideTextureSourceSize,
 
 	.GL_UpdateTexture = GL_UpdateTexture,
