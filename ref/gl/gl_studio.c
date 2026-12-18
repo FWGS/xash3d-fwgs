@@ -243,10 +243,14 @@ static void R_StudioShaderDeleteProgram( void )
 {
 	if( g_studio_shader.program )
 	{
-		if( glConfig.context == CONTEXT_TYPE_GL_CORE || XASH_GLES )
+#if XASH_GLES
+		pglDeleteProgram( g_studio_shader.program );
+#else
+		if( glConfig.context == CONTEXT_TYPE_GL_CORE )
 			pglDeleteProgram( g_studio_shader.program );
 		else
 			pglDeleteObjectARB( g_studio_shader.program );
+#endif
 		g_studio_shader.program = 0;
 	}
 }
@@ -289,10 +293,14 @@ static void R_StudioShaderInit( void )
 	pglAttachObjectARB( g_studio_shader.program, g_studio_shader.fragment_shader );
 	pglLinkProgramARB( g_studio_shader.program );
 
-	if( glConfig.context == CONTEXT_TYPE_GL_CORE || XASH_GLES )
+#if XASH_GLES
+	pglGetProgramiv( g_studio_shader.program, GL_OBJECT_LINK_STATUS_ARB, (GLuint *)&linked );
+#else
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
 		pglGetProgramiv( g_studio_shader.program, GL_OBJECT_LINK_STATUS_ARB, (GLuint *)&linked );
 	else
 		pglGetObjectParameterivARB( g_studio_shader.program, GL_OBJECT_LINK_STATUS_ARB, &linked );
+#endif
 
 	if( !linked )
 		goto failed;
