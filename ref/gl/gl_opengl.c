@@ -1406,9 +1406,10 @@ R_Shutdown
 */
 void R_Shutdown( void )
 {
-	R_StudioShutdown();
 	if( !glw_state.initialized )
 		return;
+
+	R_StudioShutdown();
 
 	GL_RemoveCommands();
 	GL_FreeRenderTargets();
