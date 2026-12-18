@@ -132,6 +132,8 @@ typedef struct
 
 	// drawelements renderer
 	vec3_t			arrayverts[MAXSTUDIOVERTS];
+	vec3_t			arraynormals[MAXSTUDIOVERTS];
+	vec4_t			arraytangents[MAXSTUDIOVERTS];
 	vec2_t			arraycoord[MAXSTUDIOVERTS];
 	unsigned short	arrayelems[MAXSTUDIOVERTS*6];
 	GLubyte			arraycolor[MAXSTUDIOVERTS][4];
@@ -1816,6 +1818,64 @@ static void R_StudioBuildTangents( short *commands, vec3_t *pstudioverts, int nu
 	}
 }
 
+
+/*
+====================
+R_StudioGetTangentFrame
+
+Build a skinned tangent frame for the expanded Studio draw-element vertex.
+The result remains in model space; the eventual GLSL path applies the entity
+normal matrix to all three vectors.
+====================
+*/
+static qboolean R_StudioGetTangentFrame( int normalIndex, vec3_t *pstudionorms, vec3_t normal, vec4_t tangent4 )
+{
+	vec3_t tangent, bitangent;
+	matrix3x4 skinMat;
+
+	if( normalIndex < 0 || normalIndex >= m_pSubModel->numnorms )
+		return false;
+
+	if( FBitSet( m_pStudioHeader->flags, STUDIO_HAS_BONEWEIGHTS ) &&
+		m_pSubModel->blendnorminfoindex != 0 && m_pSubModel->blendvertinfoindex != 0 )
+	{
+		mstudioboneweight_t *pnormweight = (mstudioboneweight_t *)((byte *)m_pStudioHeader + m_pSubModel->blendnorminfoindex);
+		R_StudioComputeSkinMatrix( &pnormweight[normalIndex], skinMat );
+		Matrix3x4_VectorRotate( skinMat, g_studio.tangents[normalIndex], tangent );
+		Matrix3x4_VectorRotate( skinMat, g_studio.bitangents[normalIndex], bitangent );
+		VectorCopy( g_studio.norms[normalIndex], normal );
+	}
+	else
+	{
+		byte *pnormbone = (byte *)m_pStudioHeader + m_pSubModel->norminfoindex;
+		int bone = pnormbone[normalIndex];
+		if( bone < 0 || bone >= m_pStudioHeader->numbones )
+			return false;
+		Matrix3x4_VectorRotate( g_studio.bonestransform[bone], pstudionorms[normalIndex], normal );
+		Matrix3x4_VectorRotate( g_studio.bonestransform[bone], g_studio.tangents[normalIndex], tangent );
+		Matrix3x4_VectorRotate( g_studio.bonestransform[bone], g_studio.bitangents[normalIndex], bitangent );
+	}
+
+	float length = sqrtf( DotProduct( normal, normal ));
+	if( length <= 0.000001f )
+		return false;
+	VectorScale( normal, 1.0f / length, normal );
+
+	VectorMA( tangent, -DotProduct( tangent, normal ), normal, tangent );
+	length = sqrtf( DotProduct( tangent, tangent ));
+	if( length <= 0.000001f )
+		return false;
+	VectorScale( tangent, 1.0f / length, tangent );
+
+	float handedness = normal[0] * ( tangent[1] * bitangent[2] - tangent[2] * bitangent[1] )
+		+ normal[1] * ( tangent[2] * bitangent[0] - tangent[0] * bitangent[2] )
+		+ normal[2] * ( tangent[0] * bitangent[1] - tangent[1] * bitangent[0] );
+
+	VectorCopy( tangent, tangent4 );
+	tangent4[3] = handedness < 0.0f ? -1.0f : 1.0f;
+	return true;
+}
+
 static qboolean R_StudioBumpNormal( int normalIndex, const short *command, vec3_t *pstudionorms, vec3_t normal )
 {
 	vec3_t baseNormal, tangent, bitangent, mapped;
@@ -2264,6 +2324,12 @@ static void R_StudioBuildArrayNormalMesh( short *ptricmds, vec3_t *pstudionorms,
 			g_studio.arraycoord[g_studio.numverts][1] = ptricmds[3] * t;
 
 			VectorCopy( g_studio.verts[ptricmds[0]], g_studio.arrayverts[g_studio.numverts] );
+			if( !R_StudioGetTangentFrame( ptricmds[1], pstudionorms, g_studio.arraynormals[g_studio.numverts], g_studio.arraytangents[g_studio.numverts] ))
+			{
+				VectorCopy( pstudionorms[ptricmds[1]], g_studio.arraynormals[g_studio.numverts] );
+				VectorClear( g_studio.arraytangents[g_studio.numverts] );
+				g_studio.arraytangents[g_studio.numverts][3] = 1.0f;
+			}
 			g_studio.numverts++;
 		}
 	}
