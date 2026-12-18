@@ -36,9 +36,9 @@ void main()
     vec3 H = normalize(L + V);
     float diffuse = max(dot(N, L), 0.0);
     float ndotv = max(dot(N, V), 0.0);
-    float fresnel = pow(1.0 - ndotv, max(uFresnelPower, 0.001));
+    float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, max(uFresnelPower, 0.001));
 
-    float gloss = 1.0;
+    float gloss = 0.0;
     if (uUseGlossMap > 0.5)
         gloss = texture(uGlossMap, vTexCoord).r;
 
