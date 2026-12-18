@@ -24,7 +24,7 @@ CVAR_DEFINE_AUTO( gl_stencilbits, "8", FCVAR_GLCONFIG|FCVAR_READ_ONLY, "pixelfor
 CVAR_DEFINE_AUTO( gl_overbright, "1", FCVAR_GLCONFIG, "overbrights" );
 CVAR_DEFINE_AUTO( gl_overbright_studio, "0", FCVAR_GLCONFIG, "apply overbright lighting to studio models (0-1)" );
 CVAR_DEFINE_AUTO( gl_bump, "0", FCVAR_GLCONFIG, "use per-vertex maps in materials/<model>/<texture>_normal.tga (0-1)" );
-CVAR_DEFINE_AUTO( gl_specular, "0", FCVAR_GLCONFIG, "use reflection environment map in materials/<model>/<texture>_gloss.tga (0-1)" );
+CVAR_DEFINE_AUTO( gl_specular, "0", FCVAR_GLCONFIG, "enable environment reflections using materials/<model>/<texture>_gloss.tga (0-1)" );
 CVAR_DEFINE_AUTO( gl_roughness, "0", FCVAR_GLCONFIG, "roughen specular reflections on viewmodels (0-1)" );
 CVAR_DEFINE_AUTO( gl_pbr, "0", FCVAR_GLCONFIG, "apply procedural woven fabric shading to viewmodels (0-1)" );
 CVAR_DEFINE_AUTO( gl_pbr_reflection, "0", FCVAR_GLCONFIG, "enable Fresnel fabric reflections on viewmodels using roughness/specular maps (0-1)" );
