@@ -78,6 +78,11 @@ typedef struct
 	sortedmesh_t	meshes[MAXSTUDIOMESHES];	// sorted meshes
 	vec3_t		verts[MAXSTUDIOVERTS];
 	vec3_t		norms[MAXSTUDIOVERTS];
+	vec3_t		tangents[MAXSTUDIOVERTS];
+	vec3_t		bitangents[MAXSTUDIOVERTS];
+	rgbdata_t		*normalmap;
+	int		texturewidth;
+	int		textureheight;
 
 	// lighting state
 	float		ambientlight;
@@ -127,6 +132,8 @@ static cvar_t			*cl_righthand = NULL;
 
 static r_studio_interface_t	*pStudioDraw;
 static studio_draw_state_t	g_studio;		// global studio state
+static rgbdata_t			*r_studio_normalmaps[MAX_TEXTURES];
+static qboolean			r_studio_normalmaps_checked[MAX_TEXTURES];
 
 // global variables
 static qboolean m_fDoRemap;
@@ -1365,6 +1372,8 @@ static void R_StudioLighting( float *lv, int bone, int flags, vec3_t normal )
 		illum = Q_max( illum, 0.0f );
 	}
 
+	if( gl_overbright_studio.value )
+		illum *= 2.0f;
 	illum = Q_min( illum, 255.0f );
 
 	*lv = LightToTexGamma( illum * 4 ) / 1023.0f;
@@ -1429,11 +1438,249 @@ static void R_LightLambert( vec4_t light[MAX_LOCALLIGHTS], const vec3_t normal, 
 	}
 }
 
+static qboolean R_StudioSampleNormalMap( const rgbdata_t *image, float s, float t, vec3_t normal )
+{
+	if( !image || !image->buffer || image->width == 0 || image->height == 0 )
+		return false;
+
+	int channels, red = 0, green = 1, blue = 2;
+	switch( image->type )
+	{
+	case PF_RGBA_32: channels = 4; break;
+	case PF_BGRA_32: channels = 4; red = 2; blue = 0; break;
+	case PF_RGB_24: channels = 3; break;
+	case PF_BGR_24: channels = 3; red = 2; blue = 0; break;
+	default: return false;
+	}
+
+	s -= floorf( s );
+	t -= floorf( t );
+	int x = bound( 0, (int)( s * image->width ), image->width - 1 );
+	int y = bound( 0, (int)( t * image->height ), image->height - 1 );
+	size_t offset = ((size_t)y * image->width + x) * channels;
+	if( offset + channels > image->size )
+		return false;
+
+	const byte *pixel = image->buffer + offset;
+	normal[0] = pixel[red] * ( 2.0f / 255.0f ) - 1.0f;
+	normal[1] = pixel[green] * ( 2.0f / 255.0f ) - 1.0f;
+	normal[2] = pixel[blue] * ( 2.0f / 255.0f ) - 1.0f;
+	float length = sqrtf( DotProduct( normal, normal ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( normal, 1.0f / length, normal );
+	return true;
+}
+
+static rgbdata_t *R_StudioFindNormalMap( model_t *mod, mstudiotexture_t *texture )
+{
+	if( !mod || !texture )
+		return NULL;
+
+	int diffuse = texture->index;
+	if( !gl_bump.value || !Mod_AllowMaterials() || diffuse <= 0 || diffuse == tr.defaultTexture || diffuse >= MAX_TEXTURES )
+		return NULL;
+
+	if( r_studio_normalmaps_checked[diffuse] )
+		return r_studio_normalmaps[diffuse];
+
+	r_studio_normalmaps_checked[diffuse] = true;
+	char modelname[MAX_OSPATH], texturename[MAX_OSPATH], path[MAX_OSPATH];
+	Q_strncpy( modelname, mod->name, sizeof( modelname ));
+	COM_StripExtension( modelname );
+	COM_FileBase( texture->name, texturename, sizeof( texturename ));
+
+	if( R_SearchForTextureReplacement( path, sizeof( path ), modelname, "materials/%s/%s_normal.tga", modelname, texturename ))
+	{
+		r_studio_normalmaps[diffuse] = gEngfuncs.FS_LoadImage( path, NULL, 0 );
+		if( r_studio_normalmaps[diffuse] )
+			R_TextureReplacementReport( modelname, 1, path );
+		else
+		{
+			R_TextureReplacementReport( modelname, -1, path );
+			gEngfuncs.Con_Printf( S_ERROR "%s: failed to load studio normal map %s\n", __func__, path );
+		}
+	}
+
+	return r_studio_normalmaps[diffuse];
+}
+
+static void R_StudioGetCommandTexcoord( const short *command, float *s, float *t )
+{
+	if( FBitSet( g_nFaceFlags, STUDIO_NF_UV_COORDS ))
+	{
+		*s = HalfToFloat( command[2] );
+		*t = HalfToFloat( command[3] );
+	}
+	else
+	{
+		*s = g_studio.texturewidth ? (float)command[2] / g_studio.texturewidth : 0.0f;
+		*t = g_studio.textureheight ? (float)command[3] / g_studio.textureheight : 0.0f;
+	}
+}
+
+static void R_StudioAccumulateTangent( const short *a, const short *b, const short *c, vec3_t *pstudioverts, int numnorms )
+{
+	int normalIndices[3] = { a[1], b[1], c[1] };
+	if( normalIndices[0] < 0 || normalIndices[0] >= numnorms ||
+		normalIndices[1] < 0 || normalIndices[1] >= numnorms ||
+		normalIndices[2] < 0 || normalIndices[2] >= numnorms )
+		return;
+
+	float s0, t0, s1, t1, s2, t2;
+	R_StudioGetCommandTexcoord( a, &s0, &t0 );
+	R_StudioGetCommandTexcoord( b, &s1, &t1 );
+	R_StudioGetCommandTexcoord( c, &s2, &t2 );
+
+	float du1 = s1 - s0, dv1 = t1 - t0;
+	float du2 = s2 - s0, dv2 = t2 - t0;
+	float denom = du1 * dv2 - du2 * dv1;
+	if( fabsf( denom ) < 0.000001f )
+		return;
+
+	vec3_t edge1, edge2, tangent, bitangent;
+	VectorSubtract( pstudioverts[b[0]], pstudioverts[a[0]], edge1 );
+	VectorSubtract( pstudioverts[c[0]], pstudioverts[a[0]], edge2 );
+	float reciprocal = 1.0f / denom;
+	for( int i = 0; i < 3; i++ )
+	{
+		tangent[i] = ( edge1[i] * dv2 - edge2[i] * dv1 ) * reciprocal;
+		bitangent[i] = ( edge2[i] * du1 - edge1[i] * du2 ) * reciprocal;
+	}
+
+	for( int i = 0; i < 3; i++ )
+	{
+		VectorAdd( g_studio.tangents[normalIndices[i]], tangent, g_studio.tangents[normalIndices[i]] );
+		VectorAdd( g_studio.bitangents[normalIndices[i]], bitangent, g_studio.bitangents[normalIndices[i]] );
+	}
+}
+
+static void R_StudioBuildTangents( short *commands, vec3_t *pstudioverts, int numnorms )
+{
+	memset( g_studio.tangents, 0, sizeof( vec3_t ) * numnorms );
+	memset( g_studio.bitangents, 0, sizeof( vec3_t ) * numnorms );
+
+	int count;
+	while(( count = *( commands++ )))
+	{
+		qboolean fan = count < 0;
+		if( fan )
+			count = -count;
+
+		short *first = NULL, *previous = NULL, *previous2 = NULL;
+		for( int i = 0; i < count; i++, commands += 4 )
+		{
+			if( i == 0 )
+			{
+				first = commands;
+				continue;
+			}
+			if( i == 1 )
+			{
+				previous = commands;
+				previous2 = first;
+				continue;
+			}
+
+			if( fan )
+				R_StudioAccumulateTangent( first, previous, commands, pstudioverts, numnorms );
+			else
+				R_StudioAccumulateTangent( previous2, previous, commands, pstudioverts, numnorms );
+
+			previous2 = previous;
+			previous = commands;
+		}
+	}
+}
+
+static qboolean R_StudioBumpNormal( int normalIndex, const short *command, vec3_t *pstudionorms, vec3_t normal )
+{
+	vec3_t baseNormal, tangent, bitangent, mapped;
+	float s, t;
+
+	if( normalIndex < 0 || normalIndex >= m_pSubModel->numnorms )
+		return false;
+
+	if( FBitSet( m_pStudioHeader->flags, STUDIO_HAS_BONEWEIGHTS ) &&
+		m_pSubModel->blendnorminfoindex != 0 && m_pSubModel->blendvertinfoindex != 0 )
+	{
+		mstudioboneweight_t *pnormweight = (mstudioboneweight_t *)((byte *)m_pStudioHeader + m_pSubModel->blendnorminfoindex);
+		matrix3x4 skinMat;
+		R_StudioComputeSkinMatrix( &pnormweight[normalIndex], skinMat );
+		Matrix3x4_VectorRotate( skinMat, g_studio.tangents[normalIndex], tangent );
+		Matrix3x4_VectorRotate( skinMat, g_studio.bitangents[normalIndex], bitangent );
+		VectorCopy( g_studio.norms[normalIndex], baseNormal );
+	}
+	else
+	{
+		VectorCopy( g_studio.tangents[normalIndex], tangent );
+		VectorCopy( g_studio.bitangents[normalIndex], bitangent );
+		VectorCopy( pstudionorms[normalIndex], baseNormal );
+	}
+
+	R_StudioGetCommandTexcoord( command, &s, &t );
+	float length = sqrtf( DotProduct( baseNormal, baseNormal ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( baseNormal, 1.0f / length, baseNormal );
+
+	length = sqrtf( DotProduct( tangent, tangent ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( tangent, 1.0f / length, tangent );
+
+	VectorMA( tangent, -DotProduct( tangent, baseNormal ), baseNormal, tangent );
+	length = sqrtf( DotProduct( tangent, tangent ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( tangent, 1.0f / length, tangent );
+
+	VectorMA( bitangent, -DotProduct( bitangent, baseNormal ), baseNormal, bitangent );
+	VectorMA( bitangent, -DotProduct( bitangent, tangent ), tangent, bitangent );
+	length = sqrtf( DotProduct( bitangent, bitangent ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( bitangent, 1.0f / length, bitangent );
+	if( !R_StudioSampleNormalMap( g_studio.normalmap, s, t, mapped ))
+		return false;
+
+	VectorScale( tangent, mapped[0], normal );
+	VectorMA( normal, mapped[1], bitangent, normal );
+	VectorMA( normal, mapped[2], baseNormal, normal );
+	length = sqrtf( DotProduct( normal, normal ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( normal, 1.0f / length, normal );
+	return true;
+}
+
 static void R_StudioSetColorArray( short *ptricmds, vec3_t *pstudionorms, byte *color )
 {
 	float	*lv = (float *)g_studio.lightvalues[ptricmds[1]];
 
 	color[3] = tr.blend * 255;
+	if( g_studio.normalmap && !( g_nFaceFlags & ( STUDIO_NF_CHROME|STUDIO_NF_FULLBRIGHT|STUDIO_NF_ADDITIVE )) )
+	{
+		vec3_t normal;
+		if( R_StudioBumpNormal( ptricmds[1], ptricmds, pstudionorms, normal ))
+		{
+			int bone = -1;
+			if( !( FBitSet( m_pStudioHeader->flags, STUDIO_HAS_BONEWEIGHTS ) &&
+				m_pSubModel->blendnorminfoindex != 0 && m_pSubModel->blendvertinfoindex != 0 ))
+			{
+				byte *pnormbone = (byte *)m_pStudioHeader + m_pSubModel->norminfoindex;
+				bone = pnormbone[ptricmds[1]];
+			}
+
+			float lightlevel;
+			vec3_t colorValue;
+			R_StudioLighting( &lightlevel, bone, g_nFaceFlags, normal );
+			VectorScale( g_studio.lightcolor, lightlevel, colorValue );
+			R_LightLambert( g_studio.lightpos[ptricmds[0]], normal, colorValue, color );
+			return;
+		}
+	}
+
 	R_LightLambert( g_studio.lightpos[ptricmds[0]], pstudionorms[ptricmds[1]], lv, color );
 }
 
@@ -2098,6 +2345,11 @@ static void R_StudioDrawPoints( void )
 		short *ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
 
 		g_nFaceFlags = ptexture[pskinref[pmesh->skinref]].flags | g_nForceFaceFlags;
+		g_studio.normalmap = R_StudioFindNormalMap( RI.currentmodel, &ptexture[pskinref[pmesh->skinref]] );
+		g_studio.texturewidth = ptexture[pskinref[pmesh->skinref]].width;
+		g_studio.textureheight = ptexture[pskinref[pmesh->skinref]].height;
+		if( g_studio.normalmap && !( g_nFaceFlags & ( STUDIO_NF_CHROME|STUDIO_NF_FULLBRIGHT|STUDIO_NF_ADDITIVE )) )
+			R_StudioBuildTangents( ptricmds, pstudioverts, m_pSubModel->numnorms );
 
 		float s = 1.0f / (float)ptexture[pskinref[pmesh->skinref]].width;
 		float t = 1.0f / (float)ptexture[pskinref[pmesh->skinref]].height;
@@ -3523,6 +3775,13 @@ void Mod_StudioUnloadTextures( void *data )
 	{
 		if( ptexture[i].index == tr.defaultTexture )
 			continue;
+		if( ptexture[i].index > 0 && ptexture[i].index < MAX_TEXTURES )
+		{
+			if( r_studio_normalmaps[ptexture[i].index] )
+				gEngfuncs.FS_FreeImage( r_studio_normalmaps[ptexture[i].index] );
+			r_studio_normalmaps[ptexture[i].index] = NULL;
+			r_studio_normalmaps_checked[ptexture[i].index] = false;
+		}
 		GL_FreeTexture( ptexture[i].index );
 	}
 }
