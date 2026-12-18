@@ -1696,7 +1696,7 @@ static void R_StudioApplyFresnelReflection( const short *command, byte *color )
     // Gloss mapping
     float gloss = R_StudioSampleMaterialMap(
         g_studio.materialmaps[STUDIO_MATERIAL_GLOSS],
-        s, t, 0.5f
+        s, t, 0.0f
     );
 
     gloss = bound( 0.0f, gloss, 1.0f );
