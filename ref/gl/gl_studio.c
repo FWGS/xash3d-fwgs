@@ -314,6 +314,101 @@ failed:
 }
 #endif /* !XASH_GL_STATIC */
 
+
+#if !XASH_GL_STATIC
+/*
+ * Scoped Studio GLSL state. The legacy renderer remains the default; these
+ * helpers let a future GLSL draw path restore every vertex attribute it
+ * touches without leaking program, VBO, or attribute state to other passes.
+ */
+#define STUDIO_SHADER_ATTRIB_COUNT 5
+
+typedef struct studio_shader_attrib_state_s
+{
+	GLint enabled;
+	GLint size;
+	GLint type;
+	GLint normalized;
+	GLint stride;
+	GLint buffer;
+	GLvoid *pointer;
+} studio_shader_attrib_state_t;
+
+static struct
+{
+	GLint program;
+	GLint array_buffer;
+	studio_shader_attrib_state_t attrib[STUDIO_SHADER_ATTRIB_COUNT];
+	qboolean active;
+} g_studio_shader_saved;
+
+void R_StudioShaderBegin( void )
+{
+	int i;
+
+	if( !g_studio_shader.initialized || g_studio_shader_saved.active )
+		return;
+
+	pglGetIntegerv( GL_CURRENT_PROGRAM, &g_studio_shader_saved.program );
+	pglGetIntegerv( GL_ARRAY_BUFFER_BINDING_ARB, &g_studio_shader_saved.array_buffer );
+
+	for( i = 0; i < STUDIO_SHADER_ATTRIB_COUNT; i++ )
+	{
+		studio_shader_attrib_state_t *state = &g_studio_shader_saved.attrib[i];
+
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_ENABLED_ARB, &state->enabled );
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_SIZE_ARB, &state->size );
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_TYPE_ARB, &state->type );
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED_ARB, &state->normalized );
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_STRIDE_ARB, &state->stride );
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING_ARB, &state->buffer );
+		pglGetVertexAttribPointervARB( i, GL_VERTEX_ATTRIB_ARRAY_POINTER_ARB, &state->pointer );
+	}
+
+#if XASH_GLES
+	pglUseProgram( g_studio_shader.program );
+#else
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		pglUseProgram( g_studio_shader.program );
+	else
+		pglUseProgramObjectARB( g_studio_shader.program );
+#endif
+	g_studio_shader_saved.active = true;
+}
+
+void R_StudioShaderEnd( void )
+{
+	int i;
+
+	if( !g_studio_shader_saved.active )
+		return;
+
+	for( i = 0; i < STUDIO_SHADER_ATTRIB_COUNT; i++ )
+	{
+		studio_shader_attrib_state_t *state = &g_studio_shader_saved.attrib[i];
+
+		pglBindBufferARB( GL_ARRAY_BUFFER_ARB, state->buffer );
+		pglVertexAttribPointerARB( i, state->size, state->type,
+			state->normalized ? GL_TRUE : GL_FALSE, state->stride, state->pointer );
+		if( state->enabled )
+			pglEnableVertexAttribArrayARB( i );
+		else
+			pglDisableVertexAttribArrayARB( i );
+	}
+
+	pglBindBufferARB( GL_ARRAY_BUFFER_ARB, g_studio_shader_saved.array_buffer );
+#if XASH_GLES
+	pglUseProgram( g_studio_shader_saved.program );
+#else
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		pglUseProgram( g_studio_shader_saved.program );
+	else
+		pglUseProgramObjectARB( g_studio_shader_saved.program );
+#endif
+	g_studio_shader_saved.active = false;
+}
+#endif /* !XASH_GL_STATIC */
+
 static qboolean m_fDoRemap;
 static mstudiomodel_t *m_pSubModel;
 static mstudiobodyparts_t *m_pBodyPart;

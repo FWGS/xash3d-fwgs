@@ -465,6 +465,10 @@ void R_DrawSpriteModel( cl_entity_t *e );
 //
 void R_StudioInit( void );
 void R_StudioShutdown( void );
+#if !XASH_GL_STATIC
+void R_StudioShaderBegin( void );
+void R_StudioShaderEnd( void );
+#endif
 studiohdr_t *R_StudioGetHeader( void );
 void R_StudioLerpMovement( cl_entity_t *e, double time, vec3_t origin, vec3_t angles );
 struct mstudiotex_s *R_StudioGetTexture( cl_entity_t *e );
