@@ -22,8 +22,8 @@ back cleanly if compilation or linking fails.
 
 Before enabling this path, the integration must:
 1. Generate tangents from the existing Studio mesh data and upload them.
-2. Supply a correct view-space position/direction (the current MVP-only
-   placeholder direction must be replaced with camera-space data).
+2. Upload the model-view matrix and normal matrix so view direction,
+   normals, and tangents are evaluated in a consistent view space.
 3. Compile and link the selected GLSL variant and validate all required
    attributes/uniforms.
 4. Restore the previous program and texture state after each Studio pass.
