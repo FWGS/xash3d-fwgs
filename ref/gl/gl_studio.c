@@ -161,6 +161,151 @@ static const char *r_studio_materialmap_names[STUDIO_MATERIAL_COUNT] =
     "gloss"
 };
 // global variables
+
+/*
+ * Studio GLSL program lifecycle.
+ * The program is created only while a valid GL context is current.
+ * Rendering integration is intentionally separate from this lifecycle.
+ */
+#if !XASH_GL_STATIC
+typedef struct studio_shader_state_s
+{
+	GLhandleARB program;
+	GLhandleARB vertex_shader;
+	GLhandleARB fragment_shader;
+	qboolean initialized;
+} studio_shader_state_t;
+
+static studio_shader_state_t g_studio_shader;
+
+static const char *R_StudioShaderVertexSource( void )
+{
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return
+			"#version 330 core\n"
+			"layout(location=0) in vec3 a_Position;\n"
+			"layout(location=1) in vec3 a_Normal;\n"
+			"layout(location=2) in vec4 a_Tangent;\n"
+			"layout(location=3) in vec2 a_TexCoord;\n"
+			"layout(location=4) in vec4 a_Color;\n"
+			"out vec2 v_TexCoord; out vec4 v_Color;\n"
+			"void main(){ gl_Position=vec4(a_Position,1.0); v_TexCoord=a_TexCoord; v_Color=a_Color; }\n";
+#if XASH_GLES
+	return
+		"attribute vec3 a_Position; attribute vec3 a_Normal; attribute vec4 a_Tangent;\n"
+		"attribute vec2 a_TexCoord; attribute vec4 a_Color;\n"
+		"varying vec2 v_TexCoord; varying vec4 v_Color;\n"
+		"void main(){ gl_Position=vec4(a_Position,1.0); v_TexCoord=a_TexCoord; v_Color=a_Color; }\n";
+#else
+	return
+		"#version 120\n"
+		"attribute vec3 a_Position; attribute vec3 a_Normal; attribute vec4 a_Tangent;\n"
+		"attribute vec2 a_TexCoord; attribute vec4 a_Color;\n"
+		"varying vec2 v_TexCoord; varying vec4 v_Color;\n"
+		"void main(){ gl_Position=gl_ModelViewProjectionMatrix*vec4(a_Position,1.0); v_TexCoord=a_TexCoord; v_Color=a_Color; }\n";
+#endif
+}
+
+static const char *R_StudioShaderFragmentSource( void )
+{
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return
+			"#version 330 core\n"
+			"in vec2 v_TexCoord; in vec4 v_Color; out vec4 out_Color;\n"
+			"uniform sampler2D u_DiffuseMap;\n"
+			"void main(){ out_Color=texture(u_DiffuseMap,v_TexCoord)*v_Color; }\n";
+#if XASH_GLES
+	return
+		"precision mediump float; varying vec2 v_TexCoord; varying vec4 v_Color;\n"
+		"uniform sampler2D u_DiffuseMap;\n"
+		"void main(){ gl_FragColor=texture2D(u_DiffuseMap,v_TexCoord)*v_Color; }\n";
+#else
+	return
+		"#version 120\n"
+		"varying vec2 v_TexCoord; varying vec4 v_Color; uniform sampler2D u_DiffuseMap;\n"
+		"void main(){ gl_FragColor=texture2D(u_DiffuseMap,v_TexCoord)*v_Color; }\n";
+#endif
+}
+
+static qboolean R_StudioCompileShader( GLhandleARB shader, const char *source )
+{
+	GLint compiled = 0;
+	const GLcharARB *sources[1];
+
+	sources[0] = (const GLcharARB *)source;
+	pglShaderSourceARB( shader, 1, sources, NULL );
+	pglCompileShaderARB( shader );
+	pglGetObjectParameterivARB( shader, GL_OBJECT_COMPILE_STATUS_ARB, &compiled );
+	return compiled ? true : false;
+}
+
+static void R_StudioShaderDeleteProgram( void )
+{
+	if( g_studio_shader.program )
+	{
+		if( glConfig.context == CONTEXT_TYPE_GL_CORE || XASH_GLES )
+			pglDeleteProgram( g_studio_shader.program );
+		else
+			pglDeleteObjectARB( g_studio_shader.program );
+		g_studio_shader.program = 0;
+	}
+}
+
+static void R_StudioShaderShutdown( void )
+{
+	if( g_studio_shader.vertex_shader )
+		pglDeleteObjectARB( g_studio_shader.vertex_shader );
+	if( g_studio_shader.fragment_shader )
+		pglDeleteObjectARB( g_studio_shader.fragment_shader );
+	g_studio_shader.vertex_shader = 0;
+	g_studio_shader.fragment_shader = 0;
+	R_StudioShaderDeleteProgram();
+	g_studio_shader.initialized = false;
+}
+
+static void R_StudioShaderInit( void )
+{
+	GLint linked = 0;
+
+	R_StudioShaderShutdown();
+	if( !GL_Support( GL_SHADER_OBJECTS_EXT ))
+		return;
+
+	g_studio_shader.vertex_shader = pglCreateShaderObjectARB( GL_VERTEX_SHADER_ARB );
+	g_studio_shader.fragment_shader = pglCreateShaderObjectARB( GL_FRAGMENT_SHADER_ARB );
+	if( !g_studio_shader.vertex_shader || !g_studio_shader.fragment_shader )
+		goto failed;
+
+	if( !R_StudioCompileShader( g_studio_shader.vertex_shader, R_StudioShaderVertexSource() ))
+		goto failed;
+	if( !R_StudioCompileShader( g_studio_shader.fragment_shader, R_StudioShaderFragmentSource() ))
+		goto failed;
+
+	g_studio_shader.program = pglCreateProgramObjectARB();
+	if( !g_studio_shader.program )
+		goto failed;
+
+	pglAttachObjectARB( g_studio_shader.program, g_studio_shader.vertex_shader );
+	pglAttachObjectARB( g_studio_shader.program, g_studio_shader.fragment_shader );
+	pglLinkProgramARB( g_studio_shader.program );
+
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE || XASH_GLES )
+		pglGetProgramiv( g_studio_shader.program, GL_OBJECT_LINK_STATUS_ARB, (GLuint *)&linked );
+	else
+		pglGetObjectParameterivARB( g_studio_shader.program, GL_OBJECT_LINK_STATUS_ARB, &linked );
+
+	if( !linked )
+		goto failed;
+
+	g_studio_shader.initialized = true;
+	return;
+
+failed:
+	R_StudioShaderShutdown();
+	gEngfuncs.Con_Printf( "Studio GLSL: initialization failed; using legacy renderer\\n" );
+}
+#endif /* !XASH_GL_STATIC */
+
 static qboolean m_fDoRemap;
 static mstudiomodel_t *m_pSubModel;
 static mstudiobodyparts_t *m_pBodyPart;
@@ -178,6 +323,9 @@ R_StudioInit
 */
 void R_StudioInit( void )
 {
+#if !XASH_GL_STATIC
+	R_StudioShaderInit();
+#endif
 
 #if XASH_PSVITA
 	// don't do the same array-building work twice since that's what our FFP shim does anyway
@@ -189,6 +337,21 @@ void R_StudioInit( void )
 	g_studio.interpolate = true;
 	g_studio.framecount = 0;
 	m_fDoRemap = false;
+}
+
+
+/*
+====================
+R_StudioShutdown
+
+Release Studio GL resources while the context is still current.
+====================
+*/
+void R_StudioShutdown( void )
+{
+#if !XASH_GL_STATIC
+	R_StudioShaderShutdown();
+#endif
 }
 
 /*

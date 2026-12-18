@@ -1406,6 +1406,7 @@ R_Shutdown
 */
 void R_Shutdown( void )
 {
+	R_StudioShutdown();
 	if( !glw_state.initialized )
 		return;
 
