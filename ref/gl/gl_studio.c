@@ -3256,7 +3256,7 @@ static void R_StudioRenderSpecular( void )
 	int renderfx = RI.currententity->curstate.renderfx;
 	g_studio.chromeRoughness = RI.currententity == tr.viewent ? bound( 0.0f, gl_roughness.value, 1.0f ) : 0.0f;
 	g_studio.pbrReflectionPass = RI.currententity == tr.viewent && gl_pbr_reflection.value;
-	g_studio.fresnelReflectionPass = gl_fresnel.value > 0.0f;
+	g_studio.fresnelReflectionPass = r_fresnel.value > 0.0f;
 	if( renderfx == kRenderFxGlowShell )
 		RI.currententity->curstate.renderfx = kRenderFxNone;
 
@@ -3299,7 +3299,7 @@ static void R_StudioRenderModel( void )
 		R_StudioRenderFinal( );
 	}
 
-	if( gl_specular.value || gl_fresnel.value || ( RI.currententity == tr.viewent && gl_pbr_reflection.value ))
+	if( gl_specular.value || r_fresnel.value || ( RI.currententity == tr.viewent && gl_pbr_reflection.value ))
 		R_StudioRenderSpecular();
 }
 
