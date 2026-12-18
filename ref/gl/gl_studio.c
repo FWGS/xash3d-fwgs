@@ -3076,6 +3076,20 @@ static void R_StudioRenderFinal( void )
 	R_StudioRestoreRenderer();
 }
 
+static void R_StudioRenderSpecular( void )
+{
+	int renderfx = RI.currententity->curstate.renderfx;
+	if( renderfx == kRenderFxGlowShell )
+		RI.currententity->curstate.renderfx = kRenderFxNone;
+
+	R_StudioSetForceFaceFlags( STUDIO_NF_CHROME );
+	TriSpriteTexture( gEngfuncs.GetDefaultSprite( REF_CHROME_SPRITE ), 0 );
+	R_StudioRenderFinal();
+	R_StudioSetForceFaceFlags( 0 );
+
+	RI.currententity->curstate.renderfx = renderfx;
+}
+
 /*
 ====================
 StudioRenderModel
@@ -3103,6 +3117,9 @@ static void R_StudioRenderModel( void )
 	{
 		R_StudioRenderFinal( );
 	}
+
+	if( gl_specular.value )
+		R_StudioRenderSpecular();
 }
 
 /*

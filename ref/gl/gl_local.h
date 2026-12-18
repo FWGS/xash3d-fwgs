@@ -794,6 +794,7 @@ extern convar_t	gl_stencilbits;
 extern convar_t	gl_overbright;
 extern convar_t	gl_overbright_studio;
 extern convar_t	gl_bump;
+extern convar_t	gl_specular;
 extern convar_t gl_fog;
 extern convar_t	gl_litwater_force;
 

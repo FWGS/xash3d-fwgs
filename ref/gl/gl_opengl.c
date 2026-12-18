@@ -24,6 +24,7 @@ CVAR_DEFINE_AUTO( gl_stencilbits, "8", FCVAR_GLCONFIG|FCVAR_READ_ONLY, "pixelfor
 CVAR_DEFINE_AUTO( gl_overbright, "1", FCVAR_GLCONFIG, "overbrights" );
 CVAR_DEFINE_AUTO( gl_overbright_studio, "0", FCVAR_GLCONFIG, "apply overbright lighting to studio models (0-1)" );
 CVAR_DEFINE_AUTO( gl_bump, "0", FCVAR_GLCONFIG, "use per-vertex maps in materials/<model>/<texture>_normal.tga (0-1)" );
+CVAR_DEFINE_AUTO( gl_specular, "0", FCVAR_GLCONFIG, "enable chrome-sprite reflections on studio models (0-1)" );
 CVAR_DEFINE_AUTO( gl_fog, "1", FCVAR_GLCONFIG, "allow for rendering fog using built-in OpenGL fog implementation" );
 CVAR_DEFINE_AUTO( gl_litwater_force, "0", FCVAR_GLCONFIG, "force enable lightmapped water, even if support not declared in the map" );
 CVAR_DEFINE_AUTO( r_lighting_ambient, "0.3", FCVAR_GLCONFIG, "map ambient lighting scale" );
@@ -1273,6 +1274,7 @@ static void GL_InitCommands( void )
 	gEngfuncs.Cvar_RegisterVariable( &gl_overbright );
 	gEngfuncs.Cvar_RegisterVariable( &gl_overbright_studio );
 	gEngfuncs.Cvar_RegisterVariable( &gl_bump );
+	gEngfuncs.Cvar_RegisterVariable( &gl_specular );
 	gEngfuncs.Cvar_RegisterVariable( &gl_fog );
 	gEngfuncs.Cvar_RegisterVariable( &gl_litwater_force );
 
