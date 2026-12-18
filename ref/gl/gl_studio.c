@@ -52,6 +52,14 @@ typedef struct sortedmesh_s
 	int		flags;			// face flags
 } sortedmesh_t;
 
+enum
+{
+	STUDIO_MATERIAL_PBR,
+	STUDIO_MATERIAL_ROUGHNESS,
+	STUDIO_MATERIAL_SPECULAR,
+	STUDIO_MATERIAL_COUNT
+};
+
 typedef struct
 {
 	double		time;
@@ -81,8 +89,10 @@ typedef struct
 	vec3_t		tangents[MAXSTUDIOVERTS];
 	vec3_t		bitangents[MAXSTUDIOVERTS];
 	rgbdata_t		*normalmap;
+	rgbdata_t		*materialmaps[STUDIO_MATERIAL_COUNT];
 	int		texturewidth;
 	int		textureheight;
+	qboolean		pbrReflectionPass;
 
 	// lighting state
 	float		ambientlight;
@@ -135,13 +145,6 @@ static r_studio_interface_t	*pStudioDraw;
 static studio_draw_state_t	g_studio;		// global studio state
 static rgbdata_t			*r_studio_normalmaps[MAX_TEXTURES];
 static qboolean			r_studio_normalmaps_checked[MAX_TEXTURES];
-enum
-{
-	STUDIO_MATERIAL_PBR,
-	STUDIO_MATERIAL_ROUGHNESS,
-	STUDIO_MATERIAL_SPECULAR,
-	STUDIO_MATERIAL_COUNT
-};
 static rgbdata_t			*r_studio_materialmaps[STUDIO_MATERIAL_COUNT][MAX_TEXTURES];
 static qboolean			r_studio_materialmaps_checked[STUDIO_MATERIAL_COUNT][MAX_TEXTURES];
 static const char			*r_studio_materialmap_names[STUDIO_MATERIAL_COUNT] =
@@ -1572,6 +1575,33 @@ static void R_StudioLoadMaterialMaps( model_t *mod, mstudiotexture_t *texture )
 	}
 }
 
+static float R_StudioSampleMaterialMap( const rgbdata_t *image, float s, float t, float fallback )
+{
+	if( !image || !image->buffer || image->width == 0 || image->height == 0 )
+		return fallback;
+
+	int channels, red = 0, green = 1, blue = 2;
+	switch( image->type )
+	{
+	case PF_RGBA_32: channels = 4; break;
+	case PF_BGRA_32: channels = 4; red = 2; blue = 0; break;
+	case PF_RGB_24: channels = 3; break;
+	case PF_BGR_24: channels = 3; red = 2; blue = 0; break;
+	default: return fallback;
+	}
+
+	s -= floorf( s );
+	t -= floorf( t );
+	int x = bound( 0, (int)( s * image->width ), image->width - 1 );
+	int y = bound( 0, (int)( t * image->height ), image->height - 1 );
+	size_t offset = ((size_t)y * image->width + x) * channels;
+	if( offset + channels > image->size )
+		return fallback;
+
+	const byte *pixel = image->buffer + offset;
+	return ( 0.2126f * pixel[red] + 0.7152f * pixel[green] + 0.0722f * pixel[blue] ) / 255.0f;
+}
+
 static void R_StudioGetCommandTexcoord( const short *command, float *s, float *t )
 {
 	if( FBitSet( g_nFaceFlags, STUDIO_NF_UV_COORDS ))
@@ -1604,6 +1634,35 @@ static void R_StudioApplyFabric( const short *command, byte *color )
 
 	for( int i = 0; i < 3; i++ )
 		color[i] = bound( 0, (int)( color[i] * weave ), 255 );
+}
+
+static void R_StudioApplyPBRReflection( const short *command, byte *color )
+{
+	if( !g_studio.pbrReflectionPass || RI.currententity != tr.viewent )
+		return;
+	if( command[1] < 0 || command[1] >= MAXSTUDIOVERTS )
+		return;
+
+	float s, t;
+	R_StudioGetCommandTexcoord( command, &s, &t );
+
+	float roughness = bound( 0.0f, gl_roughness.value, 1.0f );
+	roughness = Q_max( roughness, R_StudioSampleMaterialMap(
+		g_studio.materialmaps[STUDIO_MATERIAL_ROUGHNESS], s, t, 0.65f ));
+
+	float specular = R_StudioSampleMaterialMap(
+		g_studio.materialmaps[STUDIO_MATERIAL_SPECULAR], s, t, 1.0f );
+	specular *= R_StudioSampleMaterialMap( g_studio.materialmaps[STUDIO_MATERIAL_PBR], s, t, 1.0f );
+	roughness = bound( 0.0f, roughness, 1.0f );
+	float chromeS = g_studio.chrome[command[1]][0] / 32.0f - 1.0f;
+	float chromeT = g_studio.chrome[command[1]][1] / 32.0f - 1.0f;
+	float ndotv = sqrtf( Q_max( 0.0f, 1.0f - chromeS * chromeS - chromeT * chromeT ));
+	float fresnel = 0.04f + 0.96f * powf( 1.0f - bound( 0.0f, ndotv, 1.0f ), 5.0f );
+	float reflection = bound( 0.0f, gl_pbr_reflection.value, 1.0f ) *
+		bound( 0.0f, specular, 1.0f ) * fresnel * ( 1.0f - roughness * 0.75f );
+
+	for( int i = 0; i < 3; i++ )
+		color[i] = bound( 0, (int)( color[i] * reflection ), 255 );
 }
 
 static void R_StudioAccumulateTangent( const short *a, const short *b, const short *c, vec3_t *pstudioverts, int numnorms )
@@ -1765,12 +1824,14 @@ static void R_StudioSetColorArray( short *ptricmds, vec3_t *pstudionorms, byte *
 			VectorScale( g_studio.lightcolor, lightlevel, colorValue );
 			R_LightLambert( g_studio.lightpos[ptricmds[0]], normal, colorValue, color );
 			R_StudioApplyFabric( ptricmds, color );
+			R_StudioApplyPBRReflection( ptricmds, color );
 			return;
 		}
 	}
 
 	R_LightLambert( g_studio.lightpos[ptricmds[0]], pstudionorms[ptricmds[1]], lv, color );
 	R_StudioApplyFabric( ptricmds, color );
+	R_StudioApplyPBRReflection( ptricmds, color );
 }
 
 static void R_StudioSetColorBegin( short *ptricmds, vec3_t *pstudionorms )
@@ -2435,6 +2496,10 @@ static void R_StudioDrawPoints( void )
 
 		g_nFaceFlags = ptexture[pskinref[pmesh->skinref]].flags | g_nForceFaceFlags;
 		R_StudioLoadMaterialMaps( RI.currentmodel, &ptexture[pskinref[pmesh->skinref]] );
+		int diffuseIndex = ptexture[pskinref[pmesh->skinref]].index;
+		for( int i = 0; i < STUDIO_MATERIAL_COUNT; i++ )
+			g_studio.materialmaps[i] = diffuseIndex > 0 && diffuseIndex < MAX_TEXTURES ?
+				r_studio_materialmaps[i][diffuseIndex] : NULL;
 		g_studio.normalmap = R_StudioFindNormalMap( RI.currentmodel, &ptexture[pskinref[pmesh->skinref]] );
 		g_studio.texturewidth = ptexture[pskinref[pmesh->skinref]].width;
 		g_studio.textureheight = ptexture[pskinref[pmesh->skinref]].height;
@@ -3170,6 +3235,7 @@ static void R_StudioRenderSpecular( void )
 {
 	int renderfx = RI.currententity->curstate.renderfx;
 	g_studio.chromeRoughness = RI.currententity == tr.viewent ? bound( 0.0f, gl_roughness.value, 1.0f ) : 0.0f;
+	g_studio.pbrReflectionPass = RI.currententity == tr.viewent && gl_pbr_reflection.value;
 	if( renderfx == kRenderFxGlowShell )
 		RI.currententity->curstate.renderfx = kRenderFxNone;
 
@@ -3179,6 +3245,7 @@ static void R_StudioRenderSpecular( void )
 	R_StudioSetForceFaceFlags( 0 );
 
 	g_studio.chromeRoughness = 0.0f;
+	g_studio.pbrReflectionPass = false;
 	RI.currententity->curstate.renderfx = renderfx;
 }
 
@@ -3210,7 +3277,7 @@ static void R_StudioRenderModel( void )
 		R_StudioRenderFinal( );
 	}
 
-	if( gl_specular.value )
+	if( gl_specular.value || ( RI.currententity == tr.viewent && gl_pbr_reflection.value ))
 		R_StudioRenderSpecular();
 }
 

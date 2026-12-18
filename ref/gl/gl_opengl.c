@@ -27,6 +27,7 @@ CVAR_DEFINE_AUTO( gl_bump, "0", FCVAR_GLCONFIG, "use per-vertex maps in material
 CVAR_DEFINE_AUTO( gl_specular, "0", FCVAR_GLCONFIG, "enable chrome-sprite reflections on studio models (0-1)" );
 CVAR_DEFINE_AUTO( gl_roughness, "0", FCVAR_GLCONFIG, "roughen specular reflections on viewmodels (0-1)" );
 CVAR_DEFINE_AUTO( gl_pbr, "0", FCVAR_GLCONFIG, "apply procedural woven fabric shading to viewmodels (0-1)" );
+CVAR_DEFINE_AUTO( gl_pbr_reflection, "0", FCVAR_GLCONFIG, "enable Fresnel fabric reflections on viewmodels using roughness/specular maps (0-1)" );
 CVAR_DEFINE_AUTO( gl_fog, "1", FCVAR_GLCONFIG, "allow for rendering fog using built-in OpenGL fog implementation" );
 CVAR_DEFINE_AUTO( gl_litwater_force, "0", FCVAR_GLCONFIG, "force enable lightmapped water, even if support not declared in the map" );
 CVAR_DEFINE_AUTO( r_lighting_ambient, "0.3", FCVAR_GLCONFIG, "map ambient lighting scale" );
@@ -1279,6 +1280,7 @@ static void GL_InitCommands( void )
 	gEngfuncs.Cvar_RegisterVariable( &gl_specular );
 	gEngfuncs.Cvar_RegisterVariable( &gl_roughness );
 	gEngfuncs.Cvar_RegisterVariable( &gl_pbr );
+	gEngfuncs.Cvar_RegisterVariable( &gl_pbr_reflection );
 	gEngfuncs.Cvar_RegisterVariable( &gl_fog );
 	gEngfuncs.Cvar_RegisterVariable( &gl_litwater_force );
 

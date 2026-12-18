@@ -797,6 +797,7 @@ extern convar_t	gl_bump;
 extern convar_t	gl_specular;
 extern convar_t	gl_roughness;
 extern convar_t	gl_pbr;
+extern convar_t	gl_pbr_reflection;
 extern convar_t gl_fog;
 extern convar_t	gl_litwater_force;
 
