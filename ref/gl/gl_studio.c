@@ -2648,7 +2648,8 @@ static void R_StudioDrawPoints( void )
 		g_studio.normalmap = R_StudioFindNormalMap( RI.currentmodel, &ptexture[pskinref[pmesh->skinref]] );
 		g_studio.texturewidth = ptexture[pskinref[pmesh->skinref]].width;
 		g_studio.textureheight = ptexture[pskinref[pmesh->skinref]].height;
-		if( g_studio.normalmap && !( g_nFaceFlags & ( STUDIO_NF_CHROME|STUDIO_NF_FULLBRIGHT|STUDIO_NF_ADDITIVE )) )
+		if(( g_studio.normalmap || g_studio.materialmaps[STUDIO_MATERIAL_GLOSS] ) &&
+			!( g_nFaceFlags & ( STUDIO_NF_CHROME|STUDIO_NF_FULLBRIGHT|STUDIO_NF_ADDITIVE )))
 			R_StudioBuildTangents( ptricmds, pstudioverts, m_pSubModel->numnorms );
 
 		float s = 1.0f / (float)ptexture[pskinref[pmesh->skinref]].width;
