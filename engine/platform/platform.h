@@ -90,6 +90,7 @@ int Posix_GetNetDeviceAddresses( uint64_t *addresses, int max );
 
 #if XASH_OSX
 qboolean Apple_GetSerialNumber( char *out, size_t size );
+void Apple_PreciseSleep( double seconds );
 #endif
 
 #if XASH_SDL
@@ -295,6 +296,25 @@ static inline qboolean Platform_NanoSleep( int nsec )
 	return Win32_NanoSleep( nsec );
 #else
 	return false;
+#endif
+}
+
+// whether Platform_PreciseSleep ends on time, so the frame limiter can wait for a frame with one sleep
+static inline qboolean Platform_HasPreciseSleep( void )
+{
+#if XASH_OSX
+	return true;
+#else
+	return false;
+#endif
+}
+
+static inline void Platform_PreciseSleep( double seconds )
+{
+#if XASH_OSX
+	Apple_PreciseSleep( seconds );
+#else
+	Platform_NanoSleep( (int)( Q_min( seconds, 0.1 ) * 1e9 ));
 #endif
 }
 

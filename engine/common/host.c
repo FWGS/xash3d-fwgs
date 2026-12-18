@@ -562,6 +562,31 @@ static qboolean Host_Autosleep( double dt, double scale )
 		if( dt < targetframetime * scale )
 			return false;
 	}
+	else if( !Host_IsDedicated( ) && Platform_HasPreciseSleep( ))
+	{
+		// each frame is due a frame time after the previous one was due, and the wait for it
+		// is one sleep: a sleep that ends late costs no frame rate, and the CPU isn't kept
+		// spinning on the clock
+		static double due;
+		double now = Platform_DoubleTime();
+
+		// at most a frame every sleeptime * 100 usec, as one sleep of the loop below: every 2 ms
+		// when unfocused or minimized
+		targetframetime = Q_max( targetframetime, sleep * 0.0001 );
+
+		if( now < due )
+		{
+			if( due - now > targetframetime )
+				due = now + targetframetime; // fps_max was raised
+
+			if( host_sleeptime_debug.value )
+				Con_NPrintf( 0, "sleep %.6f", due - now );
+
+			Platform_PreciseSleep( due - now );
+			return false;
+		}
+		due = ( now - due < targetframetime ? due : now ) + targetframetime;
+	}
 	else
 	{
 		static double timewindow; // allocate a time window for sleeps
@@ -661,6 +686,11 @@ void Host_Frame( double time )
 	// decide the simulation time
 	if( !Host_FilterTime( time ))
 		return;
+
+#if !XASH_DEDICATED
+	Platform_RunEvents();
+	VID_UpdateWindowInsets();
+#endif
 
 	double t1 = Platform_DoubleTime();
 

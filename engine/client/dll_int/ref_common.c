@@ -696,6 +696,9 @@ static void R_CollectRendererNames( void )
 #if XASH_REF_GL_ENABLED
 		"gl",
 #endif
+#if XASH_REF_METAL_ENABLED
+		"metal",
+#endif
 #if XASH_REF_NANOGL_ENABLED
 		"gles1",
 #endif
@@ -718,6 +721,9 @@ static void R_CollectRendererNames( void )
 	{
 #if XASH_REF_GL_ENABLED
 		"OpenGL",
+#endif
+#if XASH_REF_METAL_ENABLED
+		"Metal",
 #endif
 #if XASH_REF_NANOGL_ENABLED
 		"GLES1 (NanoGL)",
@@ -846,6 +852,26 @@ qboolean R_Init( void )
 	{
 		Sys_Error( "Can't initialize any renderer. Check your video drivers!\n" );
 		return false;
+	}
+
+	// the renderer saved in r_refdll is built here but couldn't start, and another one runs: tell
+	// the user. One this build doesn't have stays quiet, as above, and with -ref or developer the
+	// engine has already said why
+	if( requested_cvar[0] && !requested_cmdline[0] && !host_developer.value && Q_stricmp( requested_cvar, r_refdll_loaded.string ))
+	{
+		const char *failed = NULL, *running = r_refdll_loaded.string;
+
+		for( int i = 0; i < ref.num_renderers; i++ )
+		{
+			if( !Q_stricmp( ref.short_names[i], requested_cvar ))
+				failed = ref.long_names[i];
+			if( !Q_stricmp( ref.short_names[i], r_refdll_loaded.string ))
+				running = ref.long_names[i];
+		}
+
+		// falling back to software has its own warning above
+		if( failed && Q_stricmp( r_refdll_loaded.string, "soft" ))
+			Sys_Warn( "The %s renderer couldn't start, so the game runs with %s.\nTo try %s again, choose it in the video options.", failed, running, failed );
 	}
 
 	SCR_Init();
