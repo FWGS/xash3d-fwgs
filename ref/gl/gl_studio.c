@@ -212,18 +212,18 @@ static const char *R_StudioShaderFragmentSource( void )
 		return
 			"#version 330 core\n"
 			"in vec2 v_TexCoord; in vec4 v_Color; out vec4 out_Color;\n"
-			"uniform sampler2D u_DiffuseMap;\n"
-			"void main(){ out_Color=texture(u_DiffuseMap,v_TexCoord)*v_Color; }\n";
+			"uniform sampler2D u_DiffuseMap; uniform int u_UseVertexColor;\n"
+			"void main(){ out_Color=texture(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); }\n";
 #if XASH_GLES
 	return
 		"precision mediump float; varying vec2 v_TexCoord; varying vec4 v_Color;\n"
-		"uniform sampler2D u_DiffuseMap;\n"
-		"void main(){ gl_FragColor=texture2D(u_DiffuseMap,v_TexCoord)*v_Color; }\n";
+		"uniform sampler2D u_DiffuseMap; uniform int u_UseVertexColor;\n"
+		"void main(){ gl_FragColor=texture2D(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); }\n";
 #else
 	return
 		"#version 120\n"
-		"varying vec2 v_TexCoord; varying vec4 v_Color; uniform sampler2D u_DiffuseMap;\n"
-		"void main(){ gl_FragColor=texture2D(u_DiffuseMap,v_TexCoord)*v_Color; }\n";
+		"varying vec2 v_TexCoord; varying vec4 v_Color; uniform sampler2D u_DiffuseMap; uniform int u_UseVertexColor;\n"
+		"void main(){ gl_FragColor=texture2D(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); }\n";
 #endif
 }
 
@@ -2728,18 +2728,12 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		pglVertexAttribPointerARB( 0, 3, GL_FLOAT, GL_FALSE, sizeof( vec3_t ), g_studio.arrayverts );
 		pglEnableVertexAttribArrayARB( 3 );
 		pglVertexAttribPointerARB( 3, 2, GL_FLOAT, GL_FALSE, sizeof( vec2_t ), g_studio.arraycoord );
-		if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ))
-		{
-			pglEnableVertexAttribArrayARB( 4 );
-			pglVertexAttribPointerARB( 4, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof( g_studio.arraycolor[0] ), g_studio.arraycolor );
-		}
-		else
-		{
-			pglDisableVertexAttribArrayARB( 4 );
-			pglVertexAttrib4fARB( 4, 1.0f, 1.0f, 1.0f, 1.0f );
-		}
+		pglEnableVertexAttribArrayARB( 4 );
+		pglVertexAttribPointerARB( 4, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof( g_studio.arraycolor[0] ), g_studio.arraycolor );
 
 		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_DiffuseMap" ), 0 );
+		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_UseVertexColor" ),
+			( g_nForceFaceFlags & STUDIO_NF_CHROME ) ? 0 : 1 );
 		GL_DrawRangeElements( GL_TRIANGLES, startverts, g_studio.numverts - 1,
 			g_studio.numelems - startelems, GL_UNSIGNED_SHORT, &g_studio.arrayelems[startelems] );
 		R_StudioShaderEnd();
