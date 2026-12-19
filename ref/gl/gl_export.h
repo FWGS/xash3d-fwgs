@@ -613,6 +613,7 @@ typedef float GLmatrix[16];
 #define GL_ELEMENT_ARRAY_BUFFER_ARB		0x8893
 #define GL_ARRAY_BUFFER_BINDING_ARB		0x8894
 #define GL_ELEMENT_ARRAY_BUFFER_BINDING_ARB	0x8895
+#define GL_VERTEX_ARRAY_BINDING			0x85B5
 #define GL_VERTEX_ARRAY_BUFFER_BINDING_ARB	0x8896
 #define GL_NORMAL_ARRAY_BUFFER_BINDING_ARB	0x8897
 #define GL_COLOR_ARRAY_BUFFER_BINDING_ARB	0x8898
@@ -1394,7 +1395,7 @@ APIENTRY_LINKAGE void GL_FUNCTION( glDrawBuffersARB )( GLsizei n, const GLenum *
 APIENTRY_LINKAGE void GL_FUNCTION( glGenerateMipmap )( GLenum target );
 APIENTRY_LINKAGE void GL_FUNCTION( glBindVertexArray )( GLuint array );
 APIENTRY_LINKAGE void GL_FUNCTION( glDeleteVertexArrays )( GLsizei n, const GLuint *arrays );
-APIENTRY_LINKAGE void GL_FUNCTION( glGenVertexArrays )( GLsizei n, const GLuint *arrays );
+APIENTRY_LINKAGE void GL_FUNCTION( glGenVertexArrays )( GLsizei n, GLuint *arrays );
 APIENTRY_LINKAGE GLboolean GL_FUNCTION( glIsVertexArray )( GLuint array );
 APIENTRY_LINKAGE void GL_FUNCTION( glSwapInterval ) ( int interval );
 
