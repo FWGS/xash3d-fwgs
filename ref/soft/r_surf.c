@@ -361,8 +361,8 @@ void R_DrawSurface( void )
 	// glitchy and slow way to draw some lightmap
 	if( r_drawsurf.surf->texinfo->flags & TEX_WORLD_LUXELS )
 	{
-		worldlux_s = r_drawsurf.surf->extents[0] / r_drawsurf.surf->info->lightextents[0];
-		worldlux_t = r_drawsurf.surf->extents[1] / r_drawsurf.surf->info->lightextents[1];
+		worldlux_s = r_drawsurf.surf->extents[0] / Q_max( r_drawsurf.surf->info->lightextents[0], 1 );
+		worldlux_t = r_drawsurf.surf->extents[1] / Q_max( r_drawsurf.surf->info->lightextents[1], 1 );
 		if( worldlux_s == 0 )
 			worldlux_s = 1;
 		if( worldlux_t == 0 )
