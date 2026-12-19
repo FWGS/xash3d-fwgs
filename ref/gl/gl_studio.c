@@ -372,10 +372,10 @@ void R_StudioShaderBegin( void )
 	}
 
 #if XASH_GLES
-	pglUseProgram( g_studio_shader.program );
+	pglUseProgramObjectARB( g_studio_shader.program );
 #else
 	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
-		pglUseProgram( g_studio_shader.program );
+		pglUseProgramObjectARB( g_studio_shader.program );
 	else
 		pglUseProgramObjectARB( g_studio_shader.program );
 #endif
@@ -404,10 +404,10 @@ void R_StudioShaderEnd( void )
 
 	pglBindBufferARB( GL_ARRAY_BUFFER_ARB, g_studio_shader_saved.array_buffer );
 #if XASH_GLES
-	pglUseProgram( g_studio_shader_saved.program );
+	pglUseProgramObjectARB( g_studio_shader_saved.program );
 #else
 	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
-		pglUseProgram( g_studio_shader_saved.program );
+		pglUseProgramObjectARB( g_studio_shader_saved.program );
 	else
 		pglUseProgramObjectARB( g_studio_shader_saved.program );
 #endif
