@@ -184,6 +184,7 @@ typedef struct studio_shader_state_s
 	GLint normal_lighting_location;
 	GLint alpha_test_location;
 	GLint alpha_ref_location;
+	GLint color_scale_location;
 	qboolean initialized;
 	GLuint vao, vbo, ebo;
 } studio_shader_state_t;
@@ -226,8 +227,8 @@ static const char *R_StudioShaderFragmentSource( void )
 			"#version 330 core\n"
 			"in vec2 v_TexCoord; in vec4 v_Color; in vec3 v_Normal; out vec4 out_Color;\n"
 			"uniform sampler2D u_DiffuseMap; uniform int u_UseVertexColor; uniform int u_UseNormalLighting;\n"
-			"uniform int u_AlphaTest; uniform float u_AlphaRef;\n"
-			"void main(){ vec4 color=texture(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); if(u_AlphaTest!=0 && color.a<=u_AlphaRef) discard; out_Color=color; if(u_UseNormalLighting!=0){ float ndl=max(dot(normalize(v_Normal),normalize(vec3(0.25,0.5,0.85))),0.0); out_Color.rgb*=0.25+0.75*ndl; } }\n";
+			"uniform int u_AlphaTest; uniform float u_AlphaRef; uniform float u_ColorScale;\n"
+			"void main(){ vec4 color=texture(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); if(u_AlphaTest!=0 && color.a<=u_AlphaRef) discard; color.rgb*=u_ColorScale; out_Color=color; if(u_UseNormalLighting!=0){ float ndl=max(dot(normalize(v_Normal),normalize(vec3(0.25,0.5,0.85))),0.0); out_Color.rgb*=0.25+0.75*ndl; } }\n";
 #if XASH_GLES
 	return
 		"precision mediump float; varying vec2 v_TexCoord; varying vec4 v_Color;\n"
@@ -306,6 +307,7 @@ static void R_StudioShaderDeleteProgram( void )
 	g_studio_shader.normal_lighting_location = -1;
 	g_studio_shader.alpha_test_location = -1;
 	g_studio_shader.alpha_ref_location = -1;
+	g_studio_shader.color_scale_location = -1;
 	if( g_studio_shader.program )
 	{
 #if XASH_GLES
@@ -389,12 +391,14 @@ static void R_StudioShaderInit( void )
 	g_studio_shader.normal_lighting_location = pglGetUniformLocationARB( g_studio_shader.program, "u_UseNormalLighting" );
 	g_studio_shader.alpha_test_location = pglGetUniformLocationARB( g_studio_shader.program, "u_AlphaTest" );
 	g_studio_shader.alpha_ref_location = pglGetUniformLocationARB( g_studio_shader.program, "u_AlphaRef" );
+	g_studio_shader.color_scale_location = pglGetUniformLocationARB( g_studio_shader.program, "u_ColorScale" );
 	if( glConfig.context == CONTEXT_TYPE_GL_CORE &&
 		( g_studio_shader.model_location < 0 || g_studio_shader.view_location < 0 ||
 		  g_studio_shader.projection_location < 0 || g_studio_shader.normal_location < 0 ||
 		  g_studio_shader.diffuse_location < 0 || g_studio_shader.vertex_color_location < 0 ||
 		  g_studio_shader.normal_lighting_location < 0 ||
-		  g_studio_shader.alpha_test_location < 0 || g_studio_shader.alpha_ref_location < 0 ))
+		  g_studio_shader.alpha_test_location < 0 || g_studio_shader.alpha_ref_location < 0 ||
+		  g_studio_shader.color_scale_location < 0 ))
 	{
 		gEngfuncs.Con_Printf( "Studio GLSL: required Core Profile uniform is missing\n" );
 		goto failed;
@@ -2987,8 +2991,8 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 
 		pglActiveTextureARB( GL_TEXTURE0_ARB );
 		pglUniform1iARB( g_studio_shader.diffuse_location, 0 );
-		pglUniform1iARB( g_studio_shader.vertex_color_location,
-			( g_nForceFaceFlags & STUDIO_NF_CHROME ) ? 0 : 1 );
+		/* CPU mesh builders generate vertex colors for diffuse, chrome and glow-shell passes. */
+		pglUniform1iARB( g_studio_shader.vertex_color_location, 1 );
 		/*
 		 * Studio Lambert, ambient and dynamic-light terms are already
 		 * evaluated by R_StudioSetColorArray into arraycolor. Keep the
@@ -2998,6 +3002,9 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		pglUniform1iARB( g_studio_shader.alpha_test_location,
 			( g_nFaceFlags & STUDIO_NF_MASKED ) ? 1 : 0 );
 		pglUniform1fARB( g_studio_shader.alpha_ref_location, 0.5f );
+		/* Legacy additive mode scales RGB through glColor4f(tr.blend,...). */
+		pglUniform1fARB( g_studio_shader.color_scale_location,
+			g_studio.rendermode == kRenderTransAdd ? tr.blend : 1.0f );
 
 		pglDrawElements( GL_TRIANGLES, (GLsizei)( g_studio.numelems - startelems ), GL_UNSIGNED_SHORT,
 			(const GLvoid *)( startelems * sizeof( unsigned short )) );
