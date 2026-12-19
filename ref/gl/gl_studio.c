@@ -345,6 +345,8 @@ static struct
 {
 	GLint program;
 	GLint array_buffer;
+	GLint vertex_array;
+	qboolean has_vertex_array;
 	studio_shader_attrib_state_t attrib[STUDIO_SHADER_ATTRIB_COUNT];
 	qboolean active;
 } g_studio_shader_saved;
@@ -358,6 +360,9 @@ void R_StudioShaderBegin( void )
 
 	pglGetIntegerv( GL_CURRENT_PROGRAM, &g_studio_shader_saved.program );
 	pglGetIntegerv( GL_ARRAY_BUFFER_BINDING_ARB, &g_studio_shader_saved.array_buffer );
+	g_studio_shader_saved.has_vertex_array = GL_Support( GL_ARB_VERTEX_ARRAY_OBJECT_EXT );
+	if( g_studio_shader_saved.has_vertex_array )
+		pglGetIntegerv( GL_VERTEX_ARRAY_BINDING, &g_studio_shader_saved.vertex_array );
 
 	for( i = 0; i < STUDIO_SHADER_ATTRIB_COUNT; i++ )
 	{
@@ -389,6 +394,10 @@ void R_StudioShaderEnd( void )
 
 	if( !g_studio_shader_saved.active )
 		return;
+
+	/* Attribute and element-buffer bindings belong to the VAO in Core. */
+	if( g_studio_shader_saved.has_vertex_array )
+		pglBindVertexArray( g_studio_shader_saved.vertex_array );
 
 	for( i = 0; i < STUDIO_SHADER_ATTRIB_COUNT; i++ )
 	{
