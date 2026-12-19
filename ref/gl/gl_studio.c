@@ -182,6 +182,8 @@ typedef struct studio_shader_state_s
 	GLint diffuse_location;
 	GLint vertex_color_location;
 	GLint normal_lighting_location;
+	GLint alpha_test_location;
+	GLint alpha_ref_location;
 	qboolean initialized;
 	GLuint vao, vbo, ebo;
 } studio_shader_state_t;
@@ -224,7 +226,8 @@ static const char *R_StudioShaderFragmentSource( void )
 			"#version 330 core\n"
 			"in vec2 v_TexCoord; in vec4 v_Color; in vec3 v_Normal; out vec4 out_Color;\n"
 			"uniform sampler2D u_DiffuseMap; uniform int u_UseVertexColor; uniform int u_UseNormalLighting;\n"
-			"void main(){ out_Color=texture(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); if(u_UseNormalLighting!=0){ float ndl=max(dot(normalize(v_Normal),normalize(vec3(0.25,0.5,0.85))),0.0); out_Color.rgb*=0.25+0.75*ndl; } }\n";
+			"uniform int u_AlphaTest; uniform float u_AlphaRef;\n"
+			"void main(){ vec4 color=texture(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); if(u_AlphaTest!=0 && color.a<=u_AlphaRef) discard; out_Color=color; if(u_UseNormalLighting!=0){ float ndl=max(dot(normalize(v_Normal),normalize(vec3(0.25,0.5,0.85))),0.0); out_Color.rgb*=0.25+0.75*ndl; } }\n";
 #if XASH_GLES
 	return
 		"precision mediump float; varying vec2 v_TexCoord; varying vec4 v_Color;\n"
@@ -301,6 +304,8 @@ static void R_StudioShaderDeleteProgram( void )
 	g_studio_shader.diffuse_location = -1;
 	g_studio_shader.vertex_color_location = -1;
 	g_studio_shader.normal_lighting_location = -1;
+	g_studio_shader.alpha_test_location = -1;
+	g_studio_shader.alpha_ref_location = -1;
 	if( g_studio_shader.program )
 	{
 #if XASH_GLES
@@ -382,11 +387,14 @@ static void R_StudioShaderInit( void )
 	g_studio_shader.diffuse_location = pglGetUniformLocationARB( g_studio_shader.program, "u_DiffuseMap" );
 	g_studio_shader.vertex_color_location = pglGetUniformLocationARB( g_studio_shader.program, "u_UseVertexColor" );
 	g_studio_shader.normal_lighting_location = pglGetUniformLocationARB( g_studio_shader.program, "u_UseNormalLighting" );
+	g_studio_shader.alpha_test_location = pglGetUniformLocationARB( g_studio_shader.program, "u_AlphaTest" );
+	g_studio_shader.alpha_ref_location = pglGetUniformLocationARB( g_studio_shader.program, "u_AlphaRef" );
 	if( glConfig.context == CONTEXT_TYPE_GL_CORE &&
 		( g_studio_shader.model_location < 0 || g_studio_shader.view_location < 0 ||
 		  g_studio_shader.projection_location < 0 || g_studio_shader.normal_location < 0 ||
 		  g_studio_shader.diffuse_location < 0 || g_studio_shader.vertex_color_location < 0 ||
-		  g_studio_shader.normal_lighting_location < 0 ))
+		  g_studio_shader.normal_lighting_location < 0 ||
+		  g_studio_shader.alpha_test_location < 0 || g_studio_shader.alpha_ref_location < 0 ))
 	{
 		gEngfuncs.Con_Printf( "Studio GLSL: required Core Profile uniform is missing\n" );
 		goto failed;
@@ -2987,6 +2995,9 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		 * optional synthetic shader light disabled to avoid double lighting.
 		 */
 		pglUniform1iARB( g_studio_shader.normal_lighting_location, 0 );
+		pglUniform1iARB( g_studio_shader.alpha_test_location,
+			( g_nFaceFlags & STUDIO_NF_MASKED ) ? 1 : 0 );
+		pglUniform1fARB( g_studio_shader.alpha_ref_location, 0.5f );
 
 		pglDrawElements( GL_TRIANGLES, (GLsizei)( g_studio.numelems - startelems ), GL_UNSIGNED_SHORT,
 			(const GLvoid *)( startelems * sizeof( unsigned short )) );
@@ -3257,8 +3268,11 @@ static void R_StudioDrawPoints( void )
 
 		if( FBitSet( g_nFaceFlags, STUDIO_NF_MASKED ))
 		{
-			pglEnable( GL_ALPHA_TEST );
-			pglAlphaFunc( GL_GREATER, 0.5f );
+			if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+			{
+				pglEnable( GL_ALPHA_TEST );
+				pglAlphaFunc( GL_GREATER, 0.5f );
+			}
 			pglDepthMask( GL_TRUE );
 			if( R_ModelOpaque( RI.currententity->curstate.rendermode ))
 				tr.blend = 1.0f;
@@ -3281,8 +3295,11 @@ static void R_StudioDrawPoints( void )
 
 		if( FBitSet( g_nFaceFlags, STUDIO_NF_MASKED ))
 		{
-			pglAlphaFunc( GL_GREATER, DEFAULT_ALPHATEST );
-			pglDisable( GL_ALPHA_TEST );
+			if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+			{
+				pglAlphaFunc( GL_GREATER, DEFAULT_ALPHATEST );
+				pglDisable( GL_ALPHA_TEST );
+			}
 		}
 		else if( FBitSet( g_nFaceFlags, STUDIO_NF_ADDITIVE ) && R_ModelOpaque( RI.currententity->curstate.rendermode ))
 		{
@@ -3722,9 +3739,12 @@ static void R_StudioSetupRenderer( int rendermode )
 	if( g_studio.rendermode == kRenderTransAdd || g_studio.rendermode == kRenderGlow )
 		R_AllowFog( false );
 
-	pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
-	pglDisable( GL_ALPHA_TEST );
-	pglShadeModel( GL_SMOOTH );
+	if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+	{
+		pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+		pglDisable( GL_ALPHA_TEST );
+		pglShadeModel( GL_SMOOTH );
+	}
 
 	// a point to setup local to world transform for boneweighted models
 	if( phdr && FBitSet( phdr->flags, STUDIO_HAS_BONEINFO ))
@@ -3751,8 +3771,11 @@ static void R_StudioRestoreRenderer( void )
 	if( g_studio.rendermode == kRenderTransAdd || g_studio.rendermode == kRenderGlow )
 		R_AllowFog( true );
 
-	pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE );
-	pglShadeModel( GL_FLAT );
+	if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+	{
+		pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE );
+		pglShadeModel( GL_FLAT );
+	}
 	m_fDoRemap = false;
 }
 
@@ -3840,20 +3863,27 @@ static void GL_StudioSetRenderMode( int rendermode )
 		break;
 	case kRenderTransColor:
 		pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-		pglTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+		if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+			pglTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
 		pglEnable( GL_BLEND );
 		break;
 	case kRenderTransAdd:
-		pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
-		pglColor4f( tr.blend, tr.blend, tr.blend, 1.0f );
+		if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+		{
+			pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+			pglColor4f( tr.blend, tr.blend, tr.blend, 1.0f );
+		}
 		pglBlendFunc( GL_ONE, GL_ONE );
 		pglDepthMask( GL_FALSE );
 		pglEnable( GL_BLEND );
 		break;
 	default:
-		pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+		if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+		{
+			pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+			pglColor4f( 1.0f, 1.0f, 1.0f, tr.blend );
+		}
 		pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-		pglColor4f( 1.0f, 1.0f, 1.0f, tr.blend );
 		pglDepthMask( GL_TRUE );
 		pglEnable( GL_BLEND );
 		break;
