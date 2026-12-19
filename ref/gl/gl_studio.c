@@ -351,7 +351,10 @@ static void R_StudioShaderInit( void )
 
 failed:
 	R_StudioShaderShutdown();
-	gEngfuncs.Con_Printf( "Studio GLSL: initialization failed; using legacy renderer\\n" );
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		gEngfuncs.Con_Printf( "Studio GLSL: Core Profile initialization failed; Studio draw calls will be skipped\\n" );
+	else
+		gEngfuncs.Con_Printf( "Studio GLSL: initialization failed; using legacy renderer\\n" );
 }
 #endif /* !XASH_GL_STATIC */
 
@@ -2886,6 +2889,10 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		R_StudioShaderEnd();
 		return;
 	}
+
+	/* Client-side arrays and fixed-function state are invalid in Core Profile. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 #endif
 
 	pglEnableClientState( GL_VERTEX_ARRAY );
