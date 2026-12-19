@@ -544,24 +544,12 @@ static qboolean FS_CheckForCrypt( const char *dllname )
 	return ( key == LittleLong( 0x12345678 )) ? true : false;
 }
 
-static int FS_StripIdiotRelativePath( const char *dllname, const char *gamefolder )
+static const char *FS_StripIdiotRelativePath( const char *dllname )
 {
-	string idiot_relpath;
-	int len = Q_snprintf( idiot_relpath, sizeof( idiot_relpath ), "../%s/", gamefolder );
+	if( dllname[0] == '.' && dllname[1] == '.' && ( dllname[2] == '/' || dllname[2] == '\\' ))
+		return dllname + 3;
 
-	if( len >= 4 )
-	{
-		if( !Q_strnicmp( dllname, idiot_relpath, len ))
-			return len;
-
-		// try backslashes
-		idiot_relpath[1] = '\\';
-		idiot_relpath[len - 1] = '\\';
-		if( !Q_strnicmp( dllname, idiot_relpath, len ))
-			return len;
-	}
-
-	return 0;
+	return dllname;
 }
 
 static void FS_ValidateDirectories( const char *path, qboolean *has_base_dir, qboolean *has_game_dir )
@@ -574,7 +562,10 @@ static void FS_ValidateDirectories( const char *path, qboolean *has_base_dir, qb
 
 	for( int i = 0; i < dirs.numstrings; i++ )
 	{
-		if( !FS_SysFolderExists( dirs.strings[i] ))
+		char buf[MAX_SYSPATH];
+
+		Q_snprintf( buf, sizeof( buf ), "%s/%s", path, dirs.strings[i] );
+		if( !FS_SysFolderExists( buf ))
 			continue;
 
 		if( !Q_stricmp( fs_basedir, dirs.strings[i] ))
@@ -908,7 +899,7 @@ qboolean FS_FindLibrary( const char *dllname, qboolean directpath, fs_dllinfo_t 
 {
 	string fixedname;
 	searchpath_t *search;
-	int index, start = 0, len;
+	int index;
 
 	// check for bad exports
 	if( COM_StringEmptyOrNULL( dllname ))
@@ -916,18 +907,9 @@ qboolean FS_FindLibrary( const char *dllname, qboolean directpath, fs_dllinfo_t 
 
 	FS_AllowDirectPaths( directpath );
 
-	// HACKHACK remove relative path to game folder
-	if( !Q_strnicmp( dllname, "..", 2 ))
-	{
-		// some modders put relative path to themselves???
-		len = FS_StripIdiotRelativePath( dllname, GI->gamefolder );
-
-		if( len == 0 ) // or put relative path to Half-Life game libs
-			len = FS_StripIdiotRelativePath( dllname, "valve" );
-		start += len;
-	}
-
-	Q_strnlwr( &dllname[start], dllInfo->shortPath, sizeof( dllInfo->shortPath )); // always in lower case (why?)
+	// some modders put relative path to game libs, like ../valve/dlls/hl.dll or ../gearbox/dlls/opfor.dll
+	// it's relative to the game directory, so without ../ it's found in the root directories
+	Q_strnlwr( FS_StripIdiotRelativePath( dllname ), dllInfo->shortPath, sizeof( dllInfo->shortPath )); // always in lower case (why?)
 	COM_FixSlashes( dllInfo->shortPath ); // replace all backward slashes
 	COM_DefaultExtension( dllInfo->shortPath, "."OS_LIB_EXT, sizeof( dllInfo->shortPath ));	// apply ext if forget
 
