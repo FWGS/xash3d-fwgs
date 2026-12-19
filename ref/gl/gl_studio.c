@@ -250,7 +250,7 @@ static void R_StudioPrintShaderLog( GLhandleARB object, const char *stage )
 	pglGetObjectParameterivARB( object, GL_OBJECT_INFO_LOG_LENGTH_ARB, &log_length );
 	if( log_length <= 1 )
 	{
-		gEngfuncs.Con_Printf( "Studio GLSL: %s failed (driver supplied no info log)\\n", stage );
+		gEngfuncs.Con_Printf( "Studio GLSL: %s failed (driver supplied no info log)\n", stage );
 		return;
 	}
 
@@ -260,7 +260,7 @@ static void R_StudioPrintShaderLog( GLhandleARB object, const char *stage )
 	if( written >= (GLsizei)sizeof( log ))
 		written = sizeof( log ) - 1;
 	log[written] = '\\0';
-	gEngfuncs.Con_Printf( "Studio GLSL: %s failed:\\n%s\\n", stage, log );
+	gEngfuncs.Con_Printf( "Studio GLSL: %s failed:\n%s\n", stage, log );
 }
 
 static qboolean R_StudioCompileShader( GLhandleARB shader, const char *source )
@@ -388,7 +388,7 @@ static void R_StudioShaderInit( void )
 		  g_studio_shader.diffuse_location < 0 || g_studio_shader.vertex_color_location < 0 ||
 		  g_studio_shader.normal_lighting_location < 0 ))
 	{
-		gEngfuncs.Con_Printf( "Studio GLSL: required Core Profile uniform is missing\\n" );
+		gEngfuncs.Con_Printf( "Studio GLSL: required Core Profile uniform is missing\n" );
 		goto failed;
 	}
 
@@ -415,9 +415,9 @@ static void R_StudioShaderInit( void )
 failed:
 	R_StudioShaderShutdown();
 	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
-		gEngfuncs.Con_Printf( "Studio GLSL: Core Profile initialization failed; Studio draw calls will be skipped\\n" );
+		gEngfuncs.Con_Printf( "Studio GLSL: Core Profile initialization failed; Studio draw calls will be skipped\n" );
 	else
-		gEngfuncs.Con_Printf( "Studio GLSL: initialization failed; using legacy renderer\\n" );
+		gEngfuncs.Con_Printf( "Studio GLSL: initialization failed; using legacy renderer\n" );
 }
 #endif /* !XASH_GL_STATIC */
 
@@ -2867,7 +2867,7 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 {
 	if( g_studio.array_overflow )
 	{
-		gEngfuncs.Con_Printf( S_ERROR "Studio mesh exceeds renderer vertex/index buffer capacity; skipping model\\n" );
+		gEngfuncs.Con_Printf( S_ERROR "Studio mesh exceeds renderer vertex/index buffer capacity; skipping model\n" );
 		return;
 	}
 
@@ -3099,7 +3099,7 @@ static void R_StudioDrawPoints( void )
 	if( numverts < 0 || numverts > MAXSTUDIOVERTS || numnorms < 0 || numnorms > MAXSTUDIOVERTS ||
 		m_pSubModel->nummesh < 0 || m_pSubModel->nummesh > MAXSTUDIOMESHES )
 	{
-		gEngfuncs.Con_Printf( S_ERROR "Studio submodel exceeds renderer limits; skipping model\\n" );
+		gEngfuncs.Con_Printf( S_ERROR "Studio submodel exceeds renderer limits; skipping model\n" );
 		return;
 	}
 
