@@ -2956,8 +2956,8 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		pglEnableVertexAttribArrayARB( 4 );
 		pglVertexAttribPointerARB( 4, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof( g_studio.arraycolor[0] ), g_studio.arraycolor );
 
-		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_DiffuseMap" ), 0 );
-		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_UseVertexColor" ),
+		pglUniform1iARB( g_studio_shader.diffuse_location, 0 );
+		pglUniform1iARB( g_studio_shader.vertex_color_location,
 			( g_nForceFaceFlags & STUDIO_NF_CHROME ) ? 0 : 1 );
 		GL_DrawRangeElements( GL_TRIANGLES, startverts, g_studio.numverts - 1,
 			g_studio.numelems - startelems, GL_UNSIGNED_SHORT, &g_studio.arrayelems[startelems] );
