@@ -174,6 +174,13 @@ typedef struct studio_shader_state_s
 	GLhandleARB program;
 	GLhandleARB vertex_shader;
 	GLhandleARB fragment_shader;
+	GLint model_location;
+	GLint view_location;
+	GLint projection_location;
+	GLint normal_location;
+	GLint diffuse_location;
+	GLint vertex_color_location;
+	GLint normal_lighting_location;
 	qboolean initialized;
 	GLuint vao, vbo, ebo;
 } studio_shader_state_t;
@@ -286,6 +293,13 @@ static void R_StudioShaderDeleteProgram( void )
 		pglDeleteBuffersARB( 1, &g_studio_shader.ebo );
 		g_studio_shader.ebo = 0;
 	}
+	g_studio_shader.model_location = -1;
+	g_studio_shader.view_location = -1;
+	g_studio_shader.projection_location = -1;
+	g_studio_shader.normal_location = -1;
+	g_studio_shader.diffuse_location = -1;
+	g_studio_shader.vertex_color_location = -1;
+	g_studio_shader.normal_lighting_location = -1;
 	if( g_studio_shader.program )
 	{
 #if XASH_GLES
@@ -356,6 +370,24 @@ static void R_StudioShaderInit( void )
 	if( !linked )
 	{
 		R_StudioPrintShaderLog( g_studio_shader.program, "program link" );
+		goto failed;
+	}
+
+	/* Cache locations once; a missing required Core uniform is an init error. */
+	g_studio_shader.model_location = pglGetUniformLocationARB( g_studio_shader.program, "u_Model" );
+	g_studio_shader.view_location = pglGetUniformLocationARB( g_studio_shader.program, "u_View" );
+	g_studio_shader.projection_location = pglGetUniformLocationARB( g_studio_shader.program, "u_Projection" );
+	g_studio_shader.normal_location = pglGetUniformLocationARB( g_studio_shader.program, "u_NormalMatrix" );
+	g_studio_shader.diffuse_location = pglGetUniformLocationARB( g_studio_shader.program, "u_DiffuseMap" );
+	g_studio_shader.vertex_color_location = pglGetUniformLocationARB( g_studio_shader.program, "u_UseVertexColor" );
+	g_studio_shader.normal_lighting_location = pglGetUniformLocationARB( g_studio_shader.program, "u_UseNormalLighting" );
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE &&
+		( g_studio_shader.model_location < 0 || g_studio_shader.view_location < 0 ||
+		  g_studio_shader.projection_location < 0 || g_studio_shader.normal_location < 0 ||
+		  g_studio_shader.diffuse_location < 0 || g_studio_shader.vertex_color_location < 0 ||
+		  g_studio_shader.normal_lighting_location < 0 ))
+	{
+		gEngfuncs.Con_Printf( "Studio GLSL: required Core Profile uniform is missing\\n" );
 		goto failed;
 	}
 
@@ -2827,7 +2859,6 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		GLint old_program = 0, old_vao = 0, old_array_buffer = 0;
 		GLint old_active_texture = GL_TEXTURE0_ARB;
 		GLint diffuse_texture = 0, old_texture0_binding = 0;
-		GLint model_location, view_location, projection_location, normal_location;
 		GLsizeiptrARB position_bytes, normal_bytes, texcoord_bytes, color_bytes, index_bytes;
 		GLintptrARB normal_offset, texcoord_offset, color_offset;
 		GLfloat normal_matrix[9];
@@ -2886,25 +2917,17 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		pglBindBufferARB( GL_ELEMENT_ARRAY_BUFFER_ARB, g_studio_shader.ebo );
 		pglBufferDataARB( GL_ELEMENT_ARRAY_BUFFER_ARB, index_bytes, g_studio.arrayelems, GL_STREAM_DRAW_ARB );
 
-		model_location = pglGetUniformLocationARB( g_studio_shader.program, "u_Model" );
-		view_location = pglGetUniformLocationARB( g_studio_shader.program, "u_View" );
-		projection_location = pglGetUniformLocationARB( g_studio_shader.program, "u_Projection" );
-		normal_location = pglGetUniformLocationARB( g_studio_shader.program, "u_NormalMatrix" );
-		if( model_location >= 0 )
-			pglUniformMatrix4fvARB( model_location, 1, GL_TRUE, (const GLfloat *)RI.objectMatrix );
-		if( view_location >= 0 )
-			pglUniformMatrix4fvARB( view_location, 1, GL_TRUE, (const GLfloat *)RI.worldviewMatrix );
-		if( projection_location >= 0 )
-			pglUniformMatrix4fvARB( projection_location, 1, GL_TRUE, (const GLfloat *)RI.projectionMatrix );
+		pglUniformMatrix4fvARB( g_studio_shader.model_location, 1, GL_TRUE, (const GLfloat *)RI.objectMatrix );
+		pglUniformMatrix4fvARB( g_studio_shader.view_location, 1, GL_TRUE, (const GLfloat *)RI.worldviewMatrix );
+		pglUniformMatrix4fvARB( g_studio_shader.projection_location, 1, GL_TRUE, (const GLfloat *)RI.projectionMatrix );
 		R_StudioBuildNormalMatrix( normal_matrix );
-		if( normal_location >= 0 )
-			pglUniformMatrix3fvARB( normal_location, 1, GL_TRUE, normal_matrix );
+		pglUniformMatrix3fvARB( g_studio_shader.normal_location, 1, GL_TRUE, normal_matrix );
 
 		pglActiveTextureARB( GL_TEXTURE0_ARB );
-		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_DiffuseMap" ), 0 );
-		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_UseVertexColor" ),
+		pglUniform1iARB( g_studio_shader.diffuse_location, 0 );
+		pglUniform1iARB( g_studio_shader.vertex_color_location,
 			( g_nForceFaceFlags & STUDIO_NF_CHROME ) ? 0 : 1 );
-		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_UseNormalLighting" ), 0 );
+		pglUniform1iARB( g_studio_shader.normal_lighting_location, 0 );
 
 		pglDrawElements( GL_TRIANGLES, (GLsizei)( g_studio.numelems - startelems ), GL_UNSIGNED_SHORT,
 			(const GLvoid *)( startelems * sizeof( unsigned short )) );
