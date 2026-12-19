@@ -463,6 +463,27 @@ static struct
 	qboolean active;
 } g_studio_shader_saved;
 
+/*
+ * A newly-created GL context has a fresh object namespace. Invalidate stale
+ * names without issuing deletes against the new context (the old context may
+ * already have been lost).
+ */
+void R_StudioShaderContextCreated( void )
+{
+	memset( &g_studio_shader, 0, sizeof( g_studio_shader ));
+	g_studio_shader.model_location = -1;
+	g_studio_shader.view_location = -1;
+	g_studio_shader.projection_location = -1;
+	g_studio_shader.normal_location = -1;
+	g_studio_shader.diffuse_location = -1;
+	g_studio_shader.vertex_color_location = -1;
+	g_studio_shader.normal_lighting_location = -1;
+	g_studio_shader.alpha_test_location = -1;
+	g_studio_shader.alpha_ref_location = -1;
+	g_studio_shader.color_scale_location = -1;
+	memset( &g_studio_shader_saved, 0, sizeof( g_studio_shader_saved ));
+}
+
 void R_StudioShaderBegin( void )
 {
 	int i;
