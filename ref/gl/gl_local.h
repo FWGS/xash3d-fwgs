@@ -468,6 +468,7 @@ void R_StudioShutdown( void );
 #if !XASH_GL_STATIC
 void R_StudioShaderBegin( void );
 void R_StudioShaderEnd( void );
+void R_StudioShaderContextCreated( void );
 #endif
 studiohdr_t *R_StudioGetHeader( void );
 void R_StudioLerpMovement( cl_entity_t *e, double time, vec3_t origin, vec3_t angles );
