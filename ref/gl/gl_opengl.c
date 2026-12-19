@@ -22,6 +22,16 @@ CVAR_DEFINE_AUTO( gl_test, "0", 0, "engine developer cvar for quick testing new 
 CVAR_DEFINE_AUTO( gl_msaa, "1", FCVAR_GLCONFIG, "enable or disable multisample anti-aliasing" );
 CVAR_DEFINE_AUTO( gl_stencilbits, "8", FCVAR_GLCONFIG|FCVAR_READ_ONLY, "pixelformat stencil bits (0 - auto)" );
 CVAR_DEFINE_AUTO( gl_overbright, "1", FCVAR_GLCONFIG, "overbrights" );
+CVAR_DEFINE_AUTO( gl_overbright_studio, "0", FCVAR_GLCONFIG, "apply overbright lighting to studio models (0-1)" );
+CVAR_DEFINE_AUTO( gl_bump, "0", FCVAR_GLCONFIG, "use per-vertex maps in materials/<model>/<texture>_normal.tga (0-1)" );
+CVAR_DEFINE_AUTO( gl_specular, "0", FCVAR_GLCONFIG, "enable environment reflections using materials/<model>/<texture>_gloss.tga (0-1)" );
+CVAR_DEFINE_AUTO( gl_roughness, "0", FCVAR_GLCONFIG, "roughen specular reflections on viewmodels (0-1)" );
+CVAR_DEFINE_AUTO( gl_pbr, "0", FCVAR_GLCONFIG, "apply procedural woven fabric shading to viewmodels (0-1)" );
+CVAR_DEFINE_AUTO( gl_pbr_reflection, "0", FCVAR_GLCONFIG, "enable Fresnel fabric reflections on viewmodels using roughness/specular maps (0-1)" );
+CVAR_DEFINE_AUTO( gl_light, "1", FCVAR_GLCONFIG, "enable dynamic lighting effects in the OpenGL renderer (0-1)" );
+CVAR_DEFINE_AUTO( gl_shadows, "0", FCVAR_GLCONFIG, "enable projected model shadows (0-1)" );
+CVAR_DEFINE_AUTO( gl_watershader, "0", FCVAR_GLCONFIG, "enable animated ripple distortion on water (0-1)" );
+CVAR_DEFINE_AUTO( r_fresnel, "0", FCVAR_GLCONFIG, "enable real-time environment Fresnel reflections on studio models (0-1)" );
 CVAR_DEFINE_AUTO( gl_fog, "1", FCVAR_GLCONFIG, "allow for rendering fog using built-in OpenGL fog implementation" );
 CVAR_DEFINE_AUTO( gl_litwater_force, "0", FCVAR_GLCONFIG, "force enable lightmapped water, even if support not declared in the map" );
 CVAR_DEFINE_AUTO( r_lighting_ambient, "0.3", FCVAR_GLCONFIG, "map ambient lighting scale" );
@@ -1269,6 +1279,16 @@ static void GL_InitCommands( void )
 	gEngfuncs.Cvar_RegisterVariable( &gl_stencilbits );
 	gEngfuncs.Cvar_RegisterVariable( &gl_round_down );
 	gEngfuncs.Cvar_RegisterVariable( &gl_overbright );
+	gEngfuncs.Cvar_RegisterVariable( &gl_overbright_studio );
+	gEngfuncs.Cvar_RegisterVariable( &gl_bump );
+	gEngfuncs.Cvar_RegisterVariable( &gl_specular );
+	gEngfuncs.Cvar_RegisterVariable( &gl_roughness );
+	gEngfuncs.Cvar_RegisterVariable( &gl_pbr );
+	gEngfuncs.Cvar_RegisterVariable( &gl_pbr_reflection );
+	gEngfuncs.Cvar_RegisterVariable( &gl_light );
+	gEngfuncs.Cvar_RegisterVariable( &gl_shadows );
+	gEngfuncs.Cvar_RegisterVariable( &gl_watershader );
+	gEngfuncs.Cvar_RegisterVariable( &r_fresnel );
 	gEngfuncs.Cvar_RegisterVariable( &gl_fog );
 	gEngfuncs.Cvar_RegisterVariable( &gl_litwater_force );
 
@@ -1388,6 +1408,8 @@ void R_Shutdown( void )
 {
 	if( !glw_state.initialized )
 		return;
+
+	R_StudioShutdown();
 
 	GL_RemoveCommands();
 	GL_FreeRenderTargets();
@@ -1619,6 +1641,9 @@ static void * APIENTRY GL4ES_GetProcAddress( const char *name )
 void GL_OnContextCreated( void )
 {
 	int colorBits[3];
+#if !XASH_GL_STATIC
+	R_StudioShaderContextCreated();
+#endif
 #if XASH_NANOGL
 	nanoGL_Init();
 #endif

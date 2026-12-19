@@ -537,6 +537,7 @@ typedef float GLmatrix[16];
 #define GL_VERTEX_PROGRAM_TWO_SIDE_ARB		0x8643
 #define GL_OBJECT_ACTIVE_ATTRIBUTES_ARB		0x8B89
 #define GL_OBJECT_ACTIVE_ATTRIBUTE_MAX_LENGTH_ARB	0x8B8A
+#define GL_CURRENT_PROGRAM			0x8B8D
 #define GL_VERTEX_ATTRIB_ARRAY_ENABLED_ARB	0x8622
 #define GL_VERTEX_ATTRIB_ARRAY_SIZE_ARB		0x8623
 #define GL_VERTEX_ATTRIB_ARRAY_STRIDE_ARB	0x8624
@@ -612,6 +613,7 @@ typedef float GLmatrix[16];
 #define GL_ELEMENT_ARRAY_BUFFER_ARB		0x8893
 #define GL_ARRAY_BUFFER_BINDING_ARB		0x8894
 #define GL_ELEMENT_ARRAY_BUFFER_BINDING_ARB	0x8895
+#define GL_VERTEX_ARRAY_BINDING			0x85B5
 #define GL_VERTEX_ARRAY_BUFFER_BINDING_ARB	0x8896
 #define GL_NORMAL_ARRAY_BUFFER_BINDING_ARB	0x8897
 #define GL_COLOR_ARRAY_BUFFER_BINDING_ARB	0x8898
@@ -1340,6 +1342,8 @@ APIENTRY_LINKAGE void GL_FUNCTION( glActiveStencilFaceEXT )(GLenum);
 APIENTRY_LINKAGE void GL_FUNCTION( glVertexAttribPointerARB )(GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const GLvoid *pointer);
 APIENTRY_LINKAGE void GL_FUNCTION( glEnableVertexAttribArrayARB )(GLuint index);
 APIENTRY_LINKAGE void GL_FUNCTION( glDisableVertexAttribArrayARB )(GLuint index);
+APIENTRY_LINKAGE void GL_FUNCTION( glGetVertexAttribivARB )(GLuint index, GLenum pname, GLint *params);
+APIENTRY_LINKAGE void GL_FUNCTION( glGetVertexAttribPointervARB )(GLuint index, GLenum pname, GLvoid **pointer);
 APIENTRY_LINKAGE void GL_FUNCTION( glBindAttribLocationARB )(GLhandleARB programObj, GLuint index, const GLcharARB *name);
 APIENTRY_LINKAGE void GL_FUNCTION( glGetActiveAttribARB )(GLhandleARB programObj, GLuint index, GLsizei maxLength, GLsizei *length, GLint *size, GLenum *type, GLcharARB *name);
 APIENTRY_LINKAGE GLint GL_FUNCTION( glGetAttribLocationARB )(GLhandleARB programObj, const GLcharARB *name);
@@ -1391,7 +1395,7 @@ APIENTRY_LINKAGE void GL_FUNCTION( glDrawBuffersARB )( GLsizei n, const GLenum *
 APIENTRY_LINKAGE void GL_FUNCTION( glGenerateMipmap )( GLenum target );
 APIENTRY_LINKAGE void GL_FUNCTION( glBindVertexArray )( GLuint array );
 APIENTRY_LINKAGE void GL_FUNCTION( glDeleteVertexArrays )( GLsizei n, const GLuint *arrays );
-APIENTRY_LINKAGE void GL_FUNCTION( glGenVertexArrays )( GLsizei n, const GLuint *arrays );
+APIENTRY_LINKAGE void GL_FUNCTION( glGenVertexArrays )( GLsizei n, GLuint *arrays );
 APIENTRY_LINKAGE GLboolean GL_FUNCTION( glIsVertexArray )( GLuint array );
 APIENTRY_LINKAGE void GL_FUNCTION( glSwapInterval ) ( int interval );
 
@@ -1820,6 +1824,8 @@ APIENTRY_LINKAGE void GL_FUNCTION( glTexImage2DMultisample )(GLenum target, GLsi
 #define pglVertexAttribPointerARB glVertexAttribPointerARB
 #define pglEnableVertexAttribArrayARB glEnableVertexAttribArrayARB
 #define pglDisableVertexAttribArrayARB glDisableVertexAttribArrayARB
+#define pglGetVertexAttribivARB glGetVertexAttribivARB
+#define pglGetVertexAttribPointervARB glGetVertexAttribPointervARB
 #define pglBindAttribLocationARB glBindAttribLocationARB
 #define pglGetActiveAttribARB glGetActiveAttribARB
 #define pglGetAttribLocationARB glGetAttribLocationARB

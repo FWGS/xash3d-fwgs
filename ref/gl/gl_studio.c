@@ -33,6 +33,9 @@ typedef struct
 
 // never gonna change, just shut up const warning
 CVAR_DEFINE_AUTO( r_shadows, "0", 0, "draw ugly shadows" );
+CVAR_DEFINE_AUTO( r_studio_lambert, "1", FCVAR_GLCONFIG, "enable modified Lambert shading on studio models (0-1)" );
+CVAR_DEFINE_AUTO( r_studio_elights, "1", FCVAR_GLCONFIG, "enable dynamic entity lights on studio models (0-1)" );
+CVAR_DEFINE_AUTO( r_studio_lighting_environment, "0", FCVAR_GLCONFIG, "apply map ambient lighting as an ambient floor on studio models (0-1)" );
 
 static const vec3_t hullcolor[8] =
 {
@@ -52,6 +55,14 @@ typedef struct sortedmesh_s
 	int		flags;			// face flags
 } sortedmesh_t;
 
+enum
+{
+    STUDIO_MATERIAL_PBR,
+    STUDIO_MATERIAL_ROUGHNESS,
+    STUDIO_MATERIAL_SPECULAR,
+    STUDIO_MATERIAL_GLOSS,
+    STUDIO_MATERIAL_COUNT
+};
 typedef struct
 {
 	double		time;
@@ -78,6 +89,14 @@ typedef struct
 	sortedmesh_t	meshes[MAXSTUDIOMESHES];	// sorted meshes
 	vec3_t		verts[MAXSTUDIOVERTS];
 	vec3_t		norms[MAXSTUDIOVERTS];
+	vec3_t		tangents[MAXSTUDIOVERTS];
+	vec3_t		bitangents[MAXSTUDIOVERTS];
+	rgbdata_t		*normalmap;
+	rgbdata_t		*materialmaps[STUDIO_MATERIAL_COUNT];
+	int		texturewidth;
+	int		textureheight;
+	qboolean		pbrReflectionPass;
+	qboolean		fresnelReflectionPass;
 
 	// lighting state
 	float		ambientlight;
@@ -94,6 +113,7 @@ typedef struct
 	vec3_t		chromeright[MAXSTUDIOBONES];	// chrome vector "right" in bone reference frames
 	vec3_t		chromeup[MAXSTUDIOBONES];	// chrome vector "up" in bone reference frames
 	int		chromeage[MAXSTUDIOBONES];	// last time chrome vectors were updated
+	float		chromeRoughness;
 
 	// glowshell stuff
 	int		normaltable[MAXSTUDIOVERTS];	// glowshell uses this
@@ -112,23 +132,432 @@ typedef struct
 
 	// drawelements renderer
 	vec3_t			arrayverts[MAXSTUDIOVERTS];
+	vec3_t			arraynormals[MAXSTUDIOVERTS];
+	vec4_t			arraytangents[MAXSTUDIOVERTS];
 	vec2_t			arraycoord[MAXSTUDIOVERTS];
 	unsigned short	arrayelems[MAXSTUDIOVERTS*6];
 	GLubyte			arraycolor[MAXSTUDIOVERTS][4];
 	uint			numverts;
 	uint			numelems;
+	qboolean		array_overflow;
 } studio_draw_state_t;
 
 // studio-related cvars
 CVAR_DEFINE_AUTO( r_studio_sort_textures, "0", FCVAR_GLCONFIG, "change draw order for additive meshes" );
 CVAR_DEFINE_AUTO( r_studio_drawelements, "1", FCVAR_GLCONFIG, "use glDrawElements for studiomodels" );
+CVAR_DEFINE_AUTO( r_studio_shader, "0", FCVAR_GLCONFIG, "use GLSL for Studio compatibility draw path; Core Profile requires GLSL" );
 CVAR_DEFINE_AUTO( r_studio_builtin_renderer, "0", 0, "use built-in studio model renderer instead of the one provided by client library (debugging)" );
 static cvar_t			*cl_righthand = NULL;
 
 static r_studio_interface_t	*pStudioDraw;
 static studio_draw_state_t	g_studio;		// global studio state
-
+static rgbdata_t			*r_studio_normalmaps[MAX_TEXTURES];
+static qboolean			r_studio_normalmaps_checked[MAX_TEXTURES];
+static rgbdata_t			*r_studio_materialmaps[STUDIO_MATERIAL_COUNT][MAX_TEXTURES];
+static qboolean			r_studio_materialmaps_checked[STUDIO_MATERIAL_COUNT][MAX_TEXTURES];
+static const char *r_studio_materialmap_names[STUDIO_MATERIAL_COUNT] =
+{
+    "pbr",
+    "roughness",
+    "specular",
+    "gloss"
+};
 // global variables
+
+/*
+ * Studio GLSL program lifecycle.
+ * The program is created only while a valid GL context is current.
+ * Rendering integration is intentionally separate from this lifecycle.
+ */
+#if !XASH_GL_STATIC
+typedef struct studio_shader_state_s
+{
+	GLhandleARB program;
+	GLhandleARB vertex_shader;
+	GLhandleARB fragment_shader;
+	GLint model_location;
+	GLint view_location;
+	GLint projection_location;
+	GLint normal_location;
+	GLint diffuse_location;
+	GLint vertex_color_location;
+	GLint normal_lighting_location;
+	GLint alpha_test_location;
+	GLint alpha_ref_location;
+	GLint color_scale_location;
+	qboolean initialized;
+	GLuint vao, vbo, ebo;
+} studio_shader_state_t;
+
+static studio_shader_state_t g_studio_shader;
+
+static const char *R_StudioShaderVertexSource( void )
+{
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return
+			"#version 330 core\n"
+			"layout(location=0) in vec3 a_Position;\n"
+			"layout(location=1) in vec3 a_Normal;\n"
+			"layout(location=3) in vec2 a_TexCoord;\n"
+			"layout(location=4) in vec4 a_Color;\n"
+			"uniform mat4 u_Model; uniform mat4 u_View; uniform mat4 u_Projection;\n"
+			"uniform mat3 u_NormalMatrix;\n"
+			"out vec2 v_TexCoord; out vec4 v_Color; out vec3 v_Normal;\n"
+			"void main(){ v_Normal=normalize(u_NormalMatrix*a_Normal); gl_Position=u_Projection*u_View*u_Model*vec4(a_Position,1.0); v_TexCoord=a_TexCoord; v_Color=a_Color; }\n";
+#if XASH_GLES
+	return
+		"attribute vec3 a_Position; attribute vec3 a_Normal; attribute vec4 a_Tangent;\n"
+		"attribute vec2 a_TexCoord; attribute vec4 a_Color;\n"
+		"varying vec2 v_TexCoord; varying vec4 v_Color;\n"
+		"void main(){ gl_Position=vec4(a_Position,1.0); v_TexCoord=a_TexCoord; v_Color=a_Color; }\n";
+#else
+	return
+		"#version 120\n"
+		"attribute vec3 a_Position; attribute vec3 a_Normal; attribute vec4 a_Tangent;\n"
+		"attribute vec2 a_TexCoord; attribute vec4 a_Color;\n"
+		"varying vec2 v_TexCoord; varying vec4 v_Color;\n"
+		"void main(){ gl_Position=gl_ModelViewProjectionMatrix*vec4(a_Position,1.0); v_TexCoord=a_TexCoord; v_Color=a_Color; }\n";
+#endif
+}
+
+static const char *R_StudioShaderFragmentSource( void )
+{
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return
+			"#version 330 core\n"
+			"in vec2 v_TexCoord; in vec4 v_Color; in vec3 v_Normal; out vec4 out_Color;\n"
+			"uniform sampler2D u_DiffuseMap; uniform int u_UseVertexColor; uniform int u_UseNormalLighting;\n"
+			"uniform int u_AlphaTest; uniform float u_AlphaRef; uniform float u_ColorScale;\n"
+			"void main(){ vec4 color=texture(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); if(u_AlphaTest!=0 && color.a<=u_AlphaRef) discard; color.rgb*=u_ColorScale; out_Color=color; if(u_UseNormalLighting!=0){ float ndl=max(dot(normalize(v_Normal),normalize(vec3(0.25,0.5,0.85))),0.0); out_Color.rgb*=0.25+0.75*ndl; } }\n";
+#if XASH_GLES
+	return
+		"precision mediump float; varying vec2 v_TexCoord; varying vec4 v_Color;\n"
+		"uniform sampler2D u_DiffuseMap; uniform int u_UseVertexColor;\n"
+		"void main(){ gl_FragColor=texture2D(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); }\n";
+#else
+	return
+		"#version 120\n"
+		"varying vec2 v_TexCoord; varying vec4 v_Color; uniform sampler2D u_DiffuseMap; uniform int u_UseVertexColor;\n"
+		"void main(){ gl_FragColor=texture2D(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); }\n";
+#endif
+}
+
+static void R_StudioPrintShaderLog( GLhandleARB object, const char *stage )
+{
+	GLint log_length = 0;
+	GLsizei written = 0;
+	char log[2048];
+
+	if( !object )
+		return;
+
+	pglGetObjectParameterivARB( object, GL_OBJECT_INFO_LOG_LENGTH_ARB, &log_length );
+	if( log_length <= 1 )
+	{
+		gEngfuncs.Con_Printf( "Studio GLSL: %s failed (driver supplied no info log)\n", stage );
+		return;
+	}
+
+	pglGetInfoLogARB( object, sizeof( log ) - 1, &written, log );
+	if( written < 0 )
+		written = 0;
+	if( written >= (GLsizei)sizeof( log ))
+		written = sizeof( log ) - 1;
+	log[written] = '\0';
+	gEngfuncs.Con_Printf( "Studio GLSL: %s failed:\n%s\n", stage, log );
+}
+
+static qboolean R_StudioCompileShader( GLhandleARB shader, const char *source )
+{
+	GLint compiled = 0;
+	const GLcharARB *sources[1];
+
+	sources[0] = (const GLcharARB *)source;
+	pglShaderSourceARB( shader, 1, sources, NULL );
+	pglCompileShaderARB( shader );
+	pglGetObjectParameterivARB( shader, GL_OBJECT_COMPILE_STATUS_ARB, &compiled );
+	if( !compiled )
+		R_StudioPrintShaderLog( shader, "shader compilation" );
+	return compiled ? true : false;
+}
+
+static void R_StudioShaderDeleteProgram( void )
+{
+	if( g_studio_shader.vao )
+	{
+		pglDeleteVertexArrays( 1, &g_studio_shader.vao );
+		g_studio_shader.vao = 0;
+	}
+	if( g_studio_shader.vbo )
+	{
+		pglDeleteBuffersARB( 1, &g_studio_shader.vbo );
+		g_studio_shader.vbo = 0;
+	}
+	if( g_studio_shader.ebo )
+	{
+		pglDeleteBuffersARB( 1, &g_studio_shader.ebo );
+		g_studio_shader.ebo = 0;
+	}
+	g_studio_shader.model_location = -1;
+	g_studio_shader.view_location = -1;
+	g_studio_shader.projection_location = -1;
+	g_studio_shader.normal_location = -1;
+	g_studio_shader.diffuse_location = -1;
+	g_studio_shader.vertex_color_location = -1;
+	g_studio_shader.normal_lighting_location = -1;
+	g_studio_shader.alpha_test_location = -1;
+	g_studio_shader.alpha_ref_location = -1;
+	g_studio_shader.color_scale_location = -1;
+	if( g_studio_shader.program )
+	{
+#if XASH_GLES
+		pglDeleteProgram( g_studio_shader.program );
+#else
+		if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+			pglDeleteProgram( g_studio_shader.program );
+		else
+			pglDeleteObjectARB( g_studio_shader.program );
+#endif
+		g_studio_shader.program = 0;
+	}
+}
+
+static void R_StudioShaderShutdown( void )
+{
+	if( g_studio_shader.vertex_shader )
+		pglDeleteObjectARB( g_studio_shader.vertex_shader );
+	if( g_studio_shader.fragment_shader )
+		pglDeleteObjectARB( g_studio_shader.fragment_shader );
+	g_studio_shader.vertex_shader = 0;
+	g_studio_shader.fragment_shader = 0;
+	R_StudioShaderDeleteProgram();
+	g_studio_shader.initialized = false;
+}
+
+static void R_StudioShaderInit( void )
+{
+	GLint linked = 0;
+
+	R_StudioShaderShutdown();
+	if( !GL_Support( GL_SHADER_OBJECTS_EXT ))
+		return;
+
+	g_studio_shader.vertex_shader = pglCreateShaderObjectARB( GL_VERTEX_SHADER_ARB );
+	g_studio_shader.fragment_shader = pglCreateShaderObjectARB( GL_FRAGMENT_SHADER_ARB );
+	if( !g_studio_shader.vertex_shader || !g_studio_shader.fragment_shader )
+		goto failed;
+
+	if( !R_StudioCompileShader( g_studio_shader.vertex_shader, R_StudioShaderVertexSource() ))
+		goto failed;
+	if( !R_StudioCompileShader( g_studio_shader.fragment_shader, R_StudioShaderFragmentSource() ))
+		goto failed;
+
+	g_studio_shader.program = pglCreateProgramObjectARB();
+	if( !g_studio_shader.program )
+		goto failed;
+
+	pglAttachObjectARB( g_studio_shader.program, g_studio_shader.vertex_shader );
+	pglAttachObjectARB( g_studio_shader.program, g_studio_shader.fragment_shader );
+	/* Keep attribute locations stable across compatibility drivers. */
+	pglBindAttribLocationARB( g_studio_shader.program, 0, "a_Position" );
+	pglBindAttribLocationARB( g_studio_shader.program, 1, "a_Normal" );
+	pglBindAttribLocationARB( g_studio_shader.program, 2, "a_Tangent" );
+	pglBindAttribLocationARB( g_studio_shader.program, 3, "a_TexCoord" );
+	pglBindAttribLocationARB( g_studio_shader.program, 4, "a_Color" );
+	pglLinkProgramARB( g_studio_shader.program );
+
+#if XASH_GLES
+	pglGetProgramiv( g_studio_shader.program, GL_OBJECT_LINK_STATUS_ARB, (GLuint *)&linked );
+#else
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		pglGetProgramiv( g_studio_shader.program, GL_OBJECT_LINK_STATUS_ARB, (GLuint *)&linked );
+	else
+		pglGetObjectParameterivARB( g_studio_shader.program, GL_OBJECT_LINK_STATUS_ARB, &linked );
+#endif
+
+	if( !linked )
+	{
+		R_StudioPrintShaderLog( g_studio_shader.program, "program link" );
+		goto failed;
+	}
+
+	/* Cache locations once; a missing required Core uniform is an init error. */
+	g_studio_shader.model_location = pglGetUniformLocationARB( g_studio_shader.program, "u_Model" );
+	g_studio_shader.view_location = pglGetUniformLocationARB( g_studio_shader.program, "u_View" );
+	g_studio_shader.projection_location = pglGetUniformLocationARB( g_studio_shader.program, "u_Projection" );
+	g_studio_shader.normal_location = pglGetUniformLocationARB( g_studio_shader.program, "u_NormalMatrix" );
+	g_studio_shader.diffuse_location = pglGetUniformLocationARB( g_studio_shader.program, "u_DiffuseMap" );
+	g_studio_shader.vertex_color_location = pglGetUniformLocationARB( g_studio_shader.program, "u_UseVertexColor" );
+	g_studio_shader.normal_lighting_location = pglGetUniformLocationARB( g_studio_shader.program, "u_UseNormalLighting" );
+	g_studio_shader.alpha_test_location = pglGetUniformLocationARB( g_studio_shader.program, "u_AlphaTest" );
+	g_studio_shader.alpha_ref_location = pglGetUniformLocationARB( g_studio_shader.program, "u_AlphaRef" );
+	g_studio_shader.color_scale_location = pglGetUniformLocationARB( g_studio_shader.program, "u_ColorScale" );
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE &&
+		( g_studio_shader.model_location < 0 || g_studio_shader.view_location < 0 ||
+		  g_studio_shader.projection_location < 0 || g_studio_shader.normal_location < 0 ||
+		  g_studio_shader.diffuse_location < 0 || g_studio_shader.vertex_color_location < 0 ||
+		  g_studio_shader.normal_lighting_location < 0 ||
+		  g_studio_shader.alpha_test_location < 0 || g_studio_shader.alpha_ref_location < 0 ||
+		  g_studio_shader.color_scale_location < 0 ))
+	{
+		gEngfuncs.Con_Printf( "Studio GLSL: required Core Profile uniform is missing\n" );
+		goto failed;
+	}
+
+	/* Core Profile requires VAO/VBO/EBO; client-side arrays are not legal. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+	{
+		GLint old_vao = 0;
+		if( !GL_Support( GL_ARB_VERTEX_ARRAY_OBJECT_EXT ) || !GL_Support( GL_ARB_VERTEX_BUFFER_OBJECT_EXT ) )
+			goto failed;
+		pglGetIntegerv( GL_VERTEX_ARRAY_BINDING, &old_vao );
+		pglGenVertexArrays( 1, &g_studio_shader.vao );
+		pglGenBuffersARB( 1, &g_studio_shader.vbo );
+		pglGenBuffersARB( 1, &g_studio_shader.ebo );
+		if( !g_studio_shader.vao || !g_studio_shader.vbo || !g_studio_shader.ebo )
+			goto failed;
+		pglBindVertexArray( g_studio_shader.vao );
+		pglBindBufferARB( GL_ELEMENT_ARRAY_BUFFER_ARB, g_studio_shader.ebo );
+		pglBindVertexArray( old_vao );
+	}
+
+	g_studio_shader.initialized = true;
+	return;
+
+failed:
+	R_StudioShaderShutdown();
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		gEngfuncs.Con_Printf( "Studio GLSL: Core Profile initialization failed; Studio draw calls will be skipped\n" );
+	else
+		gEngfuncs.Con_Printf( "Studio GLSL: initialization failed; using legacy renderer\n" );
+}
+#endif /* !XASH_GL_STATIC */
+
+
+#if !XASH_GL_STATIC
+/*
+ * Scoped Studio GLSL state. The legacy renderer remains the default; these
+ * helpers let a future GLSL draw path restore every vertex attribute it
+ * touches without leaking program, VBO, or attribute state to other passes.
+ */
+#define STUDIO_SHADER_ATTRIB_COUNT 5
+
+typedef struct studio_shader_attrib_state_s
+{
+	GLint enabled;
+	GLint size;
+	GLint type;
+	GLint normalized;
+	GLint stride;
+	GLint buffer;
+	GLvoid *pointer;
+} studio_shader_attrib_state_t;
+
+static struct
+{
+	GLint program;
+	GLint array_buffer;
+	GLint vertex_array;
+	qboolean has_vertex_array;
+	studio_shader_attrib_state_t attrib[STUDIO_SHADER_ATTRIB_COUNT];
+	qboolean active;
+} g_studio_shader_saved;
+
+/*
+ * A newly-created GL context has a fresh object namespace. Invalidate stale
+ * names without issuing deletes against the new context (the old context may
+ * already have been lost).
+ */
+void R_StudioShaderContextCreated( void )
+{
+	memset( &g_studio_shader, 0, sizeof( g_studio_shader ));
+	g_studio_shader.model_location = -1;
+	g_studio_shader.view_location = -1;
+	g_studio_shader.projection_location = -1;
+	g_studio_shader.normal_location = -1;
+	g_studio_shader.diffuse_location = -1;
+	g_studio_shader.vertex_color_location = -1;
+	g_studio_shader.normal_lighting_location = -1;
+	g_studio_shader.alpha_test_location = -1;
+	g_studio_shader.alpha_ref_location = -1;
+	g_studio_shader.color_scale_location = -1;
+	memset( &g_studio_shader_saved, 0, sizeof( g_studio_shader_saved ));
+}
+
+void R_StudioShaderBegin( void )
+{
+	int i;
+
+	if( !g_studio_shader.initialized || g_studio_shader_saved.active )
+		return;
+
+	pglGetIntegerv( GL_CURRENT_PROGRAM, &g_studio_shader_saved.program );
+	pglGetIntegerv( GL_ARRAY_BUFFER_BINDING_ARB, &g_studio_shader_saved.array_buffer );
+	g_studio_shader_saved.has_vertex_array = GL_Support( GL_ARB_VERTEX_ARRAY_OBJECT_EXT );
+	if( g_studio_shader_saved.has_vertex_array )
+		pglGetIntegerv( GL_VERTEX_ARRAY_BINDING, &g_studio_shader_saved.vertex_array );
+
+	for( i = 0; i < STUDIO_SHADER_ATTRIB_COUNT; i++ )
+	{
+		studio_shader_attrib_state_t *state = &g_studio_shader_saved.attrib[i];
+
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_ENABLED_ARB, &state->enabled );
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_SIZE_ARB, &state->size );
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_TYPE_ARB, &state->type );
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED_ARB, &state->normalized );
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_STRIDE_ARB, &state->stride );
+		pglGetVertexAttribivARB( i, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING_ARB, &state->buffer );
+		pglGetVertexAttribPointervARB( i, GL_VERTEX_ATTRIB_ARRAY_POINTER_ARB, &state->pointer );
+	}
+
+#if XASH_GLES
+	pglUseProgramObjectARB( g_studio_shader.program );
+#else
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		pglUseProgramObjectARB( g_studio_shader.program );
+	else
+		pglUseProgramObjectARB( g_studio_shader.program );
+#endif
+	g_studio_shader_saved.active = true;
+}
+
+void R_StudioShaderEnd( void )
+{
+	int i;
+
+	if( !g_studio_shader_saved.active )
+		return;
+
+	/* Attribute and element-buffer bindings belong to the VAO in Core. */
+	if( g_studio_shader_saved.has_vertex_array )
+		pglBindVertexArray( g_studio_shader_saved.vertex_array );
+
+	for( i = 0; i < STUDIO_SHADER_ATTRIB_COUNT; i++ )
+	{
+		studio_shader_attrib_state_t *state = &g_studio_shader_saved.attrib[i];
+
+		pglBindBufferARB( GL_ARRAY_BUFFER_ARB, state->buffer );
+		pglVertexAttribPointerARB( i, state->size, state->type,
+			state->normalized ? GL_TRUE : GL_FALSE, state->stride, state->pointer );
+		if( state->enabled )
+			pglEnableVertexAttribArrayARB( i );
+		else
+			pglDisableVertexAttribArrayARB( i );
+	}
+
+	pglBindBufferARB( GL_ARRAY_BUFFER_ARB, g_studio_shader_saved.array_buffer );
+#if XASH_GLES
+	pglUseProgramObjectARB( g_studio_shader_saved.program );
+#else
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		pglUseProgramObjectARB( g_studio_shader_saved.program );
+	else
+		pglUseProgramObjectARB( g_studio_shader_saved.program );
+#endif
+	g_studio_shader_saved.active = false;
+}
+#endif /* !XASH_GL_STATIC */
+
 static qboolean m_fDoRemap;
 static mstudiomodel_t *m_pSubModel;
 static mstudiobodyparts_t *m_pBodyPart;
@@ -146,6 +575,9 @@ R_StudioInit
 */
 void R_StudioInit( void )
 {
+#if !XASH_GL_STATIC
+	R_StudioShaderInit();
+#endif
 
 #if XASH_PSVITA
 	// don't do the same array-building work twice since that's what our FFP shim does anyway
@@ -157,6 +589,21 @@ void R_StudioInit( void )
 	g_studio.interpolate = true;
 	g_studio.framecount = 0;
 	m_fDoRemap = false;
+}
+
+
+/*
+====================
+R_StudioShutdown
+
+Release Studio GL resources while the context is still current.
+====================
+*/
+void R_StudioShutdown( void )
+{
+#if !XASH_GL_STATIC
+	R_StudioShaderShutdown();
+#endif
 }
 
 /*
@@ -1149,6 +1596,13 @@ static void R_StudioSetupChrome( float *pchrome, int bone, vec3_t normal )
 	// calc t coord
 	n = DotProduct( normal, g_studio.chromeup[bone] );
 	pchrome[1] = (n + 1.0f) * 32.0f;
+
+	if( g_studio.chromeRoughness > 0.0f )
+	{
+		float scale = 1.0f - bound( 0.0f, g_studio.chromeRoughness, 1.0f ) * 0.85f;
+		pchrome[0] = 32.0f + ( pchrome[0] - 32.0f ) * scale;
+		pchrome[1] = 32.0f + ( pchrome[1] - 32.0f ) * scale;
+	}
 }
 
 /*
@@ -1219,7 +1673,7 @@ static void R_StudioEntityLight( alight_t *lightinfo )
 
 	g_studio.numlocallights = 0;
 
-	if( !ent || !r_dynamic->value )
+	if( !ent || !r_dynamic->value || !gl_light.value || r_studio_elights.value <= 0.0f )
 		return;
 
 	for( int i = 0; i < MAX_LOCALLIGHTS; i++ )
@@ -1304,6 +1758,12 @@ static void R_StudioSetupLighting( alight_t *plight )
 		scale = RI.currententity->curstate.scale;
 
 	g_studio.ambientlight = plight->ambientlight;
+	if( r_studio_lighting_environment.value > 0.0f )
+	{
+		float environment = bound( 0.0f, r_lighting_ambient.value, 1.0f ) * 255.0f;
+		float blend = bound( 0.0f, r_studio_lighting_environment.value, 1.0f );
+		g_studio.ambientlight += ( Q_max( g_studio.ambientlight, environment ) - g_studio.ambientlight ) * blend;
+	}
 	g_studio.shadelight = plight->shadelight;
 	VectorCopy( plight->plightvec, g_studio.lightvec );
 
@@ -1345,7 +1805,7 @@ static void R_StudioLighting( float *lv, int bone, int flags, vec3_t normal )
 
 		illum += g_studio.shadelight;
 
-		float r = SHADE_LAMBERT;
+		float r = 1.0f + ( SHADE_LAMBERT - 1.0f ) * bound( 0.0f, r_studio_lambert.value, 1.0f );
 
  		// do modified hemispherical lighting
 		if( r <= 1.0f )
@@ -1365,6 +1825,8 @@ static void R_StudioLighting( float *lv, int bone, int flags, vec3_t normal )
 		illum = Q_max( illum, 0.0f );
 	}
 
+	if( gl_overbright_studio.value )
+		illum *= 2.0f;
 	illum = Q_min( illum, 255.0f );
 
 	*lv = LightToTexGamma( illum * 4 ) / 1023.0f;
@@ -1429,12 +1891,501 @@ static void R_LightLambert( vec4_t light[MAX_LOCALLIGHTS], const vec3_t normal, 
 	}
 }
 
+static qboolean R_StudioSampleNormalMap( const rgbdata_t *image, float s, float t, vec3_t normal )
+{
+	if( !image || !image->buffer || image->width == 0 || image->height == 0 )
+		return false;
+
+	int channels, red = 0, green = 1, blue = 2;
+	switch( image->type )
+	{
+	case PF_RGBA_32: channels = 4; break;
+	case PF_BGRA_32: channels = 4; red = 2; blue = 0; break;
+	case PF_RGB_24: channels = 3; break;
+	case PF_BGR_24: channels = 3; red = 2; blue = 0; break;
+	default: return false;
+	}
+
+	s -= floorf( s );
+	t -= floorf( t );
+	int x = bound( 0, (int)( s * image->width ), image->width - 1 );
+	int y = bound( 0, (int)( t * image->height ), image->height - 1 );
+	size_t offset = ((size_t)y * image->width + x) * channels;
+	if( offset + channels > image->size )
+		return false;
+
+	const byte *pixel = image->buffer + offset;
+	normal[0] = pixel[red] * ( 2.0f / 255.0f ) - 1.0f;
+	normal[1] = pixel[green] * ( 2.0f / 255.0f ) - 1.0f;
+	normal[2] = pixel[blue] * ( 2.0f / 255.0f ) - 1.0f;
+	float length = sqrtf( DotProduct( normal, normal ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( normal, 1.0f / length, normal );
+	return true;
+}
+
+static rgbdata_t *R_StudioFindNormalMap( model_t *mod, mstudiotexture_t *texture )
+{
+	if( !mod || !texture )
+		return NULL;
+
+	int diffuse = texture->index;
+	if( !gl_bump.value || !Mod_AllowMaterials() || diffuse <= 0 || diffuse == tr.defaultTexture || diffuse >= MAX_TEXTURES )
+		return NULL;
+
+	if( r_studio_normalmaps_checked[diffuse] )
+		return r_studio_normalmaps[diffuse];
+
+	r_studio_normalmaps_checked[diffuse] = true;
+	char modelname[MAX_OSPATH], texturename[MAX_OSPATH], path[MAX_OSPATH];
+	Q_strncpy( modelname, mod->name, sizeof( modelname ));
+	COM_StripExtension( modelname );
+	COM_FileBase( texture->name, texturename, sizeof( texturename ));
+
+	if( R_SearchForTextureReplacement( path, sizeof( path ), modelname, "materials/%s/%s_normal.tga", modelname, texturename ))
+	{
+		r_studio_normalmaps[diffuse] = gEngfuncs.FS_LoadImage( path, NULL, 0 );
+		if( r_studio_normalmaps[diffuse] )
+			R_TextureReplacementReport( modelname, 1, path );
+		else
+		{
+			R_TextureReplacementReport( modelname, -1, path );
+			gEngfuncs.Con_Printf( S_ERROR "%s: failed to load studio normal map %s\n", __func__, path );
+		}
+	}
+
+	return r_studio_normalmaps[diffuse];
+}
+
+static void R_StudioLoadMaterialMaps( model_t *mod, mstudiotexture_t *texture )
+{
+	if( !mod || !texture || !Mod_AllowMaterials() )
+		return;
+
+	int diffuse = texture->index;
+	if( diffuse <= 0 || diffuse == tr.defaultTexture || diffuse >= MAX_TEXTURES )
+		return;
+
+	for( int i = 0; i < STUDIO_MATERIAL_COUNT; i++ )
+	{
+		if( r_studio_materialmaps_checked[i][diffuse] )
+			continue;
+
+		r_studio_materialmaps_checked[i][diffuse] = true;
+
+		char modelname[MAX_OSPATH], texturename[MAX_OSPATH], path[MAX_OSPATH];
+		Q_strncpy( modelname, mod->name, sizeof( modelname ));
+		COM_StripExtension( modelname );
+		COM_FileBase( texture->name, texturename, sizeof( texturename ));
+
+		int length = Q_snprintf( path, sizeof( path ), "materials/%s/%s_%s.tga",
+			modelname, texturename, r_studio_materialmap_names[i] );
+		if( length < 0 || length >= sizeof( path ))
+		{
+			gEngfuncs.Con_Printf( S_ERROR "%s: material map path is too long for %s/%s\n",
+				__func__, modelname, texturename );
+			continue;
+		}
+
+		if( !gEngfuncs.fsapi->FileExists( path, false ))
+			continue;
+
+		r_studio_materialmaps[i][diffuse] = gEngfuncs.FS_LoadImage( path, NULL, 0 );
+		if( r_studio_materialmaps[i][diffuse] )
+			R_TextureReplacementReport( modelname, 1, path );
+		else
+		{
+			R_TextureReplacementReport( modelname, -1, path );
+			gEngfuncs.Con_Printf( S_ERROR "%s: failed to load studio material map %s\n", __func__, path );
+		}
+	}
+}
+
+static float R_StudioSampleMaterialMap( const rgbdata_t *image, float s, float t, float fallback )
+{
+	if( !image || !image->buffer || image->width == 0 || image->height == 0 )
+		return fallback;
+
+	int channels, red = 0, green = 1, blue = 2;
+	switch( image->type )
+	{
+	case PF_RGBA_32: channels = 4; break;
+	case PF_BGRA_32: channels = 4; red = 2; blue = 0; break;
+	case PF_RGB_24: channels = 3; break;
+	case PF_BGR_24: channels = 3; red = 2; blue = 0; break;
+	default: return fallback;
+	}
+
+	s -= floorf( s );
+	t -= floorf( t );
+	int x = bound( 0, (int)( s * image->width ), image->width - 1 );
+	int y = bound( 0, (int)( t * image->height ), image->height - 1 );
+	size_t offset = ((size_t)y * image->width + x) * channels;
+	if( offset + channels > image->size )
+		return fallback;
+
+	const byte *pixel = image->buffer + offset;
+	return ( 0.2126f * pixel[red] + 0.7152f * pixel[green] + 0.0722f * pixel[blue] ) / 255.0f;
+}
+
+static void R_StudioGetCommandTexcoord( const short *command, float *s, float *t )
+{
+	if( FBitSet( g_nFaceFlags, STUDIO_NF_UV_COORDS ))
+	{
+		*s = HalfToFloat( command[2] );
+		*t = HalfToFloat( command[3] );
+	}
+	else
+	{
+		*s = g_studio.texturewidth ? (float)command[2] / g_studio.texturewidth : 0.0f;
+		*t = g_studio.textureheight ? (float)command[3] / g_studio.textureheight : 0.0f;
+	}
+}
+
+static void R_StudioApplyFabric( const short *command, byte *color )
+{
+	if( !gl_pbr.value || RI.currententity != tr.viewent ||
+		( g_nFaceFlags & ( STUDIO_NF_CHROME|STUDIO_NF_FULLBRIGHT|STUDIO_NF_ADDITIVE )))
+		return;
+
+	float s, t;
+	R_StudioGetCommandTexcoord( command, &s, &t );
+
+	const float frequency = 32.0f * M_PI2_F;
+	float warpS = sinf( t * frequency ) * 0.18f;
+	float warpT = sinf( s * frequency ) * 0.18f;
+	float threadS = cosf( s * frequency + warpS );
+	float threadT = cosf( t * frequency + warpT );
+	float weave = 0.97f + 0.015f * ( threadS + threadT );
+
+	for( int i = 0; i < 3; i++ )
+		color[i] = bound( 0, (int)( color[i] * weave ), 255 );
+}
+
+static void R_StudioApplyPBRReflection( const short *command, byte *color )
+{
+	if( !g_studio.pbrReflectionPass || RI.currententity != tr.viewent )
+		return;
+	if( command[1] < 0 || command[1] >= MAXSTUDIOVERTS )
+		return;
+
+	float s, t;
+	R_StudioGetCommandTexcoord( command, &s, &t );
+
+	float roughness = bound( 0.0f, gl_roughness.value, 1.0f );
+	roughness = Q_max( roughness, R_StudioSampleMaterialMap(
+		g_studio.materialmaps[STUDIO_MATERIAL_ROUGHNESS], s, t, 0.65f ));
+
+	float specular = R_StudioSampleMaterialMap(
+		g_studio.materialmaps[STUDIO_MATERIAL_SPECULAR], s, t, 1.0f );
+	specular *= R_StudioSampleMaterialMap( g_studio.materialmaps[STUDIO_MATERIAL_PBR], s, t, 1.0f );
+	roughness = bound( 0.0f, roughness, 1.0f );
+	float chromeS = g_studio.chrome[command[1]][0] / 32.0f - 1.0f;
+	float chromeT = g_studio.chrome[command[1]][1] / 32.0f - 1.0f;
+	float ndotv = sqrtf( Q_max( 0.0f, 1.0f - chromeS * chromeS - chromeT * chromeT ));
+	float fresnel = 0.04f + 0.96f * powf( 1.0f - bound( 0.0f, ndotv, 1.0f ), 5.0f );
+	float reflection = bound( 0.0f, gl_pbr_reflection.value, 1.0f ) *
+		bound( 0.0f, specular, 1.0f ) * fresnel * ( 1.0f - roughness * 0.75f );
+
+	for( int i = 0; i < 3; i++ )
+		color[i] = bound( 0, (int)( color[i] * reflection ), 255 );
+}
+
+static void R_StudioApplyFresnelReflection( const short *command, byte *color )
+{
+    if( !command || !color || !m_pSubModel )
+        return;
+
+    if( !g_studio.fresnelReflectionPass || g_studio.pbrReflectionPass )
+        return;
+
+    int normalIndex = command[1];
+
+    if( normalIndex < 0 ||
+        normalIndex >= m_pSubModel->numnorms ||
+        normalIndex >= MAXSTUDIOVERTS )
+        return;
+
+    float s, t;
+    R_StudioGetCommandTexcoord( command, &s, &t );
+
+    // Gloss mapping
+    float gloss = R_StudioSampleMaterialMap(
+        g_studio.materialmaps[STUDIO_MATERIAL_GLOSS],
+        s, t, 0.0f
+    );
+
+    gloss = bound( 0.0f, gloss, 1.0f );
+
+    // Reflection coordinates
+    float chromeS =
+        g_studio.chrome[normalIndex][0] / 32.0f - 1.0f;
+
+    float chromeT =
+        g_studio.chrome[normalIndex][1] / 32.0f - 1.0f;
+
+    // Approximate viewing angle
+    float ndotv = sqrtf(
+        Q_max(
+            0.0f,
+            1.0f - chromeS * chromeS - chromeT * chromeT
+        )
+    );
+
+    ndotv = bound( 0.0f, ndotv, 1.0f );
+
+    // Stronger Fresnel reflection
+    float fresnel =
+        0.15f +
+        0.85f * powf( 1.0f - ndotv, 5.0f );
+
+    // Gloss + Fresnel intensity
+    // gl_specular enables the gloss-map reflection pass; r_fresnel can
+    // independently enable the same effect for compatibility with existing configs.
+    float intensity = gl_specular.value > 0.0f ? gl_specular.value : r_fresnel.value;
+    float reflection = bound(
+        0.0f,
+        gloss * fresnel * bound( 0.0f, intensity, 1.0f ),
+        1.0f
+    );
+
+    // Apply reflection intensity
+    for( int i = 0; i < 3; i++ )
+    {
+        color[i] = bound(
+            0,
+            (int)( color[i] * reflection ),
+            255
+        );
+    }
+}static void R_StudioAccumulateTangent( const short *a, const short *b, const short *c, vec3_t *pstudioverts, int numnorms )
+{
+	int normalIndices[3] = { a[1], b[1], c[1] };
+	if( normalIndices[0] < 0 || normalIndices[0] >= numnorms ||
+		normalIndices[1] < 0 || normalIndices[1] >= numnorms ||
+		normalIndices[2] < 0 || normalIndices[2] >= numnorms )
+		return;
+
+	float s0, t0, s1, t1, s2, t2;
+	R_StudioGetCommandTexcoord( a, &s0, &t0 );
+	R_StudioGetCommandTexcoord( b, &s1, &t1 );
+	R_StudioGetCommandTexcoord( c, &s2, &t2 );
+
+	float du1 = s1 - s0, dv1 = t1 - t0;
+	float du2 = s2 - s0, dv2 = t2 - t0;
+	float denom = du1 * dv2 - du2 * dv1;
+	if( fabsf( denom ) < 0.000001f )
+		return;
+
+	vec3_t edge1, edge2, tangent, bitangent;
+	VectorSubtract( pstudioverts[b[0]], pstudioverts[a[0]], edge1 );
+	VectorSubtract( pstudioverts[c[0]], pstudioverts[a[0]], edge2 );
+	float reciprocal = 1.0f / denom;
+	for( int i = 0; i < 3; i++ )
+	{
+		tangent[i] = ( edge1[i] * dv2 - edge2[i] * dv1 ) * reciprocal;
+		bitangent[i] = ( edge2[i] * du1 - edge1[i] * du2 ) * reciprocal;
+	}
+
+	for( int i = 0; i < 3; i++ )
+	{
+		VectorAdd( g_studio.tangents[normalIndices[i]], tangent, g_studio.tangents[normalIndices[i]] );
+		VectorAdd( g_studio.bitangents[normalIndices[i]], bitangent, g_studio.bitangents[normalIndices[i]] );
+	}
+}
+
+static void R_StudioBuildTangents( short *commands, vec3_t *pstudioverts, int numnorms )
+{
+	memset( g_studio.tangents, 0, sizeof( vec3_t ) * numnorms );
+	memset( g_studio.bitangents, 0, sizeof( vec3_t ) * numnorms );
+
+	int count;
+	while(( count = *( commands++ )))
+	{
+		qboolean fan = count < 0;
+		if( fan )
+			count = -count;
+
+		short *first = NULL, *previous = NULL, *previous2 = NULL;
+		for( int i = 0; i < count; i++, commands += 4 )
+		{
+			if( i == 0 )
+			{
+				first = commands;
+				continue;
+			}
+			if( i == 1 )
+			{
+				previous = commands;
+				previous2 = first;
+				continue;
+			}
+
+			if( fan )
+				R_StudioAccumulateTangent( first, previous, commands, pstudioverts, numnorms );
+			else
+				R_StudioAccumulateTangent( previous2, previous, commands, pstudioverts, numnorms );
+
+			previous2 = previous;
+			previous = commands;
+		}
+	}
+}
+
+
+/*
+====================
+R_StudioGetTangentFrame
+
+Build a skinned tangent frame for the expanded Studio draw-element vertex.
+The result remains in model space; the eventual GLSL path applies the entity
+normal matrix to all three vectors.
+====================
+*/
+static qboolean R_StudioGetTangentFrame( int normalIndex, vec3_t *pstudionorms, vec3_t normal, vec4_t tangent4 )
+{
+	vec3_t tangent, bitangent;
+	matrix3x4 skinMat;
+
+	if( normalIndex < 0 || normalIndex >= m_pSubModel->numnorms )
+		return false;
+
+	if( FBitSet( m_pStudioHeader->flags, STUDIO_HAS_BONEWEIGHTS ) &&
+		m_pSubModel->blendnorminfoindex != 0 && m_pSubModel->blendvertinfoindex != 0 )
+	{
+		mstudioboneweight_t *pnormweight = (mstudioboneweight_t *)((byte *)m_pStudioHeader + m_pSubModel->blendnorminfoindex);
+		R_StudioComputeSkinMatrix( &pnormweight[normalIndex], skinMat );
+		Matrix3x4_VectorRotate( skinMat, g_studio.tangents[normalIndex], tangent );
+		Matrix3x4_VectorRotate( skinMat, g_studio.bitangents[normalIndex], bitangent );
+		VectorCopy( g_studio.norms[normalIndex], normal );
+	}
+	else
+	{
+		byte *pnormbone = (byte *)m_pStudioHeader + m_pSubModel->norminfoindex;
+		int bone = pnormbone[normalIndex];
+		if( bone < 0 || bone >= m_pStudioHeader->numbones )
+			return false;
+		Matrix3x4_VectorRotate( g_studio.bonestransform[bone], pstudionorms[normalIndex], normal );
+		Matrix3x4_VectorRotate( g_studio.bonestransform[bone], g_studio.tangents[normalIndex], tangent );
+		Matrix3x4_VectorRotate( g_studio.bonestransform[bone], g_studio.bitangents[normalIndex], bitangent );
+	}
+
+	float length = sqrtf( DotProduct( normal, normal ));
+	if( length <= 0.000001f )
+		return false;
+	VectorScale( normal, 1.0f / length, normal );
+
+	VectorMA( tangent, -DotProduct( tangent, normal ), normal, tangent );
+	length = sqrtf( DotProduct( tangent, tangent ));
+	if( length <= 0.000001f )
+		return false;
+	VectorScale( tangent, 1.0f / length, tangent );
+
+	float handedness = normal[0] * ( tangent[1] * bitangent[2] - tangent[2] * bitangent[1] )
+		+ normal[1] * ( tangent[2] * bitangent[0] - tangent[0] * bitangent[2] )
+		+ normal[2] * ( tangent[0] * bitangent[1] - tangent[1] * bitangent[0] );
+
+	VectorCopy( tangent, tangent4 );
+	tangent4[3] = handedness < 0.0f ? -1.0f : 1.0f;
+	return true;
+}
+
+static qboolean R_StudioBumpNormal( int normalIndex, const short *command, vec3_t *pstudionorms, vec3_t normal )
+{
+	vec3_t baseNormal, tangent, bitangent, mapped;
+	float s, t;
+
+	if( normalIndex < 0 || normalIndex >= m_pSubModel->numnorms )
+		return false;
+
+	if( FBitSet( m_pStudioHeader->flags, STUDIO_HAS_BONEWEIGHTS ) &&
+		m_pSubModel->blendnorminfoindex != 0 && m_pSubModel->blendvertinfoindex != 0 )
+	{
+		mstudioboneweight_t *pnormweight = (mstudioboneweight_t *)((byte *)m_pStudioHeader + m_pSubModel->blendnorminfoindex);
+		matrix3x4 skinMat;
+		R_StudioComputeSkinMatrix( &pnormweight[normalIndex], skinMat );
+		Matrix3x4_VectorRotate( skinMat, g_studio.tangents[normalIndex], tangent );
+		Matrix3x4_VectorRotate( skinMat, g_studio.bitangents[normalIndex], bitangent );
+		VectorCopy( g_studio.norms[normalIndex], baseNormal );
+	}
+	else
+	{
+		VectorCopy( g_studio.tangents[normalIndex], tangent );
+		VectorCopy( g_studio.bitangents[normalIndex], bitangent );
+		VectorCopy( pstudionorms[normalIndex], baseNormal );
+	}
+
+	R_StudioGetCommandTexcoord( command, &s, &t );
+	float length = sqrtf( DotProduct( baseNormal, baseNormal ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( baseNormal, 1.0f / length, baseNormal );
+
+	length = sqrtf( DotProduct( tangent, tangent ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( tangent, 1.0f / length, tangent );
+
+	VectorMA( tangent, -DotProduct( tangent, baseNormal ), baseNormal, tangent );
+	length = sqrtf( DotProduct( tangent, tangent ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( tangent, 1.0f / length, tangent );
+
+	VectorMA( bitangent, -DotProduct( bitangent, baseNormal ), baseNormal, bitangent );
+	VectorMA( bitangent, -DotProduct( bitangent, tangent ), tangent, bitangent );
+	length = sqrtf( DotProduct( bitangent, bitangent ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( bitangent, 1.0f / length, bitangent );
+	if( !R_StudioSampleNormalMap( g_studio.normalmap, s, t, mapped ))
+		return false;
+
+	VectorScale( tangent, mapped[0], normal );
+	VectorMA( normal, mapped[1], bitangent, normal );
+	VectorMA( normal, mapped[2], baseNormal, normal );
+	length = sqrtf( DotProduct( normal, normal ));
+	if( length <= 0.0f )
+		return false;
+	VectorScale( normal, 1.0f / length, normal );
+	return true;
+}
+
 static void R_StudioSetColorArray( short *ptricmds, vec3_t *pstudionorms, byte *color )
 {
 	float	*lv = (float *)g_studio.lightvalues[ptricmds[1]];
 
 	color[3] = tr.blend * 255;
+	if( g_studio.normalmap && !( g_nFaceFlags & ( STUDIO_NF_CHROME|STUDIO_NF_FULLBRIGHT|STUDIO_NF_ADDITIVE )) )
+	{
+		vec3_t normal;
+		if( R_StudioBumpNormal( ptricmds[1], ptricmds, pstudionorms, normal ))
+		{
+			int bone = -1;
+			if( !( FBitSet( m_pStudioHeader->flags, STUDIO_HAS_BONEWEIGHTS ) &&
+				m_pSubModel->blendnorminfoindex != 0 && m_pSubModel->blendvertinfoindex != 0 ))
+			{
+				byte *pnormbone = (byte *)m_pStudioHeader + m_pSubModel->norminfoindex;
+				bone = pnormbone[ptricmds[1]];
+			}
+
+			float lightlevel;
+			vec3_t colorValue;
+			R_StudioLighting( &lightlevel, bone, g_nFaceFlags, normal );
+			VectorScale( g_studio.lightcolor, lightlevel, colorValue );
+			R_LightLambert( g_studio.lightpos[ptricmds[0]], normal, colorValue, color );
+			R_StudioApplyFabric( ptricmds, color );
+			R_StudioApplyPBRReflection( ptricmds, color );
+			R_StudioApplyFresnelReflection( ptricmds, color );
+			return;
+		}
+	}
+
 	R_LightLambert( g_studio.lightpos[ptricmds[0]], pstudionorms[ptricmds[1]], lv, color );
+	R_StudioApplyFabric( ptricmds, color );
+	R_StudioApplyPBRReflection( ptricmds, color );
+	R_StudioApplyFresnelReflection( ptricmds, color );
 }
 
 static void R_StudioSetColorBegin( short *ptricmds, vec3_t *pstudionorms )
@@ -1563,6 +2514,9 @@ just a prefab for render shadow
 */
 static void R_StudioRenderShadow( int iSprite, float *p1, float *p2, float *p3, float *p4 )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	if( !p1 || !p2 || !p3 || !p4 )
 		return;
 
@@ -1720,6 +2674,12 @@ static void R_StudioDrawChromeMesh( short *ptricmds, vec3_t *pstudionorms, float
 
 static int R_StudioBuildIndices( qboolean tri_strip, int vertexState )
 {
+	if( g_studio.numverts >= MAXSTUDIOVERTS || g_studio.numelems > ( MAXSTUDIOVERTS * 6 ) - 3 )
+	{
+		g_studio.array_overflow = true;
+		return vertexState;
+	}
+
 	// build in indices
 	if( vertexState++ < 3 )
 	{
@@ -1778,6 +2738,12 @@ static void R_StudioBuildArrayNormalMesh( short *ptricmds, vec3_t *pstudionorms,
 
 		for( ; i > 0; i--, ptricmds += 4 )
 		{
+			if( g_studio.numverts >= MAXSTUDIOVERTS || g_studio.numelems > ( MAXSTUDIOVERTS * 6 ) - 3 )
+			{
+				g_studio.array_overflow = true;
+				return;
+			}
+
 			GLubyte *cl = g_studio.arraycolor[g_studio.numverts];
 
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
@@ -1788,6 +2754,12 @@ static void R_StudioBuildArrayNormalMesh( short *ptricmds, vec3_t *pstudionorms,
 			g_studio.arraycoord[g_studio.numverts][1] = ptricmds[3] * t;
 
 			VectorCopy( g_studio.verts[ptricmds[0]], g_studio.arrayverts[g_studio.numverts] );
+			if( !R_StudioGetTangentFrame( ptricmds[1], pstudionorms, g_studio.arraynormals[g_studio.numverts], g_studio.arraytangents[g_studio.numverts] ))
+			{
+				VectorCopy( pstudionorms[ptricmds[1]], g_studio.arraynormals[g_studio.numverts] );
+				VectorClear( g_studio.arraytangents[g_studio.numverts] );
+				g_studio.arraytangents[g_studio.numverts][3] = 1.0f;
+			}
 			g_studio.numverts++;
 		}
 	}
@@ -1817,6 +2789,12 @@ static void R_StudioBuildArrayFloatMesh( short *ptricmds, vec3_t *pstudionorms )
 
 		for( ; i > 0; i--, ptricmds += 4 )
 		{
+			if( g_studio.numverts >= MAXSTUDIOVERTS || g_studio.numelems > ( MAXSTUDIOVERTS * 6 ) - 3 )
+			{
+				g_studio.array_overflow = true;
+				return;
+			}
+
 			GLubyte *cl = g_studio.arraycolor[g_studio.numverts];
 
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
@@ -1827,6 +2805,7 @@ static void R_StudioBuildArrayFloatMesh( short *ptricmds, vec3_t *pstudionorms )
 			g_studio.arraycoord[g_studio.numverts][1] = HalfToFloat( ptricmds[3] );
 
 			VectorCopy( g_studio.verts[ptricmds[0]], g_studio.arrayverts[g_studio.numverts] );
+			VectorCopy( pstudionorms[ptricmds[1]], g_studio.arraynormals[g_studio.numverts] );
 			g_studio.numverts++;
 		}
 	}
@@ -1857,6 +2836,12 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 
 		for( ; i > 0; i--, ptricmds += 4 )
 		{
+			if( g_studio.numverts >= MAXSTUDIOVERTS || g_studio.numelems > ( MAXSTUDIOVERTS * 6 ) - 3 )
+			{
+				g_studio.array_overflow = true;
+				return;
+			}
+
 			GLubyte *cl = g_studio.arraycolor[g_studio.numverts];
 
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
@@ -1876,6 +2861,7 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 				vec3_t vert;
 				VectorMA( av, scale, lv, vert );
 				VectorCopy( vert, g_studio.arrayverts[g_studio.numverts] );
+				VectorCopy( lv, g_studio.arraynormals[g_studio.numverts] );
 			}
 			else
 			{
@@ -1883,6 +2869,7 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 				R_StudioSetColorArray( ptricmds, pstudionorms, cl );
 
 				VectorCopy( g_studio.verts[ptricmds[0]], g_studio.arrayverts[g_studio.numverts] );
+				VectorCopy( pstudionorms[ptricmds[1]], g_studio.arraynormals[g_studio.numverts] );
 			}
 
 			g_studio.arraycoord[g_studio.numverts][0] = g_studio.chrome[idx][0] * s;
@@ -1893,10 +2880,196 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 	}
 }
 
+#if !XASH_GL_STATIC
+/*
+ * Convert the inverse-transpose of the current model-view 3x3 to a
+ * row-major float array. Matrix uniforms below use transpose=GL_TRUE.
+ */
+static void R_StudioBuildNormalMatrix( GLfloat out[9] )
+{
+	matrix4x4 inverse;
+	int row, col;
+
+	/*
+	 * R_RotateForEntity builds modelviewMatrix = worldviewMatrix * objectMatrix.
+	 * This inverse-transpose therefore matches the View * Model transform
+	 * uploaded separately to the Core shader.
+	 */
+	if( !Matrix4x4_Invert_Full( inverse, RI.modelviewMatrix ))
+		Matrix4x4_LoadIdentity( inverse );
+
+	for( row = 0; row < 3; row++ )
+		for( col = 0; col < 3; col++ )
+			out[row * 3 + col] = inverse[col][row];
+}
+#endif
+
 static void R_StudioDrawArrays( uint startverts, uint startelems )
 {
+	if( g_studio.array_overflow )
+	{
+		gEngfuncs.Con_Printf( S_ERROR "Studio mesh exceeds renderer vertex/index buffer capacity; skipping remaining meshes\n" );
+		return;
+	}
+
+	if( startverts > g_studio.numverts || startelems > g_studio.numelems ||
+		g_studio.numverts > MAXSTUDIOVERTS || g_studio.numelems > MAXSTUDIOVERTS * 6 ||
+		( ( g_studio.numelems - startelems ) % 3 ) != 0 )
+		return;
+
+	/*
+	 * The element builder emits absolute indices into arrayverts. Validate
+	 * this mesh's range before either the VBO upload or the legacy draw path.
+	 */
+	for( uint i = startelems; i < g_studio.numelems; i++ )
+	{
+		if( g_studio.arrayelems[i] < startverts || g_studio.arrayelems[i] >= g_studio.numverts )
+		{
+			gEngfuncs.Con_Printf( S_ERROR "Studio mesh contains an out-of-range vertex index; skipping mesh\n" );
+			return;
+		}
+	}
+
 	if( g_studio.numelems == startelems )
 		return;
+
+#if !XASH_GLES && !XASH_GL_STATIC
+	/*
+	 * GLSL 1.20 compatibility path. Keep GLES1/NanoGL and core contexts on
+	 * the legacy path until their explicit matrix and texture interfaces
+	 * are available. The bound diffuse texture and fixed-function MVP are
+	 * already established by the surrounding Studio material code.
+	 */
+	/*
+	 * Core Profile path: all vertex streams are uploaded to owned buffers.
+	 * The dedicated VAO isolates attribute and element-buffer state.
+	 */
+	if( g_studio_shader.initialized && glConfig.context == CONTEXT_TYPE_GL_CORE )
+	{
+		GLint old_program = 0, old_vao = 0, old_array_buffer = 0;
+		GLint old_active_texture = GL_TEXTURE0_ARB;
+		GLint diffuse_texture = 0, old_texture0_binding = 0;
+		GLsizeiptrARB position_bytes, normal_bytes, texcoord_bytes, color_bytes, index_bytes;
+		GLintptrARB normal_offset, texcoord_offset, color_offset;
+		GLfloat normal_matrix[9];
+
+		if( !g_studio_shader.vao || !g_studio_shader.vbo || !g_studio_shader.ebo )
+			return;
+
+		pglGetIntegerv( GL_CURRENT_PROGRAM, &old_program );
+		pglGetIntegerv( GL_VERTEX_ARRAY_BINDING, &old_vao );
+		pglGetIntegerv( GL_ARRAY_BUFFER_BINDING_ARB, &old_array_buffer );
+		pglGetIntegerv( GL_ACTIVE_TEXTURE_ARB, &old_active_texture );
+
+		/*
+		 * Studio material setup binds the diffuse texture on the currently
+		 * active unit. The Core shader samples unit zero, so temporarily mirror
+		 * that binding there and restore unit zero before returning.
+		 */
+		pglGetIntegerv( GL_TEXTURE_BINDING_2D, &diffuse_texture );
+		if( old_active_texture != GL_TEXTURE0_ARB )
+		{
+			pglActiveTextureARB( GL_TEXTURE0_ARB );
+			pglGetIntegerv( GL_TEXTURE_BINDING_2D, &old_texture0_binding );
+			pglBindTexture( GL_TEXTURE_2D, (GLuint)diffuse_texture );
+			pglActiveTextureARB( old_active_texture );
+		}
+		else
+			old_texture0_binding = diffuse_texture;
+
+		position_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( vec3_t ));
+		normal_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( vec3_t ));
+		texcoord_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( vec2_t ));
+		color_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( g_studio.arraycolor[0] ));
+		index_bytes = (GLsizeiptrARB)( g_studio.numelems * sizeof( unsigned short ));
+		normal_offset = (GLintptrARB)position_bytes;
+		texcoord_offset = (GLintptrARB)( position_bytes + normal_bytes );
+		color_offset = (GLintptrARB)( position_bytes + normal_bytes + texcoord_bytes );
+
+		pglUseProgramObjectARB( g_studio_shader.program );
+		pglBindVertexArray( g_studio_shader.vao );
+		pglBindBufferARB( GL_ARRAY_BUFFER_ARB, g_studio_shader.vbo );
+		pglBufferDataARB( GL_ARRAY_BUFFER_ARB, position_bytes + normal_bytes + texcoord_bytes + color_bytes, NULL, GL_STREAM_DRAW_ARB );
+		pglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, 0, position_bytes, g_studio.arrayverts );
+		pglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, normal_offset, normal_bytes, g_studio.arraynormals );
+		pglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, texcoord_offset, texcoord_bytes, g_studio.arraycoord );
+		pglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, color_offset, color_bytes, g_studio.arraycolor );
+
+		pglEnableVertexAttribArrayARB( 0 );
+		pglVertexAttribPointerARB( 0, 3, GL_FLOAT, GL_FALSE, sizeof( vec3_t ), (const GLvoid *)0 );
+		pglEnableVertexAttribArrayARB( 1 );
+		pglVertexAttribPointerARB( 1, 3, GL_FLOAT, GL_FALSE, sizeof( vec3_t ), (const GLvoid *)normal_offset );
+		pglEnableVertexAttribArrayARB( 3 );
+		pglVertexAttribPointerARB( 3, 2, GL_FLOAT, GL_FALSE, sizeof( vec2_t ), (const GLvoid *)texcoord_offset );
+		pglEnableVertexAttribArrayARB( 4 );
+		pglVertexAttribPointerARB( 4, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof( g_studio.arraycolor[0] ), (const GLvoid *)color_offset );
+
+		pglBindBufferARB( GL_ELEMENT_ARRAY_BUFFER_ARB, g_studio_shader.ebo );
+		pglBufferDataARB( GL_ELEMENT_ARRAY_BUFFER_ARB, index_bytes, g_studio.arrayelems, GL_STREAM_DRAW_ARB );
+
+		pglUniformMatrix4fvARB( g_studio_shader.model_location, 1, GL_TRUE, (const GLfloat *)RI.objectMatrix );
+		pglUniformMatrix4fvARB( g_studio_shader.view_location, 1, GL_TRUE, (const GLfloat *)RI.worldviewMatrix );
+		pglUniformMatrix4fvARB( g_studio_shader.projection_location, 1, GL_TRUE, (const GLfloat *)RI.projectionMatrix );
+		R_StudioBuildNormalMatrix( normal_matrix );
+		pglUniformMatrix3fvARB( g_studio_shader.normal_location, 1, GL_TRUE, normal_matrix );
+
+		pglActiveTextureARB( GL_TEXTURE0_ARB );
+		pglUniform1iARB( g_studio_shader.diffuse_location, 0 );
+		/* CPU mesh builders generate vertex colors for diffuse, chrome and glow-shell passes. */
+		pglUniform1iARB( g_studio_shader.vertex_color_location, 1 );
+		/*
+		 * Studio Lambert, ambient and dynamic-light terms are already
+		 * evaluated by R_StudioSetColorArray into arraycolor. Keep the
+		 * optional synthetic shader light disabled to avoid double lighting.
+		 */
+		pglUniform1iARB( g_studio_shader.normal_lighting_location, 0 );
+		pglUniform1iARB( g_studio_shader.alpha_test_location,
+			( g_nFaceFlags & STUDIO_NF_MASKED ) ? 1 : 0 );
+		pglUniform1fARB( g_studio_shader.alpha_ref_location, 0.5f );
+		/* Legacy additive mode scales RGB through glColor4f(tr.blend,...). */
+		pglUniform1fARB( g_studio_shader.color_scale_location,
+			g_studio.rendermode == kRenderTransAdd ? tr.blend : 1.0f );
+
+		pglDrawElements( GL_TRIANGLES, (GLsizei)( g_studio.numelems - startelems ), GL_UNSIGNED_SHORT,
+			(const GLvoid *)( startelems * sizeof( unsigned short )) );
+
+		/* Restore the caller's VAO, array buffer, program and active texture. */
+		pglBindVertexArray( old_vao );
+		pglBindBufferARB( GL_ARRAY_BUFFER_ARB, old_array_buffer );
+		pglUseProgramObjectARB( old_program );
+		if( old_active_texture != GL_TEXTURE0_ARB )
+		{
+			pglActiveTextureARB( GL_TEXTURE0_ARB );
+			pglBindTexture( GL_TEXTURE_2D, (GLuint)old_texture0_binding );
+		}
+		pglActiveTextureARB( old_active_texture );
+		return;
+	}
+	if( r_studio_shader.value > 0.0f && g_studio_shader.initialized && glConfig.context != CONTEXT_TYPE_GL_CORE )
+	{
+		R_StudioShaderBegin();
+
+		pglBindBufferARB( GL_ARRAY_BUFFER_ARB, 0 );
+		pglEnableVertexAttribArrayARB( 0 );
+		pglVertexAttribPointerARB( 0, 3, GL_FLOAT, GL_FALSE, sizeof( vec3_t ), g_studio.arrayverts );
+		pglEnableVertexAttribArrayARB( 3 );
+		pglVertexAttribPointerARB( 3, 2, GL_FLOAT, GL_FALSE, sizeof( vec2_t ), g_studio.arraycoord );
+		pglEnableVertexAttribArrayARB( 4 );
+		pglVertexAttribPointerARB( 4, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof( g_studio.arraycolor[0] ), g_studio.arraycolor );
+
+		pglUniform1iARB( g_studio_shader.diffuse_location, 0 );
+		pglUniform1iARB( g_studio_shader.vertex_color_location,
+			( g_nForceFaceFlags & STUDIO_NF_CHROME ) ? 0 : 1 );
+		GL_DrawRangeElements( GL_TRIANGLES, startverts, g_studio.numverts - 1,
+			g_studio.numelems - startelems, GL_UNSIGNED_SHORT, &g_studio.arrayelems[startelems] );
+		R_StudioShaderEnd();
+		return;
+	}
+
+	/* Client-side arrays and fixed-function state are invalid in Core Profile. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
+#endif
 
 	pglEnableClientState( GL_VERTEX_ARRAY );
 	pglVertexPointer( 3, GL_FLOAT, 12, g_studio.arrayverts );
@@ -1925,11 +3098,14 @@ R_StudioSubmitMesh
 */
 static void R_StudioSubmitMesh( short *ptricmds, vec3_t *pstudionorms, float s, float t, float shellscale, int tesslevel )
 {
+	if( g_studio.array_overflow )
+		return;
+
 	if( tesslevel > 0 )
 	{
 		// R_StudioDrawTruformMesh( ptricmds, pstudionorms, s, t, shellscale, tesslevel );
 	}
-	else if( r_studio_drawelements.value )
+	else if( r_studio_drawelements.value || glConfig.context == CONTEXT_TYPE_GL_CORE )
 	{
 		uint startArrayVerts = g_studio.numverts;
 		uint startArrayElems = g_studio.numelems;
@@ -1969,6 +3145,7 @@ static void R_StudioDrawPoints( void )
 
 
 	g_studio.numverts = g_studio.numelems = 0;
+	g_studio.array_overflow = false;
 
 	int m_skinnum = RI.currententity->curstate.skin;
 	mstudiotexture_t *ptexture = (mstudiotexture_t *)((byte *)m_pStudioHeader + m_pStudioHeader->textureindex);
@@ -1985,6 +3162,13 @@ static void R_StudioDrawPoints( void )
 
 	const int numverts = m_pSubModel->numverts;
 	const int numnorms = m_pSubModel->numnorms;
+
+	if( numverts < 0 || numverts > MAXSTUDIOVERTS || numnorms < 0 || numnorms > MAXSTUDIOVERTS ||
+		m_pSubModel->nummesh < 0 || m_pSubModel->nummesh > MAXSTUDIOMESHES )
+	{
+		gEngfuncs.Con_Printf( S_ERROR "Studio submodel exceeds renderer limits; skipping model\n" );
+		return;
+	}
 
 	if( FBitSet( m_pStudioHeader->flags, STUDIO_HAS_BONEWEIGHTS ) && m_pSubModel->blendvertinfoindex != 0 && m_pSubModel->blendnorminfoindex != 0 )
 	{
@@ -2098,14 +3282,28 @@ static void R_StudioDrawPoints( void )
 		short *ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
 
 		g_nFaceFlags = ptexture[pskinref[pmesh->skinref]].flags | g_nForceFaceFlags;
+		R_StudioLoadMaterialMaps( RI.currentmodel, &ptexture[pskinref[pmesh->skinref]] );
+		int diffuseIndex = ptexture[pskinref[pmesh->skinref]].index;
+		for( int i = 0; i < STUDIO_MATERIAL_COUNT; i++ )
+			g_studio.materialmaps[i] = diffuseIndex > 0 && diffuseIndex < MAX_TEXTURES ?
+				r_studio_materialmaps[i][diffuseIndex] : NULL;
+		g_studio.normalmap = R_StudioFindNormalMap( RI.currentmodel, &ptexture[pskinref[pmesh->skinref]] );
+		g_studio.texturewidth = ptexture[pskinref[pmesh->skinref]].width;
+		g_studio.textureheight = ptexture[pskinref[pmesh->skinref]].height;
+		if(( g_studio.normalmap || g_studio.materialmaps[STUDIO_MATERIAL_GLOSS] ) &&
+			!( g_nFaceFlags & ( STUDIO_NF_CHROME|STUDIO_NF_FULLBRIGHT|STUDIO_NF_ADDITIVE )))
+			R_StudioBuildTangents( ptricmds, pstudioverts, m_pSubModel->numnorms );
 
 		float s = 1.0f / (float)ptexture[pskinref[pmesh->skinref]].width;
 		float t = 1.0f / (float)ptexture[pskinref[pmesh->skinref]].height;
 
 		if( FBitSet( g_nFaceFlags, STUDIO_NF_MASKED ))
 		{
-			pglEnable( GL_ALPHA_TEST );
-			pglAlphaFunc( GL_GREATER, 0.5f );
+			if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+			{
+				pglEnable( GL_ALPHA_TEST );
+				pglAlphaFunc( GL_GREATER, 0.5f );
+			}
 			pglDepthMask( GL_TRUE );
 			if( R_ModelOpaque( RI.currententity->curstate.rendermode ))
 				tr.blend = 1.0f;
@@ -2128,8 +3326,11 @@ static void R_StudioDrawPoints( void )
 
 		if( FBitSet( g_nFaceFlags, STUDIO_NF_MASKED ))
 		{
-			pglAlphaFunc( GL_GREATER, DEFAULT_ALPHATEST );
-			pglDisable( GL_ALPHA_TEST );
+			if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+			{
+				pglAlphaFunc( GL_GREATER, DEFAULT_ALPHATEST );
+				pglDisable( GL_ALPHA_TEST );
+			}
 		}
 		else if( FBitSet( g_nFaceFlags, STUDIO_NF_ADDITIVE ) && R_ModelOpaque( RI.currententity->curstate.rendermode ))
 		{
@@ -2151,6 +3352,9 @@ R_StudioDrawHulls
 */
 static void R_StudioDrawHulls( void )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	float alpha = ( r_drawentities->value == 4 ) ? 0.5f : 1.0f;
 
 	GL_Bind( XASH_TEXTURE0, tr.whiteTexture );
@@ -2200,6 +3404,9 @@ R_StudioDrawAbsBBox
 */
 static void R_StudioDrawAbsBBox( void )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	vec3_t	p[8], tmp;
 
 	// looks ugly, skip
@@ -2239,6 +3446,9 @@ R_StudioDrawBones
 */
 static void R_StudioDrawBones( void )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	mstudiobone_t	*pbones = (mstudiobone_t *) ((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
 	vec3_t		point;
 
@@ -2288,6 +3498,9 @@ static void R_StudioDrawBones( void )
 
 static void R_StudioDrawAttachments( void )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	pglDisable( GL_TEXTURE_2D );
 	pglDisable( GL_DEPTH_TEST );
 
@@ -2569,9 +3782,12 @@ static void R_StudioSetupRenderer( int rendermode )
 	if( g_studio.rendermode == kRenderTransAdd || g_studio.rendermode == kRenderGlow )
 		R_AllowFog( false );
 
-	pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
-	pglDisable( GL_ALPHA_TEST );
-	pglShadeModel( GL_SMOOTH );
+	if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+	{
+		pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+		pglDisable( GL_ALPHA_TEST );
+		pglShadeModel( GL_SMOOTH );
+	}
 
 	// a point to setup local to world transform for boneweighted models
 	if( phdr && FBitSet( phdr->flags, STUDIO_HAS_BONEINFO ))
@@ -2598,8 +3814,11 @@ static void R_StudioRestoreRenderer( void )
 	if( g_studio.rendermode == kRenderTransAdd || g_studio.rendermode == kRenderGlow )
 		R_AllowFog( true );
 
-	pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE );
-	pglShadeModel( GL_FLAT );
+	if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+	{
+		pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE );
+		pglShadeModel( GL_FLAT );
+	}
 	m_fDoRemap = false;
 }
 
@@ -2622,6 +3841,9 @@ R_StudioDrawPointsShadow
 */
 static void R_StudioDrawPointsShadow( void )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	vec3_t		point;
 
 	if( FBitSet( RI.currententity->curstate.effects, EF_NOSHADOW ))
@@ -2687,20 +3909,27 @@ static void GL_StudioSetRenderMode( int rendermode )
 		break;
 	case kRenderTransColor:
 		pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-		pglTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+		if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+			pglTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
 		pglEnable( GL_BLEND );
 		break;
 	case kRenderTransAdd:
-		pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
-		pglColor4f( tr.blend, tr.blend, tr.blend, 1.0f );
+		if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+		{
+			pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+			pglColor4f( tr.blend, tr.blend, tr.blend, 1.0f );
+		}
 		pglBlendFunc( GL_ONE, GL_ONE );
 		pglDepthMask( GL_FALSE );
 		pglEnable( GL_BLEND );
 		break;
 	default:
-		pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+		if( glConfig.context != CONTEXT_TYPE_GL_CORE )
+		{
+			pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+			pglColor4f( 1.0f, 1.0f, 1.0f, tr.blend );
+		}
 		pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-		pglColor4f( 1.0f, 1.0f, 1.0f, tr.blend );
 		pglDepthMask( GL_TRUE );
 		pglEnable( GL_BLEND );
 		break;
@@ -2720,7 +3949,7 @@ static void GL_StudioDrawShadow( void )
 {
 	pglDepthMask( GL_TRUE );
 
-	if( r_shadows.value && g_studio.rendermode != kRenderTransAdd && !FBitSet( RI.currentmodel->flags, STUDIO_AMBIENT_LIGHT ))
+	if(( r_shadows.value || gl_shadows.value ) && g_studio.rendermode != kRenderTransAdd && !FBitSet( RI.currentmodel->flags, STUDIO_AMBIENT_LIGHT ))
 	{
 		float	color = 1.0f - (tr.blend * 0.5f);
 
@@ -2788,7 +4017,7 @@ static void R_StudioRenderFinal( void )
 		R_StudioDrawAttachments();
 	}
 
-	if( r_drawentities->value == 7 )
+	if( r_drawentities->value == 7 && glConfig.context != CONTEXT_TYPE_GL_CORE )
 	{
 		vec3_t	origin;
 
@@ -2824,6 +4053,26 @@ static void R_StudioRenderFinal( void )
 	R_StudioRestoreRenderer();
 }
 
+static void R_StudioRenderSpecular( void )
+{
+	int renderfx = RI.currententity->curstate.renderfx;
+	g_studio.chromeRoughness = RI.currententity == tr.viewent ? bound( 0.0f, gl_roughness.value, 1.0f ) : 0.0f;
+	g_studio.pbrReflectionPass = RI.currententity == tr.viewent && gl_pbr_reflection.value;
+	g_studio.fresnelReflectionPass = gl_specular.value > 0.0f || r_fresnel.value > 0.0f;
+	if( renderfx == kRenderFxGlowShell )
+		RI.currententity->curstate.renderfx = kRenderFxNone;
+
+	R_StudioSetForceFaceFlags( STUDIO_NF_CHROME );
+	TriSpriteTexture( gEngfuncs.GetDefaultSprite( REF_CHROME_SPRITE ), 0 );
+	R_StudioRenderFinal();
+	R_StudioSetForceFaceFlags( 0 );
+
+	g_studio.chromeRoughness = 0.0f;
+	g_studio.pbrReflectionPass = false;
+	g_studio.fresnelReflectionPass = false;
+	RI.currententity->curstate.renderfx = renderfx;
+}
+
 /*
 ====================
 StudioRenderModel
@@ -2851,6 +4100,9 @@ static void R_StudioRenderModel( void )
 	{
 		R_StudioRenderFinal( );
 	}
+
+	if( gl_specular.value || r_fresnel.value || ( RI.currententity == tr.viewent && gl_pbr_reflection.value ))
+		R_StudioRenderSpecular();
 }
 
 /*
@@ -3077,7 +4329,7 @@ static int R_StudioDrawPlayer( int flags, entity_state_t *pplayer )
 			RI.currententity->curstate.body = 1; // force helmet
 
 		lighting.plightvec = dir;
-		R_EntityDynamicLight( RI.currententity, &lighting, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec );
+		R_EntityDynamicLight( RI.currententity, &lighting, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec, gl_light.value );
 
 		R_StudioEntityLight( &lighting );
 
@@ -3194,7 +4446,7 @@ static int R_StudioDrawModel( int flags )
 	if( flags & STUDIO_RENDER )
 	{
 		lighting.plightvec = dir;
-		R_EntityDynamicLight( RI.currententity, &lighting, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec );
+		R_EntityDynamicLight( RI.currententity, &lighting, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec, gl_light.value );
 
 		R_StudioEntityLight( &lighting );
 
@@ -3523,13 +4775,27 @@ void Mod_StudioUnloadTextures( void *data )
 	{
 		if( ptexture[i].index == tr.defaultTexture )
 			continue;
+		if( ptexture[i].index > 0 && ptexture[i].index < MAX_TEXTURES )
+		{
+			if( r_studio_normalmaps[ptexture[i].index] )
+				gEngfuncs.FS_FreeImage( r_studio_normalmaps[ptexture[i].index] );
+			r_studio_normalmaps[ptexture[i].index] = NULL;
+			r_studio_normalmaps_checked[ptexture[i].index] = false;
+			for( int j = 0; j < STUDIO_MATERIAL_COUNT; j++ )
+			{
+				if( r_studio_materialmaps[j][ptexture[i].index] )
+					gEngfuncs.FS_FreeImage( r_studio_materialmaps[j][ptexture[i].index] );
+				r_studio_materialmaps[j][ptexture[i].index] = NULL;
+				r_studio_materialmaps_checked[j][ptexture[i].index] = false;
+			}
+		}
 		GL_FreeTexture( ptexture[i].index );
 	}
 }
 
 static void pfnStudioDynamicLight( cl_entity_t *ent, alight_t *plight )
 {
-	R_EntityDynamicLight( ent, plight, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec );
+	R_EntityDynamicLight( ent, plight, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec, gl_light.value );
 }
 
 qboolean R_StudioFillAPI( engine_studio_api_t *api, r_studio_interface_t *pDefaultDraw )

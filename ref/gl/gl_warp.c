@@ -569,7 +569,7 @@ void R_AnimateRipples( void )
 {
 	double frametime = gp_cl->time - g_ripple.time;
 
-	g_ripple.update = r_ripple.value && frametime >= r_ripple_updatetime.value;
+	g_ripple.update = ( r_ripple.value || gl_watershader.value ) && frametime >= r_ripple_updatetime.value;
 
 	if( !g_ripple.update )
 		return;
@@ -617,7 +617,7 @@ qboolean R_UploadRipples( texture_t *image )
 {
 	qboolean update = g_ripple.update;
 
-	if( !r_ripple.value )
+	if( !r_ripple.value && !gl_watershader.value )
 	{
 		GL_Bind( XASH_TEXTURE0, image->gl_texturenum );
 		return false;

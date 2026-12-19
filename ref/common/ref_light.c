@@ -496,7 +496,7 @@ R_EntityDynamicLight
 
 ===============
 */
-void R_EntityDynamicLight( cl_entity_t *ent, alight_t *plight, qboolean draw_world, double time, vec3_t lightspot, vec3_t lightvec )
+void R_EntityDynamicLight( cl_entity_t *ent, alight_t *plight, qboolean draw_world, double time, vec3_t lightspot, vec3_t lightvec, qboolean allow_dynamic )
 {
 	if( !plight || !ent )
 		return;
@@ -626,7 +626,7 @@ void R_EntityDynamicLight( cl_entity_t *ent, alight_t *plight, qboolean draw_wor
 	{
 		const dlight_t *dl = &gp_dlights[lnum];
 
-		if( dl->die < time || !r_dynamic->value )
+		if( dl->die < time || !r_dynamic->value || !allow_dynamic )
 			continue;
 
 		vec3_t dist;

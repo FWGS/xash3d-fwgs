@@ -791,7 +791,7 @@ static void R_BuildLightMap( const msurface_t *surf, byte *restrict dest, int st
 		memset( r_blocklights, 0, sizeof( uint ) * size * 3 );
 
 	// add all the dynamic lights
-	if( surf->dlightframe == tr.framecount && dynamic )
+	if( surf->dlightframe == tr.framecount && dynamic && gl_light.value )
 		R_AddDynamicLights( surf, sample_size, smax, tmax );
 
 	for( int t = 0; t < tmax; t++ )

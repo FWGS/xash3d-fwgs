@@ -464,6 +464,12 @@ void R_DrawSpriteModel( cl_entity_t *e );
 // gl_studio.c
 //
 void R_StudioInit( void );
+void R_StudioShutdown( void );
+#if !XASH_GL_STATIC
+void R_StudioShaderBegin( void );
+void R_StudioShaderEnd( void );
+void R_StudioShaderContextCreated( void );
+#endif
 studiohdr_t *R_StudioGetHeader( void );
 void R_StudioLerpMovement( cl_entity_t *e, double time, vec3_t origin, vec3_t angles );
 struct mstudiotex_s *R_StudioGetTexture( cl_entity_t *e );
@@ -792,11 +798,23 @@ extern convar_t	gl_test;		// cvar to testify new effects
 extern convar_t	gl_msaa;
 extern convar_t	gl_stencilbits;
 extern convar_t	gl_overbright;
+extern convar_t	gl_overbright_studio;
+extern convar_t	gl_bump;
+extern convar_t	gl_specular;
+extern convar_t	gl_roughness;
+extern convar_t	gl_pbr;
+extern convar_t	gl_pbr_reflection;
+extern convar_t	gl_light;
+extern convar_t	gl_shadows;
+extern convar_t	gl_watershader;
+extern convar_t	r_fresnel;
 extern convar_t gl_fog;
 extern convar_t	gl_litwater_force;
 
 extern convar_t	r_lighting_ambient;
 extern convar_t	r_studio_lambert;
+extern convar_t	r_studio_elights;
+extern convar_t	r_studio_lighting_environment;
 extern convar_t	r_detailtextures;
 extern convar_t	r_novis;
 extern convar_t	r_nocull;
