@@ -2889,7 +2889,7 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	{
 		if( g_studio.arrayelems[i] < startverts || g_studio.arrayelems[i] >= g_studio.numverts )
 		{
-			gEngfuncs.Con_Printf( S_ERROR "Studio mesh contains an out-of-range vertex index; skipping mesh\\n" );
+			gEngfuncs.Con_Printf( S_ERROR "Studio mesh contains an out-of-range vertex index; skipping mesh\n" );
 			return;
 		}
 	}
