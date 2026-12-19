@@ -2872,7 +2872,7 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 {
 	if( g_studio.array_overflow )
 	{
-		gEngfuncs.Con_Printf( S_ERROR "Studio mesh exceeds renderer vertex/index buffer capacity; skipping model\n" );
+		gEngfuncs.Con_Printf( S_ERROR "Studio mesh exceeds renderer vertex/index buffer capacity; skipping remaining meshes\n" );
 		return;
 	}
 
