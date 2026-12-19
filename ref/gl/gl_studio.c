@@ -230,6 +230,31 @@ static const char *R_StudioShaderFragmentSource( void )
 #endif
 }
 
+static void R_StudioPrintShaderLog( GLhandleARB object, const char *stage )
+{
+	GLint log_length = 0;
+	GLsizei written = 0;
+	char log[2048];
+
+	if( !object )
+		return;
+
+	pglGetObjectParameterivARB( object, GL_OBJECT_INFO_LOG_LENGTH_ARB, &log_length );
+	if( log_length <= 1 )
+	{
+		gEngfuncs.Con_Printf( "Studio GLSL: %s failed (driver supplied no info log)\\n", stage );
+		return;
+	}
+
+	pglGetInfoLogARB( object, sizeof( log ) - 1, &written, log );
+	if( written < 0 )
+		written = 0;
+	if( written >= (GLsizei)sizeof( log ))
+		written = sizeof( log ) - 1;
+	log[written] = '\\0';
+	gEngfuncs.Con_Printf( "Studio GLSL: %s failed:\\n%s\\n", stage, log );
+}
+
 static qboolean R_StudioCompileShader( GLhandleARB shader, const char *source )
 {
 	GLint compiled = 0;
@@ -239,6 +264,8 @@ static qboolean R_StudioCompileShader( GLhandleARB shader, const char *source )
 	pglShaderSourceARB( shader, 1, sources, NULL );
 	pglCompileShaderARB( shader );
 	pglGetObjectParameterivARB( shader, GL_OBJECT_COMPILE_STATUS_ARB, &compiled );
+	if( !compiled )
+		R_StudioPrintShaderLog( shader, "shader compilation" );
 	return compiled ? true : false;
 }
 
@@ -327,7 +354,10 @@ static void R_StudioShaderInit( void )
 #endif
 
 	if( !linked )
+	{
+		R_StudioPrintShaderLog( g_studio_shader.program, "program link" );
 		goto failed;
+	}
 
 	/* Core Profile requires VAO/VBO/EBO; client-side arrays are not legal. */
 	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
