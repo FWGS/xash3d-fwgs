@@ -2753,6 +2753,12 @@ static void R_StudioBuildArrayFloatMesh( short *ptricmds, vec3_t *pstudionorms )
 
 		for( ; i > 0; i--, ptricmds += 4 )
 		{
+			if( g_studio.numverts >= MAXSTUDIOVERTS || g_studio.numelems > ( MAXSTUDIOVERTS * 6 ) - 3 )
+			{
+				g_studio.array_overflow = true;
+				return;
+			}
+
 			GLubyte *cl = g_studio.arraycolor[g_studio.numverts];
 
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
@@ -2794,6 +2800,12 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 
 		for( ; i > 0; i--, ptricmds += 4 )
 		{
+			if( g_studio.numverts >= MAXSTUDIOVERTS || g_studio.numelems > ( MAXSTUDIOVERTS * 6 ) - 3 )
+			{
+				g_studio.array_overflow = true;
+				return;
+			}
+
 			GLubyte *cl = g_studio.arraycolor[g_studio.numverts];
 
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
