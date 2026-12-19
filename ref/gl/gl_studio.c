@@ -187,12 +187,12 @@ static const char *R_StudioShaderVertexSource( void )
 			"#version 330 core\n"
 			"layout(location=0) in vec3 a_Position;\n"
 			"layout(location=1) in vec3 a_Normal;\n"
-			"layout(location=2) in vec4 a_Tangent;\n"
 			"layout(location=3) in vec2 a_TexCoord;\n"
 			"layout(location=4) in vec4 a_Color;\n"
-			"uniform mat4 u_ModelViewProjection;\n"
-			"out vec2 v_TexCoord; out vec4 v_Color;\n"
-			"void main(){ gl_Position=u_ModelViewProjection*vec4(a_Position,1.0); v_TexCoord=a_TexCoord; v_Color=a_Color; }\n";
+			"uniform mat4 u_Model; uniform mat4 u_View; uniform mat4 u_Projection;\n"
+			"uniform mat3 u_NormalMatrix;\n"
+			"out vec2 v_TexCoord; out vec4 v_Color; out vec3 v_Normal;\n"
+			"void main(){ v_Normal=normalize(u_NormalMatrix*a_Normal); gl_Position=u_Projection*u_View*u_Model*vec4(a_Position,1.0); v_TexCoord=a_TexCoord; v_Color=a_Color; }\n";
 #if XASH_GLES
 	return
 		"attribute vec3 a_Position; attribute vec3 a_Normal; attribute vec4 a_Tangent;\n"
@@ -214,9 +214,9 @@ static const char *R_StudioShaderFragmentSource( void )
 	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
 		return
 			"#version 330 core\n"
-			"in vec2 v_TexCoord; in vec4 v_Color; out vec4 out_Color;\n"
-			"uniform sampler2D u_DiffuseMap; uniform int u_UseVertexColor;\n"
-			"void main(){ out_Color=texture(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); }\n";
+			"in vec2 v_TexCoord; in vec4 v_Color; in vec3 v_Normal; out vec4 out_Color;\n"
+			"uniform sampler2D u_DiffuseMap; uniform int u_UseVertexColor; uniform int u_UseNormalLighting;\n"
+			"void main(){ out_Color=texture(u_DiffuseMap,v_TexCoord)*(u_UseVertexColor!=0?v_Color:vec4(1.0)); if(u_UseNormalLighting!=0){ float ndl=max(dot(normalize(v_Normal),normalize(vec3(0.25,0.5,0.85))),0.0); out_Color.rgb*=0.25+0.75*ndl; } }\n";
 #if XASH_GLES
 	return
 		"precision mediump float; varying vec2 v_TexCoord; varying vec4 v_Color;\n"
@@ -2685,6 +2685,7 @@ static void R_StudioBuildArrayFloatMesh( short *ptricmds, vec3_t *pstudionorms )
 			g_studio.arraycoord[g_studio.numverts][1] = HalfToFloat( ptricmds[3] );
 
 			VectorCopy( g_studio.verts[ptricmds[0]], g_studio.arrayverts[g_studio.numverts] );
+			VectorCopy( pstudionorms[ptricmds[1]], g_studio.arraynormals[g_studio.numverts] );
 			g_studio.numverts++;
 		}
 	}
@@ -2734,6 +2735,7 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 				vec3_t vert;
 				VectorMA( av, scale, lv, vert );
 				VectorCopy( vert, g_studio.arrayverts[g_studio.numverts] );
+				VectorCopy( lv, g_studio.arraynormals[g_studio.numverts] );
 			}
 			else
 			{
@@ -2741,6 +2743,7 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 				R_StudioSetColorArray( ptricmds, pstudionorms, cl );
 
 				VectorCopy( g_studio.verts[ptricmds[0]], g_studio.arrayverts[g_studio.numverts] );
+				VectorCopy( pstudionorms[ptricmds[1]], g_studio.arraynormals[g_studio.numverts] );
 			}
 
 			g_studio.arraycoord[g_studio.numverts][0] = g_studio.chrome[idx][0] * s;
@@ -2750,6 +2753,25 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 		}
 	}
 }
+
+#if !XASH_GL_STATIC
+/*
+ * Convert the inverse-transpose of the current model-view 3x3 to a
+ * row-major float array. Matrix uniforms below use transpose=GL_TRUE.
+ */
+static void R_StudioBuildNormalMatrix( GLfloat out[9] )
+{
+	matrix4x4 inverse;
+	int row, col;
+
+	if( !Matrix4x4_Invert_Full( inverse, RI.modelviewMatrix ))
+		Matrix4x4_LoadIdentity( inverse );
+
+	for( row = 0; row < 3; row++ )
+		for( col = 0; col < 3; col++ )
+			out[row * 3 + col] = inverse[col][row];
+}
+#endif
 
 static void R_StudioDrawArrays( uint startverts, uint startelems )
 {
@@ -2763,12 +2785,18 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	 * are available. The bound diffuse texture and fixed-function MVP are
 	 * already established by the surrounding Studio material code.
 	 */
+	/*
+	 * Core Profile path: all vertex streams are uploaded to owned buffers.
+	 * The dedicated VAO isolates attribute and element-buffer state.
+	 */
 	if( r_studio_shader.value > 0.0f && g_studio_shader.initialized && glConfig.context == CONTEXT_TYPE_GL_CORE )
 	{
 		GLint old_program = 0, old_vao = 0, old_array_buffer = 0;
-		GLint mvp_location;
-		GLsizeiptrARB position_bytes, texcoord_bytes, color_bytes, index_bytes;
-		GLintptrARB texcoord_offset, color_offset;
+		GLint old_active_texture = GL_TEXTURE0_ARB;
+		GLint model_location, view_location, projection_location, normal_location;
+		GLsizeiptrARB position_bytes, normal_bytes, texcoord_bytes, color_bytes, index_bytes;
+		GLintptrARB normal_offset, texcoord_offset, color_offset;
+		GLfloat normal_matrix[9];
 
 		if( !g_studio_shader.vao || !g_studio_shader.vbo || !g_studio_shader.ebo )
 			return;
@@ -2776,24 +2804,30 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		pglGetIntegerv( GL_CURRENT_PROGRAM, &old_program );
 		pglGetIntegerv( GL_VERTEX_ARRAY_BINDING, &old_vao );
 		pglGetIntegerv( GL_ARRAY_BUFFER_BINDING_ARB, &old_array_buffer );
+		pglGetIntegerv( GL_ACTIVE_TEXTURE_ARB, &old_active_texture );
 
 		position_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( vec3_t ));
+		normal_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( vec3_t ));
 		texcoord_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( vec2_t ));
 		color_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( g_studio.arraycolor[0] ));
 		index_bytes = (GLsizeiptrARB)( g_studio.numelems * sizeof( unsigned short ));
-		texcoord_offset = (GLintptrARB)position_bytes;
-		color_offset = (GLintptrARB)( position_bytes + texcoord_bytes );
+		normal_offset = (GLintptrARB)position_bytes;
+		texcoord_offset = (GLintptrARB)( position_bytes + normal_bytes );
+		color_offset = (GLintptrARB)( position_bytes + normal_bytes + texcoord_bytes );
 
 		pglUseProgramObjectARB( g_studio_shader.program );
 		pglBindVertexArray( g_studio_shader.vao );
 		pglBindBufferARB( GL_ARRAY_BUFFER_ARB, g_studio_shader.vbo );
-		pglBufferDataARB( GL_ARRAY_BUFFER_ARB, position_bytes + texcoord_bytes + color_bytes, NULL, GL_STREAM_DRAW_ARB );
+		pglBufferDataARB( GL_ARRAY_BUFFER_ARB, position_bytes + normal_bytes + texcoord_bytes + color_bytes, NULL, GL_STREAM_DRAW_ARB );
 		pglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, 0, position_bytes, g_studio.arrayverts );
+		pglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, normal_offset, normal_bytes, g_studio.arraynormals );
 		pglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, texcoord_offset, texcoord_bytes, g_studio.arraycoord );
 		pglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, color_offset, color_bytes, g_studio.arraycolor );
 
 		pglEnableVertexAttribArrayARB( 0 );
 		pglVertexAttribPointerARB( 0, 3, GL_FLOAT, GL_FALSE, sizeof( vec3_t ), (const GLvoid *)0 );
+		pglEnableVertexAttribArrayARB( 1 );
+		pglVertexAttribPointerARB( 1, 3, GL_FLOAT, GL_FALSE, sizeof( vec3_t ), (const GLvoid *)normal_offset );
 		pglEnableVertexAttribArrayARB( 3 );
 		pglVertexAttribPointerARB( 3, 2, GL_FLOAT, GL_FALSE, sizeof( vec2_t ), (const GLvoid *)texcoord_offset );
 		pglEnableVertexAttribArrayARB( 4 );
@@ -2801,19 +2835,35 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 
 		pglBindBufferARB( GL_ELEMENT_ARRAY_BUFFER_ARB, g_studio_shader.ebo );
 		pglBufferDataARB( GL_ELEMENT_ARRAY_BUFFER_ARB, index_bytes, g_studio.arrayelems, GL_STREAM_DRAW_ARB );
-		mvp_location = pglGetUniformLocationARB( g_studio_shader.program, "u_ModelViewProjection" );
-		if( mvp_location >= 0 )
-			pglUniformMatrix4fvARB( mvp_location, 1, GL_TRUE, (const GLfloat *)RI.worldviewProjectionMatrix );
+
+		model_location = pglGetUniformLocationARB( g_studio_shader.program, "u_Model" );
+		view_location = pglGetUniformLocationARB( g_studio_shader.program, "u_View" );
+		projection_location = pglGetUniformLocationARB( g_studio_shader.program, "u_Projection" );
+		normal_location = pglGetUniformLocationARB( g_studio_shader.program, "u_NormalMatrix" );
+		if( model_location >= 0 )
+			pglUniformMatrix4fvARB( model_location, 1, GL_TRUE, (const GLfloat *)RI.objectMatrix );
+		if( view_location >= 0 )
+			pglUniformMatrix4fvARB( view_location, 1, GL_TRUE, (const GLfloat *)RI.worldviewMatrix );
+		if( projection_location >= 0 )
+			pglUniformMatrix4fvARB( projection_location, 1, GL_TRUE, (const GLfloat *)RI.projectionMatrix );
+		R_StudioBuildNormalMatrix( normal_matrix );
+		if( normal_location >= 0 )
+			pglUniformMatrix3fvARB( normal_location, 1, GL_TRUE, normal_matrix );
+
+		pglActiveTextureARB( GL_TEXTURE0_ARB );
 		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_DiffuseMap" ), 0 );
 		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_UseVertexColor" ),
 			( g_nForceFaceFlags & STUDIO_NF_CHROME ) ? 0 : 1 );
+		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_UseNormalLighting" ), 0 );
+
 		pglDrawElements( GL_TRIANGLES, (GLsizei)( g_studio.numelems - startelems ), GL_UNSIGNED_SHORT,
 			(const GLvoid *)( startelems * sizeof( unsigned short )) );
 
-		/* Restore caller state; the EBO binding is part of our VAO. */
+		/* Restore the caller's VAO, array buffer, program and active texture. */
 		pglBindVertexArray( old_vao );
 		pglBindBufferARB( GL_ARRAY_BUFFER_ARB, old_array_buffer );
 		pglUseProgramObjectARB( old_program );
+		pglActiveTextureARB( old_active_texture );
 		return;
 	}
 	if( r_studio_shader.value > 0.0f && g_studio_shader.initialized && glConfig.context != CONTEXT_TYPE_GL_CORE )
