@@ -144,6 +144,7 @@ typedef struct
 // studio-related cvars
 CVAR_DEFINE_AUTO( r_studio_sort_textures, "0", FCVAR_GLCONFIG, "change draw order for additive meshes" );
 CVAR_DEFINE_AUTO( r_studio_drawelements, "1", FCVAR_GLCONFIG, "use glDrawElements for studiomodels" );
+CVAR_DEFINE_AUTO( r_studio_shader, "0", FCVAR_GLCONFIG, "use GLSL for Studio model draw submission when supported" );
 CVAR_DEFINE_AUTO( r_studio_builtin_renderer, "0", 0, "use built-in studio model renderer instead of the one provided by client library (debugging)" );
 static cvar_t			*cl_righthand = NULL;
 
@@ -2719,7 +2720,7 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	 * are available. The bound diffuse texture and fixed-function MVP are
 	 * already established by the surrounding Studio material code.
 	 */
-	if( g_studio_shader.initialized && glConfig.context != CONTEXT_TYPE_GL_CORE )
+	if( r_studio_shader.value > 0.0f && g_studio_shader.initialized && glConfig.context != CONTEXT_TYPE_GL_CORE )
 	{
 		R_StudioShaderBegin();
 
