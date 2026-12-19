@@ -175,6 +175,7 @@ typedef struct studio_shader_state_s
 	GLhandleARB vertex_shader;
 	GLhandleARB fragment_shader;
 	qboolean initialized;
+	GLuint vao, vbo, ebo;
 } studio_shader_state_t;
 
 static studio_shader_state_t g_studio_shader;
@@ -189,8 +190,9 @@ static const char *R_StudioShaderVertexSource( void )
 			"layout(location=2) in vec4 a_Tangent;\n"
 			"layout(location=3) in vec2 a_TexCoord;\n"
 			"layout(location=4) in vec4 a_Color;\n"
+			"uniform mat4 u_ModelViewProjection;\n"
 			"out vec2 v_TexCoord; out vec4 v_Color;\n"
-			"void main(){ gl_Position=vec4(a_Position,1.0); v_TexCoord=a_TexCoord; v_Color=a_Color; }\n";
+			"void main(){ gl_Position=u_ModelViewProjection*vec4(a_Position,1.0); v_TexCoord=a_TexCoord; v_Color=a_Color; }\n";
 #if XASH_GLES
 	return
 		"attribute vec3 a_Position; attribute vec3 a_Normal; attribute vec4 a_Tangent;\n"
@@ -242,6 +244,21 @@ static qboolean R_StudioCompileShader( GLhandleARB shader, const char *source )
 
 static void R_StudioShaderDeleteProgram( void )
 {
+	if( g_studio_shader.vao )
+	{
+		pglDeleteVertexArrays( 1, &g_studio_shader.vao );
+		g_studio_shader.vao = 0;
+	}
+	if( g_studio_shader.vbo )
+	{
+		pglDeleteBuffersARB( 1, &g_studio_shader.vbo );
+		g_studio_shader.vbo = 0;
+	}
+	if( g_studio_shader.ebo )
+	{
+		pglDeleteBuffersARB( 1, &g_studio_shader.ebo );
+		g_studio_shader.ebo = 0;
+	}
 	if( g_studio_shader.program )
 	{
 #if XASH_GLES
@@ -311,6 +328,23 @@ static void R_StudioShaderInit( void )
 
 	if( !linked )
 		goto failed;
+
+	/* Core Profile requires VAO/VBO/EBO; client-side arrays are not legal. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+	{
+		GLint old_vao = 0;
+		if( !GL_Support( GL_ARB_VERTEX_ARRAY_OBJECT_EXT ) || !GL_Support( GL_ARB_VERTEX_BUFFER_OBJECT_EXT ) )
+			goto failed;
+		pglGetIntegerv( GL_VERTEX_ARRAY_BINDING, &old_vao );
+		pglGenVertexArrays( 1, &g_studio_shader.vao );
+		pglGenBuffersARB( 1, &g_studio_shader.vbo );
+		pglGenBuffersARB( 1, &g_studio_shader.ebo );
+		if( !g_studio_shader.vao || !g_studio_shader.vbo || !g_studio_shader.ebo )
+			goto failed;
+		pglBindVertexArray( g_studio_shader.vao );
+		pglBindBufferARB( GL_ELEMENT_ARRAY_BUFFER_ARB, g_studio_shader.ebo );
+		pglBindVertexArray( old_vao );
+	}
 
 	g_studio_shader.initialized = true;
 	return;
@@ -2729,6 +2763,59 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	 * are available. The bound diffuse texture and fixed-function MVP are
 	 * already established by the surrounding Studio material code.
 	 */
+	if( r_studio_shader.value > 0.0f && g_studio_shader.initialized && glConfig.context == CONTEXT_TYPE_GL_CORE )
+	{
+		GLint old_program = 0, old_vao = 0, old_array_buffer = 0;
+		GLint mvp_location;
+		GLsizeiptrARB position_bytes, texcoord_bytes, color_bytes, index_bytes;
+		GLintptrARB texcoord_offset, color_offset;
+
+		if( !g_studio_shader.vao || !g_studio_shader.vbo || !g_studio_shader.ebo )
+			return;
+
+		pglGetIntegerv( GL_CURRENT_PROGRAM, &old_program );
+		pglGetIntegerv( GL_VERTEX_ARRAY_BINDING, &old_vao );
+		pglGetIntegerv( GL_ARRAY_BUFFER_BINDING_ARB, &old_array_buffer );
+
+		position_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( vec3_t ));
+		texcoord_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( vec2_t ));
+		color_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( g_studio.arraycolor[0] ));
+		index_bytes = (GLsizeiptrARB)( g_studio.numelems * sizeof( unsigned short ));
+		texcoord_offset = (GLintptrARB)position_bytes;
+		color_offset = (GLintptrARB)( position_bytes + texcoord_bytes );
+
+		pglUseProgramObjectARB( g_studio_shader.program );
+		pglBindVertexArray( g_studio_shader.vao );
+		pglBindBufferARB( GL_ARRAY_BUFFER_ARB, g_studio_shader.vbo );
+		pglBufferDataARB( GL_ARRAY_BUFFER_ARB, position_bytes + texcoord_bytes + color_bytes, NULL, GL_STREAM_DRAW_ARB );
+		pglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, 0, position_bytes, g_studio.arrayverts );
+		pglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, texcoord_offset, texcoord_bytes, g_studio.arraycoord );
+		pglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, color_offset, color_bytes, g_studio.arraycolor );
+
+		pglEnableVertexAttribArrayARB( 0 );
+		pglVertexAttribPointerARB( 0, 3, GL_FLOAT, GL_FALSE, sizeof( vec3_t ), (const GLvoid *)0 );
+		pglEnableVertexAttribArrayARB( 3 );
+		pglVertexAttribPointerARB( 3, 2, GL_FLOAT, GL_FALSE, sizeof( vec2_t ), (const GLvoid *)texcoord_offset );
+		pglEnableVertexAttribArrayARB( 4 );
+		pglVertexAttribPointerARB( 4, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof( g_studio.arraycolor[0] ), (const GLvoid *)color_offset );
+
+		pglBindBufferARB( GL_ELEMENT_ARRAY_BUFFER_ARB, g_studio_shader.ebo );
+		pglBufferDataARB( GL_ELEMENT_ARRAY_BUFFER_ARB, index_bytes, g_studio.arrayelems, GL_STREAM_DRAW_ARB );
+		mvp_location = pglGetUniformLocationARB( g_studio_shader.program, "u_ModelViewProjection" );
+		if( mvp_location >= 0 )
+			pglUniformMatrix4fvARB( mvp_location, 1, GL_TRUE, (const GLfloat *)RI.worldviewProjectionMatrix );
+		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_DiffuseMap" ), 0 );
+		pglUniform1iARB( pglGetUniformLocationARB( g_studio_shader.program, "u_UseVertexColor" ),
+			( g_nForceFaceFlags & STUDIO_NF_CHROME ) ? 0 : 1 );
+		pglDrawElements( GL_TRIANGLES, (GLsizei)( g_studio.numelems - startelems ), GL_UNSIGNED_SHORT,
+			(const GLvoid *)( startelems * sizeof( unsigned short )) );
+
+		/* Restore caller state; the EBO binding is part of our VAO. */
+		pglBindVertexArray( old_vao );
+		pglBindBufferARB( GL_ARRAY_BUFFER_ARB, old_array_buffer );
+		pglUseProgramObjectARB( old_program );
+		return;
+	}
 	if( r_studio_shader.value > 0.0f && g_studio_shader.initialized && glConfig.context != CONTEXT_TYPE_GL_CORE )
 	{
 		R_StudioShaderBegin();
