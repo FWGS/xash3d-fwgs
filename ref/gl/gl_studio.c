@@ -3074,7 +3074,7 @@ static void R_StudioSubmitMesh( short *ptricmds, vec3_t *pstudionorms, float s, 
 	{
 		// R_StudioDrawTruformMesh( ptricmds, pstudionorms, s, t, shellscale, tesslevel );
 	}
-	else if( r_studio_drawelements.value )
+	else if( r_studio_drawelements.value || glConfig.context == CONTEXT_TYPE_GL_CORE )
 	{
 		uint startArrayVerts = g_studio.numverts;
 		uint startArrayElems = g_studio.numelems;
