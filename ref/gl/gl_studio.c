@@ -4017,7 +4017,7 @@ static void R_StudioRenderFinal( void )
 		R_StudioDrawAttachments();
 	}
 
-	if( r_drawentities->value == 7 )
+	if( r_drawentities->value == 7 && glConfig.context != CONTEXT_TYPE_GL_CORE )
 	{
 		vec3_t	origin;
 
