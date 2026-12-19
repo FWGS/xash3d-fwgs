@@ -2789,7 +2789,7 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	 * Core Profile path: all vertex streams are uploaded to owned buffers.
 	 * The dedicated VAO isolates attribute and element-buffer state.
 	 */
-	if( r_studio_shader.value > 0.0f && g_studio_shader.initialized && glConfig.context == CONTEXT_TYPE_GL_CORE )
+	if( g_studio_shader.initialized && glConfig.context == CONTEXT_TYPE_GL_CORE )
 	{
 		GLint old_program = 0, old_vao = 0, old_array_buffer = 0;
 		GLint old_active_texture = GL_TEXTURE0_ARB;
