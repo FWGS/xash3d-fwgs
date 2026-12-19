@@ -2514,6 +2514,9 @@ just a prefab for render shadow
 */
 static void R_StudioRenderShadow( int iSprite, float *p1, float *p2, float *p3, float *p4 )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	if( !p1 || !p2 || !p3 || !p4 )
 		return;
 
@@ -3349,6 +3352,9 @@ R_StudioDrawHulls
 */
 static void R_StudioDrawHulls( void )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	float alpha = ( r_drawentities->value == 4 ) ? 0.5f : 1.0f;
 
 	GL_Bind( XASH_TEXTURE0, tr.whiteTexture );
@@ -3398,6 +3404,9 @@ R_StudioDrawAbsBBox
 */
 static void R_StudioDrawAbsBBox( void )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	vec3_t	p[8], tmp;
 
 	// looks ugly, skip
@@ -3437,6 +3446,9 @@ R_StudioDrawBones
 */
 static void R_StudioDrawBones( void )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	mstudiobone_t	*pbones = (mstudiobone_t *) ((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
 	vec3_t		point;
 
@@ -3486,6 +3498,9 @@ static void R_StudioDrawBones( void )
 
 static void R_StudioDrawAttachments( void )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	pglDisable( GL_TEXTURE_2D );
 	pglDisable( GL_DEPTH_TEST );
 
@@ -3826,6 +3841,9 @@ R_StudioDrawPointsShadow
 */
 static void R_StudioDrawPointsShadow( void )
 {
+	/* These legacy debug/shadow helpers use immediate mode or fixed-function state. */
+	if( glConfig.context == CONTEXT_TYPE_GL_CORE )
+		return;
 	vec3_t		point;
 
 	if( FBitSet( RI.currententity->curstate.effects, EF_NOSHADOW ))
