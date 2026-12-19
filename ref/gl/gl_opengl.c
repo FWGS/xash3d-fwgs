@@ -1641,6 +1641,9 @@ static void * APIENTRY GL4ES_GetProcAddress( const char *name )
 void GL_OnContextCreated( void )
 {
 	int colorBits[3];
+#if !XASH_GL_STATIC
+	R_StudioShaderContextCreated();
+#endif
 #if XASH_NANOGL
 	nanoGL_Init();
 #endif
