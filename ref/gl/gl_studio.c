@@ -144,7 +144,7 @@ typedef struct
 // studio-related cvars
 CVAR_DEFINE_AUTO( r_studio_sort_textures, "0", FCVAR_GLCONFIG, "change draw order for additive meshes" );
 CVAR_DEFINE_AUTO( r_studio_drawelements, "1", FCVAR_GLCONFIG, "use glDrawElements for studiomodels" );
-CVAR_DEFINE_AUTO( r_studio_shader, "0", FCVAR_GLCONFIG, "use GLSL for Studio model draw submission when supported" );
+CVAR_DEFINE_AUTO( r_studio_shader, "0", FCVAR_GLCONFIG, "use GLSL for Studio compatibility draw path; Core Profile requires GLSL" );
 CVAR_DEFINE_AUTO( r_studio_builtin_renderer, "0", 0, "use built-in studio model renderer instead of the one provided by client library (debugging)" );
 static cvar_t			*cl_righthand = NULL;
 
@@ -2826,6 +2826,7 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	{
 		GLint old_program = 0, old_vao = 0, old_array_buffer = 0;
 		GLint old_active_texture = GL_TEXTURE0_ARB;
+		GLint diffuse_texture = 0, old_texture0_binding = 0;
 		GLint model_location, view_location, projection_location, normal_location;
 		GLsizeiptrARB position_bytes, normal_bytes, texcoord_bytes, color_bytes, index_bytes;
 		GLintptrARB normal_offset, texcoord_offset, color_offset;
@@ -2838,6 +2839,22 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		pglGetIntegerv( GL_VERTEX_ARRAY_BINDING, &old_vao );
 		pglGetIntegerv( GL_ARRAY_BUFFER_BINDING_ARB, &old_array_buffer );
 		pglGetIntegerv( GL_ACTIVE_TEXTURE_ARB, &old_active_texture );
+
+		/*
+		 * Studio material setup binds the diffuse texture on the currently
+		 * active unit. The Core shader samples unit zero, so temporarily mirror
+		 * that binding there and restore unit zero before returning.
+		 */
+		pglGetIntegerv( GL_TEXTURE_BINDING_2D, &diffuse_texture );
+		if( old_active_texture != GL_TEXTURE0_ARB )
+		{
+			pglActiveTextureARB( GL_TEXTURE0_ARB );
+			pglGetIntegerv( GL_TEXTURE_BINDING_2D, &old_texture0_binding );
+			pglBindTexture( GL_TEXTURE_2D, (GLuint)diffuse_texture );
+			pglActiveTextureARB( old_active_texture );
+		}
+		else
+			old_texture0_binding = diffuse_texture;
 
 		position_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( vec3_t ));
 		normal_bytes = (GLsizeiptrARB)( g_studio.numverts * sizeof( vec3_t ));
@@ -2896,6 +2913,11 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		pglBindVertexArray( old_vao );
 		pglBindBufferARB( GL_ARRAY_BUFFER_ARB, old_array_buffer );
 		pglUseProgramObjectARB( old_program );
+		if( old_active_texture != GL_TEXTURE0_ARB )
+		{
+			pglActiveTextureARB( GL_TEXTURE0_ARB );
+			pglBindTexture( GL_TEXTURE_2D, (GLuint)old_texture0_binding );
+		}
 		pglActiveTextureARB( old_active_texture );
 		return;
 	}
