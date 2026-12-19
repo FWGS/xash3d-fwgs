@@ -139,6 +139,7 @@ typedef struct
 	GLubyte			arraycolor[MAXSTUDIOVERTS][4];
 	uint			numverts;
 	uint			numelems;
+	qboolean		array_overflow;
 } studio_draw_state_t;
 
 // studio-related cvars
@@ -2637,6 +2638,12 @@ static void R_StudioDrawChromeMesh( short *ptricmds, vec3_t *pstudionorms, float
 
 static int R_StudioBuildIndices( qboolean tri_strip, int vertexState )
 {
+	if( g_studio.numverts >= MAXSTUDIOVERTS || g_studio.numelems > ( MAXSTUDIOVERTS * 6 ) - 3 )
+	{
+		g_studio.array_overflow = true;
+		return vertexState;
+	}
+
 	// build in indices
 	if( vertexState++ < 3 )
 	{
@@ -2695,6 +2702,12 @@ static void R_StudioBuildArrayNormalMesh( short *ptricmds, vec3_t *pstudionorms,
 
 		for( ; i > 0; i--, ptricmds += 4 )
 		{
+			if( g_studio.numverts >= MAXSTUDIOVERTS || g_studio.numelems > ( MAXSTUDIOVERTS * 6 ) - 3 )
+			{
+				g_studio.array_overflow = true;
+				return;
+			}
+
 			GLubyte *cl = g_studio.arraycolor[g_studio.numverts];
 
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
@@ -2840,6 +2853,15 @@ static void R_StudioBuildNormalMatrix( GLfloat out[9] )
 
 static void R_StudioDrawArrays( uint startverts, uint startelems )
 {
+	if( g_studio.array_overflow )
+	{
+		gEngfuncs.Con_Printf( S_ERROR "Studio mesh exceeds renderer vertex/index buffer capacity; skipping model\\n" );
+		return;
+	}
+
+	if( startverts > g_studio.numverts || startelems > g_studio.numelems )
+		return;
+
 	if( g_studio.numelems == startelems )
 		return;
 
@@ -2997,6 +3019,9 @@ R_StudioSubmitMesh
 */
 static void R_StudioSubmitMesh( short *ptricmds, vec3_t *pstudionorms, float s, float t, float shellscale, int tesslevel )
 {
+	if( g_studio.array_overflow )
+		return;
+
 	if( tesslevel > 0 )
 	{
 		// R_StudioDrawTruformMesh( ptricmds, pstudionorms, s, t, shellscale, tesslevel );
@@ -3041,6 +3066,7 @@ static void R_StudioDrawPoints( void )
 
 
 	g_studio.numverts = g_studio.numelems = 0;
+	g_studio.array_overflow = false;
 
 	int m_skinnum = RI.currententity->curstate.skin;
 	mstudiotexture_t *ptexture = (mstudiotexture_t *)((byte *)m_pStudioHeader + m_pStudioHeader->textureindex);
@@ -3057,6 +3083,13 @@ static void R_StudioDrawPoints( void )
 
 	const int numverts = m_pSubModel->numverts;
 	const int numnorms = m_pSubModel->numnorms;
+
+	if( numverts < 0 || numverts > MAXSTUDIOVERTS || numnorms < 0 || numnorms > MAXSTUDIOVERTS ||
+		m_pSubModel->nummesh < 0 || m_pSubModel->nummesh > MAXSTUDIOMESHES )
+	{
+		gEngfuncs.Con_Printf( S_ERROR "Studio submodel exceeds renderer limits; skipping model\\n" );
+		return;
+	}
 
 	if( FBitSet( m_pStudioHeader->flags, STUDIO_HAS_BONEWEIGHTS ) && m_pSubModel->blendvertinfoindex != 0 && m_pSubModel->blendnorminfoindex != 0 )
 	{
