@@ -2854,6 +2854,11 @@ static void R_StudioBuildNormalMatrix( GLfloat out[9] )
 	matrix4x4 inverse;
 	int row, col;
 
+	/*
+	 * R_RotateForEntity builds modelviewMatrix = worldviewMatrix * objectMatrix.
+	 * This inverse-transpose therefore matches the View * Model transform
+	 * uploaded separately to the Core shader.
+	 */
 	if( !Matrix4x4_Invert_Full( inverse, RI.modelviewMatrix ))
 		Matrix4x4_LoadIdentity( inverse );
 
@@ -2871,8 +2876,23 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		return;
 	}
 
-	if( startverts > g_studio.numverts || startelems > g_studio.numelems )
+	if( startverts > g_studio.numverts || startelems > g_studio.numelems ||
+		g_studio.numverts > MAXSTUDIOVERTS || g_studio.numelems > MAXSTUDIOVERTS * 6 ||
+		( ( g_studio.numelems - startelems ) % 3 ) != 0 )
 		return;
+
+	/*
+	 * The element builder emits absolute indices into arrayverts. Validate
+	 * this mesh's range before either the VBO upload or the legacy draw path.
+	 */
+	for( uint i = startelems; i < g_studio.numelems; i++ )
+	{
+		if( g_studio.arrayelems[i] < startverts || g_studio.arrayelems[i] >= g_studio.numverts )
+		{
+			gEngfuncs.Con_Printf( S_ERROR "Studio mesh contains an out-of-range vertex index; skipping mesh\\n" );
+			return;
+		}
+	}
 
 	if( g_studio.numelems == startelems )
 		return;
@@ -2961,6 +2981,11 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 		pglUniform1iARB( g_studio_shader.diffuse_location, 0 );
 		pglUniform1iARB( g_studio_shader.vertex_color_location,
 			( g_nForceFaceFlags & STUDIO_NF_CHROME ) ? 0 : 1 );
+		/*
+		 * Studio Lambert, ambient and dynamic-light terms are already
+		 * evaluated by R_StudioSetColorArray into arraycolor. Keep the
+		 * optional synthetic shader light disabled to avoid double lighting.
+		 */
 		pglUniform1iARB( g_studio_shader.normal_lighting_location, 0 );
 
 		pglDrawElements( GL_TRIANGLES, (GLsizei)( g_studio.numelems - startelems ), GL_UNSIGNED_SHORT,
