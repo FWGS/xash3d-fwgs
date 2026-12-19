@@ -259,7 +259,7 @@ static void R_StudioPrintShaderLog( GLhandleARB object, const char *stage )
 		written = 0;
 	if( written >= (GLsizei)sizeof( log ))
 		written = sizeof( log ) - 1;
-	log[written] = '\\0';
+	log[written] = '\0';
 	gEngfuncs.Con_Printf( "Studio GLSL: %s failed:\n%s\n", stage, log );
 }
 
