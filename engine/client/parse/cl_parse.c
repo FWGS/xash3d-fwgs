@@ -2213,6 +2213,7 @@ static void CL_ParseExec( sizebuf_t *msg )
 		Cbuf_AddText( "exec mapdefault.cfg\n" );
 
 		COM_FileBase( clgame.mapname, mapname, sizeof( mapname ));
+		COM_SanitizeFileName( mapname );
 
 		if( !COM_StringEmptyOrNULL( mapname ) )
 			Cbuf_AddTextf( "exec %s.cfg\n", mapname );

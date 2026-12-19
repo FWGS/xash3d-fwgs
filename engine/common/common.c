@@ -767,7 +767,9 @@ qboolean COM_IsSafeFileToDownload( const char *filename )
 
 	for( int i = 0; i < len; i++ )
 	{
-		if( !isprint( filename[i] ))
+		byte c = filename[i];
+
+		if( c < ' ' || c >= 0x7f )
 			return false;
 	}
 
@@ -794,6 +796,10 @@ qboolean COM_IsSafeFileToDownload( const char *filename )
 		if( !Q_stricmp( ext, file_exts[i] ))
 			return false;
 	}
+
+	// engine passes its entries to the movie command at startup
+	if( !Q_stricmp( COM_FileWithoutPath( lwrfilename ), COM_FileWithoutPath( DEFAULT_VIDEOLIST_PATH )))
+		return false;
 
 	return true;
 }
@@ -969,6 +975,12 @@ void Test_RunCommon( void )
 	TASSERT_EQi( COM_IsSafeFileToDownload( "!MD5/../../valve/resource/GameMenu.res" ), false );
 	TASSERT_EQi( COM_IsSafeFileToDownload( "not-a-virus-trust-me.bat" ), false );
 	TASSERT_EQi( COM_IsSafeFileToDownload( "a-texture.png" ), true );
+	TASSERT_EQi( COM_IsSafeFileToDownload( "sound/a\tb.wav" ), false );
+	TASSERT_EQi( COM_IsSafeFileToDownload( "sound/a\x7f" "b.wav" ), false );
+	TASSERT_EQi( COM_IsSafeFileToDownload( "sound/\xd0\xb0.wav" ), false );
+	TASSERT_EQi( COM_IsSafeFileToDownload( "media/StartupVids.txt" ), false );
+	TASSERT_EQi( COM_IsSafeFileToDownload( "./media//STARTUPVIDS.TXT" ), false );
+	TASSERT_EQi( COM_IsSafeFileToDownload( "media/credits.txt" ), true );
 
 	Msg( "Checking LZSS_Decompress...\n" );
 	Test_LZSS();

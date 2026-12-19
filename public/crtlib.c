@@ -447,6 +447,22 @@ void COM_StripControlChars( char *dst, const char *src, size_t size )
 	dst[len] = '\0';
 }
 
+void COM_SanitizeFileName( char *name )
+{
+	for( size_t i = 0; name[i]; i++ )
+	{
+		byte c = name[i];
+
+		if( c >= 0x80 || c == '-' || c == '_' )
+			continue;
+
+		if(( c >= '0' && c <= '9' ) || ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ))
+			continue;
+
+		name[i] = '_';
+	}
+}
+
 char *Q_pretifymem( float value, int digitsafterdecimal )
 {
 	static char output[8][32];

@@ -112,6 +112,7 @@ int Q_snprintf( char *buffer, size_t buffersize, const char *format, ... ) FORMA
 #define Q_strpbrk strpbrk
 void COM_StripColors( const char *in, char *out );
 void COM_StripControlChars( char *dst, const char *src, size_t size ); // drops what a terminal would act on instead of printing
+void COM_SanitizeFileName( char *name ); // replaces ASCII other than letters, digits, - and _ so the name is safe to pass to the command buffer
 #define Q_memprint( val ) Q_pretifymem( val, 2 )
 char *Q_pretifymem( float value, int digitsafterdecimal ) RETURNS_NONNULL;
 void COM_FileBase( const char *in, char *out, size_t size );

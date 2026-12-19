@@ -694,8 +694,8 @@ void SV_DeactivateServer( void )
 	if( !COM_StringEmptyOrNULL( cycle ))
 		Cbuf_AddTextf( "exec %s\n", cycle );
 
-	if( !COM_StringEmpty( sv.name ))
-		Cbuf_AddTextf( "exec maps/%s_unload.cfg\n", sv.name );
+	if( !COM_StringEmpty( sv.name ) && !Q_strpbrk( sv.name, "\"\r\n" ))
+		Cbuf_AddTextf( "exec \"maps/%s_unload.cfg\"\n", sv.name );
 
 	if( !svs.initialized || sv.state == ss_dead )
 		return;
@@ -968,7 +968,8 @@ qboolean SV_SpawnServer( const char *mapname, const char *startspot, qboolean ba
 	if( !COM_StringEmptyOrNULL( cycle ))
 		Cbuf_AddTextf( "exec %s\n", cycle );
 
-	Cbuf_AddTextf( "exec maps/%s_load.cfg\n", mapname );
+	if( !Q_strpbrk( mapname, "\"\r\n" ))
+		Cbuf_AddTextf( "exec \"maps/%s_load.cfg\"\n", mapname );
 
 	// let's not have any servers with no name
 	if( COM_StringEmptyOrNULL( hostname.string ))

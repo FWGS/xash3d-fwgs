@@ -355,10 +355,14 @@ static void CL_CheckClientState( void )
 
 		if( cl_autorecord.value && !cls.demoplayback )
 		{
+			string mapname;
+
 			if( cls.demorecording )
 				CL_Stop_f();
 
-			Cbuf_AddTextf( "record %s_%s\n", Q_timestamp( TIME_FILENAME ), clgame.mapname );
+			Q_strncpy( mapname, clgame.mapname, sizeof( mapname ));
+			COM_SanitizeFileName( mapname );
+			Cbuf_AddTextf( "record \"%s_%s\"\n", Q_timestamp( TIME_FILENAME ), mapname );
 		}
 	}
 }
