@@ -1764,10 +1764,12 @@ void Netchan_TransmitBits( netchan_t *chan, int length, const byte *data )
 	if( length )
 	{
 		int maxsize = chan->pfnBlockSize( chan->client, FRAGSIZE_UNRELIABLE );
+		size_t total = ((size_t)MSG_GetNumBitsWritten( &send ) + (size_t)length + 7 ) >> 3;
 
-		if( (( MSG_GetNumBytesWritten( &send ) + length ) >> 3) <= maxsize )
+		if( maxsize > 0 && total <= (size_t)maxsize && total <= (size_t)MSG_GetMaxBytes( &send ))
 			MSG_WriteBits( &send, data, length );
-		else Con_Printf( S_WARN "%s: unreliable message overflow: %d\n", __func__, MSG_GetNumBytesWritten( &send ) );
+		else
+			Con_DPrintf( S_WARN "%s: unreliable message overflow: %zu\n", __func__, total );
 	}
 
 	// deal with packets that are too small for some networks

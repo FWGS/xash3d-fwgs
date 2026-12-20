@@ -171,7 +171,7 @@ static int SV_GetFragmentSize( void *pcl, fragsize_t mode )
 	int	cl_frag_size;
 
 	if( Netchan_IsLocal( &cl->netchan ))
-		return FRAGMENT_LOCAL_SIZE;
+		return mode == FRAGSIZE_UNRELIABLE ? NET_MAX_MESSAGE : FRAGMENT_LOCAL_SIZE;
 
 	if( mode == FRAGSIZE_UNRELIABLE )
 	{
