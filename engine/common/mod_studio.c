@@ -33,26 +33,35 @@ typedef struct mstudiocache_s
 	vec3_t  size;
 	byte    controller[4];
 	byte    blending[2];
+	byte    skipshield;
 	uint    current_hull;
 	uint    current_plane;
 	uint    numhitboxes;
 } mstudiocache_t;
 
+#if XASH_LOW_MEMORY == 0
+#define STUDIO_CACHESIZE		64
+#define STUDIO_CACHE_HULLS		(STUDIO_CACHESIZE * 24)
+#elif XASH_LOW_MEMORY == 1
 #define STUDIO_CACHESIZE		16
+#define STUDIO_CACHE_HULLS		256
+#elif XASH_LOW_MEMORY == 2
+#define STUDIO_CACHESIZE		16
+#define STUDIO_CACHE_HULLS		MAXSTUDIOBONES
+#endif
 #define STUDIO_CACHEMASK		(STUDIO_CACHESIZE - 1)
 
 // trace global variables
 static sv_blending_interface_t	*pBlendAPI = NULL;
 static studiohdr_t			*mod_studiohdr;
 static matrix3x4			studio_transform;
-static hull_t			cache_hull[MAXSTUDIOBONES];
 static hull_t			studio_hull[MAXSTUDIOBONES];
 static matrix3x4			studio_bones[MAXSTUDIOBONES];
 static uint			studio_hull_hitgroup[MAXSTUDIOBONES];
-static uint			cache_hull_hitgroup[MAXSTUDIOBONES];
+static uint			cache_hull_hitgroup[STUDIO_CACHE_HULLS];
 static mstudiocache_t		cache_studio[STUDIO_CACHESIZE];
 static mplane_t			studio_planes[MAXSTUDIOBONES * 6];
-static mplane_t			cache_planes[MAXSTUDIOBONES * 6];
+static mplane_t			cache_planes[STUDIO_CACHE_HULLS * 6];
 
 // current cache state
 static int			cache_current;
@@ -261,9 +270,9 @@ void Mod_ClearStudioCache( void )
 AddToStudioCache
 ====================
 */
-static void Mod_AddToStudioCache( float frame, int sequence, vec3_t angles, vec3_t origin, vec3_t size, byte *pcontroller, byte *pblending, model_t *model, hull_t *hull, int numhitboxes )
+static void Mod_AddToStudioCache( float frame, int sequence, vec3_t angles, vec3_t origin, vec3_t size, byte *pcontroller, byte *pblending, model_t *model, int numhitboxes, qboolean skipshield )
 {
-	if( numhitboxes + cache_current_hull >= MAXSTUDIOBONES )
+	if( numhitboxes + cache_current_hull > STUDIO_CACHE_HULLS )
 		Mod_ClearStudioCache();
 
 	cache_current++;
@@ -279,10 +288,10 @@ static void Mod_AddToStudioCache( float frame, int sequence, vec3_t angles, vec3
 	memcpy( pCache->blending, pblending, 2 );
 
 	pCache->model = model;
+	pCache->skipshield = skipshield ? 1 : 0;
 	pCache->current_hull = cache_current_hull;
 	pCache->current_plane = cache_current_plane;
 
-	memcpy( &cache_hull[cache_current_hull], hull, numhitboxes * sizeof( hull_t ));
 	memcpy( &cache_planes[cache_current_plane], studio_planes, numhitboxes * sizeof( mplane_t ) * 6 );
 	memcpy( &cache_hull_hitgroup[cache_current_hull], studio_hull_hitgroup, numhitboxes * sizeof( uint ));
 
@@ -296,13 +305,16 @@ static void Mod_AddToStudioCache( float frame, int sequence, vec3_t angles, vec3
 CheckStudioCache
 ====================
 */
-static mstudiocache_t *Mod_CheckStudioCache( model_t *model, float frame, int sequence, vec3_t angles, vec3_t origin, vec3_t size, byte *controller, byte *blending )
+static mstudiocache_t *Mod_CheckStudioCache( model_t *model, float frame, int sequence, vec3_t angles, vec3_t origin, vec3_t size, byte *controller, byte *blending, qboolean skipshield )
 {
 	for( int i = 0; i < STUDIO_CACHESIZE; i++ )
 	{
 		mstudiocache_t *pCached = &cache_studio[(cache_current - i) & STUDIO_CACHEMASK];
 
 		if( pCached->model != model )
+			continue;
+
+		if( pCached->skipshield != skipshield )
 			continue;
 
 		if( pCached->frame != frame )
@@ -370,27 +382,27 @@ NOTE: pEdict may be NULL
 */
 hull_t *Mod_HullForStudio( model_t *model, float frame, int sequence, vec3_t angles, vec3_t origin, vec3_t size, byte *pcontroller, byte *pblending, int *numhitboxes, edict_t *pEdict )
 {
-	qboolean	bSkipShield = false;
-
 	*numhitboxes = 0; // assume error
+
+	mod_studiohdr = Mod_StudioExtradata( model );
+	if( !mod_studiohdr || mod_studiohdr->numhitboxes <= 0 )
+		return NULL; // probably not a studiomodel
+
+	qboolean bSkipShield = SV_IsValidEdict( pEdict ) && pEdict->v.gamestate == 1;
 
 	if( mod_studiocache.value )
 	{
-		mstudiocache_t *bonecache = Mod_CheckStudioCache( model, frame, sequence, angles, origin, size, pcontroller, pblending );
+		mstudiocache_t *bonecache = Mod_CheckStudioCache( model, frame, sequence, angles, origin, size, pcontroller, pblending, bSkipShield );
 
 		if( bonecache != NULL )
 		{
 			memcpy( studio_planes, &cache_planes[bonecache->current_plane], bonecache->numhitboxes * sizeof( mplane_t ) * 6 );
 			memcpy( studio_hull_hitgroup, &cache_hull_hitgroup[bonecache->current_hull], bonecache->numhitboxes * sizeof( uint ));
-			memcpy( studio_hull, &cache_hull[bonecache->current_hull], bonecache->numhitboxes * sizeof( hull_t ));
 
 			*numhitboxes = bonecache->numhitboxes;
 			return studio_hull;
 		}
 	}
-
-	mod_studiohdr = Mod_StudioExtradata( model );
-	if( !mod_studiohdr ) return NULL; // probably not a studiomodel
 
 	vec3_t angles2 = Vec3( angles );
 
@@ -400,34 +412,37 @@ hull_t *Mod_HullForStudio( model_t *model, float frame, int sequence, vec3_t ang
 	pBlendAPI->SV_StudioSetupBones( model, frame, sequence, angles2, origin, pcontroller, pblending, -1, pEdict );
 	mstudiobbox_t *phitbox = (mstudiobbox_t *)((byte *)mod_studiohdr + mod_studiohdr->hitboxindex);
 
-	if( SV_IsValidEdict( pEdict ) && pEdict->v.gamestate == 1 )
-		bSkipShield = 1;
+	int numhitboxes_clamped = Q_min( mod_studiohdr->numhitboxes, MAXSTUDIOBONES );
+	int out = 0;
 
-	for( int i = 0, j = 0; i < mod_studiohdr->numhitboxes; i++, j += 6 )
+	for( int i = 0; i < numhitboxes_clamped; i++ )
 	{
-		if( world.version == QBSP2_VERSION )
-			studio_hull[i].clipnodes32 = (mclipnode32_t *)box_clipnodes32;
-		else
-			studio_hull[i].clipnodes16 = (mclipnode16_t *)box_clipnodes16;
-
 		if( bSkipShield && i == 21 )
 			continue;	// CS stuff
 
-		studio_hull_hitgroup[i] = phitbox[i].group;
+		if( world.version == QBSP2_VERSION )
+			studio_hull[out].clipnodes32 = (mclipnode32_t *)box_clipnodes32;
+		else
+			studio_hull[out].clipnodes16 = (mclipnode16_t *)box_clipnodes16;
 
+		studio_hull_hitgroup[out] = phitbox[i].group;
+
+		int j = out * 6;
 		Mod_SetStudioHullPlane( j + 0, phitbox[i].bone, 0, phitbox[i].bbmax[0], size );
 		Mod_SetStudioHullPlane( j + 1, phitbox[i].bone, 0, phitbox[i].bbmin[0], size );
 		Mod_SetStudioHullPlane( j + 2, phitbox[i].bone, 1, phitbox[i].bbmax[1], size );
 		Mod_SetStudioHullPlane( j + 3, phitbox[i].bone, 1, phitbox[i].bbmin[1], size );
 		Mod_SetStudioHullPlane( j + 4, phitbox[i].bone, 2, phitbox[i].bbmax[2], size );
 		Mod_SetStudioHullPlane( j + 5, phitbox[i].bone, 2, phitbox[i].bbmin[2], size );
+
+		out++;
 	}
 
 	// tell trace code about hitbox count
-	*numhitboxes = (bSkipShield) ? (mod_studiohdr->numhitboxes - 1) : (mod_studiohdr->numhitboxes);
+	*numhitboxes = out;
 
 	if( mod_studiocache.value )
-		Mod_AddToStudioCache( frame, sequence, angles, origin, size, pcontroller, pblending, model, studio_hull, *numhitboxes );
+		Mod_AddToStudioCache( frame, sequence, angles, origin, size, pcontroller, pblending, model, out, bSkipShield );
 
 	return studio_hull;
 }
