@@ -249,9 +249,10 @@ static void CL_DeltaEntityGS( const delta_header_t *hdr, sizebuf_t *msg, frame_t
 			from = &ent->baseline;
 	}
 
+	*to = *from;
+
 	if( has_update )
 		Delta_ReadGSFields( msg, CL_GetEntityDelta( hdr, newnum ), from, to, cl.mtime[0] );
-	else memcpy( to, from, sizeof( entity_state_t ));
 
 	to->entityType = hdr->custom ? ENTITY_BEAM : ENTITY_NORMAL;
 	to->number = newnum;

@@ -358,13 +358,10 @@ CL_ParseReliableEvent
 */
 void CL_ParseReliableEvent( sizebuf_t *msg, connprotocol_t proto )
 {
-	int		event_index;
-	event_args_t	nullargs, args;
-	float		delay = 0.0f;
-
-	memset( &nullargs, 0, sizeof( nullargs ));
-
-	event_index = MSG_ReadUBitLong( msg, MAX_EVENT_BITS );
+	const event_args_t nullargs = { 0 };
+	event_args_t args = { 0 };
+	float delay = 0.0f;
+	int event_index = MSG_ReadUBitLong( msg, MAX_EVENT_BITS );
 
 	// reliable events not use delta-compression just null-compression
 	if( COM_IsGoldSrcProtocol( proto ))
@@ -400,7 +397,6 @@ CL_ParseEvent
 void CL_ParseEvent( sizebuf_t *msg, connprotocol_t proto )
 {
 	const event_args_t nullargs = { 0 };
-	event_args_t args = { 0 };
 	int		entity_bits;
 	int		num_events = MSG_ReadUBitLong( msg, 5 );
 
@@ -412,6 +408,7 @@ void CL_ParseEvent( sizebuf_t *msg, connprotocol_t proto )
 	// parse events queue
 	for( int i = 0 ; i < num_events; i++ )
 	{
+		event_args_t args = { 0 };
 		int packet_index;
 		float delay;
 		int event_index = MSG_ReadUBitLong( msg, MAX_EVENT_BITS );
