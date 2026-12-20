@@ -1217,6 +1217,7 @@ void CL_ParseBaseline( sizebuf_t *msg, connprotocol_t proto )
 			else if( player ) delta_type = DT_ENTITY_STATE_PLAYER_T;
 			else delta_type = DT_ENTITY_STATE_T;
 
+			ent->baseline = nullstate;
 			Delta_ReadGSFields( msg, delta_type, &ent->prevstate, &ent->baseline, 1.0f );
 			ent->baseline.entityType = type;
 		}
@@ -1233,7 +1234,10 @@ void CL_ParseBaseline( sizebuf_t *msg, connprotocol_t proto )
 	for( int i = 0; i < cl.instanced_baseline_count; i++ )
 	{
 		if( COM_IsGoldSrcProtocol( proto ))
+		{
+			cl.instanced_baseline[i] = nullstate;
 			Delta_ReadGSFields( msg, DT_ENTITY_STATE_T, &nullstate, &cl.instanced_baseline[i], 1.0f );
+		}
 		else
 		{
 			int newnum = MSG_ReadUBitLong( msg, MAX_ENTITY_BITS );
