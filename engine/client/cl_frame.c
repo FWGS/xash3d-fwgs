@@ -39,7 +39,7 @@ CL_UpdatePositions
 Store another position into interpolation circular buffer
 ==================
 */
-static void CL_UpdatePositions( cl_entity_t *ent )
+static void CL_UpdatePositions( cl_entity_t *ent, float animtime )
 {
 	position_history_t *prev = &ent->ph[ent->current_position & HISTORY_MASK];
 
@@ -48,7 +48,7 @@ static void CL_UpdatePositions( cl_entity_t *ent )
 	VectorCopy( ent->curstate.origin, ph->origin );
 	VectorCopy( ent->curstate.angles, ph->angles );
 
-	ph->animtime = ent->curstate.animtime;
+	ph->animtime = animtime;
 
 	// a1ba: for some reason, this sometimes still may happen
 	// at this time, I'm not sure whether this bug happens in delta readwrite code
@@ -317,18 +317,16 @@ static void CL_ProcessEntityUpdate( cl_entity_t *ent )
 	}
 
 	qboolean parametric = ent->curstate.starttime != 0.0f && ent->curstate.impacttime != 0.0f;
+	float animtime = ent->curstate.animtime;
 
-	// allow interpolation on bmodels too
-	if( ent->model && ent->model->type == mod_brush )
-		ent->curstate.animtime = ent->curstate.msg_time;
+	// allow interpolation on bmodels and custom-lerp entities too
+	if(( ent->model && ent->model->type == mod_brush ) || ( CL_EntityCustomLerp( ent ) && !parametric ))
+		animtime = ent->curstate.msg_time;
 
-	if( CL_EntityCustomLerp( ent ) && !parametric )
-		ent->curstate.animtime = ent->curstate.msg_time;
-
-	if( !CL_CompareTimestamps( ent->curstate.animtime, ent->prevstate.animtime ) || CL_EntityIgnoreLerp( ent ))
+	if( !CL_CompareTimestamps( animtime, ent->prevstate.animtime ) || CL_EntityIgnoreLerp( ent ))
 	{
 		CL_UpdateLatchedVars( ent );
-		CL_UpdatePositions( ent );
+		CL_UpdatePositions( ent, animtime );
 	}
 
 	// g-cont. it should be done for all the players?
