@@ -671,11 +671,12 @@ int GL2_ShimInit( void )
 		gl2wrap_config.incremental = gl2wrap_config.buf_storage = false;
 
 #if XASH_GLES
-	// GL4ES Android path: keep the shim on the widely supported GLSL ES 1.00
-	// profile instead of generating desktop/ES 3.10 shaders.
+	// Android / GL4ES: GLSL ES 1.00.
 	gl2wrap_config.version = 100;
 #else
-	gl2wrap_config.version = 310;
+	// Desktop OpenGL compatibility path: GLSL 1.20.
+	// Keep GLSL 3.10 for core contexts, which require a newer shader profile.
+	gl2wrap_config.version = ( glConfig.context == CONTEXT_TYPE_GL_CORE ) ? 310 : 120;
 	if( gEngfuncs.Sys_CheckParm( "-minshaders" ))
 		gl2wrap_config.version = 100;
 #endif
@@ -768,12 +769,16 @@ init_attrbufs:
 		gl2wrap_config.version = 300;
 		if( !GL2_InitProgs( ))
 		{
-			gl2wrap_config.version = 110;
+			gl2wrap_config.version = 120;
 			if( !GL2_InitProgs( ))
 			{
-				gl2wrap_config.version = 100;
+				gl2wrap_config.version = 110;
 				if( !GL2_InitProgs( ))
-					gEngfuncs.Host_Error( "%s: Failed to compile shaders!\n", __func__ );
+				{
+					gl2wrap_config.version = 100;
+					if( !GL2_InitProgs( ))
+						gEngfuncs.Host_Error( "%s: Failed to compile shaders!\n", __func__ );
+				}
 			}
 		}
 	}
