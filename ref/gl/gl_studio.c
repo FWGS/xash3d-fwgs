@@ -52,6 +52,7 @@ typedef struct studio_material_s
 	int texture_index;
 	int specular;
 	int roughness;
+	int normal;
 	int metalness;
 	struct studio_material_s *next;
 } studio_material_t;
@@ -1544,7 +1545,7 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
 	{
 		studio_material_t *material = R_StudioFindMaterial( ptexturehdr, index );
 		if( material )
-			GL2_ShimSetStudioMaterial( material->specular, material->roughness, material->metalness );
+			GL2_ShimSetStudioMaterial( material->specular, material->roughness, material->normal, material->metalness, NULL, NULL );
 	}
 #endif
 }
@@ -3560,6 +3561,13 @@ static void R_StudioLoadTexture( model_t *mod, studiohdr_t *phdr, mstudiotexture
 				R_TextureReplacementReport( mdlname, material->roughness, texname );
 		}
 
+		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_normal.tga", mdlname, name ))
+		{
+			material->normal = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
+			if( material->normal )
+				R_TextureReplacementReport( mdlname, material->normal, texname );
+		}
+
 		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_metalness.tga", mdlname, name ))
 		{
 			material->metalness = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
@@ -3567,7 +3575,7 @@ static void R_StudioLoadTexture( model_t *mod, studiohdr_t *phdr, mstudiotexture
 				R_TextureReplacementReport( mdlname, material->metalness, texname );
 		}
 
-		if( material->specular || material->roughness || material->metalness )
+		if( material->specular || material->roughness || material->normal || material->metalness )
 		{
 			material->next = s_studio_materials;
 			s_studio_materials = material;
@@ -3628,6 +3636,7 @@ void Mod_StudioUnloadTextures( void *data )
 			*link = material->next;
 			if( material->specular ) GL_FreeTexture( material->specular );
 			if( material->roughness ) GL_FreeTexture( material->roughness );
+			if( material->normal ) GL_FreeTexture( material->normal );
 			if( material->metalness ) GL_FreeTexture( material->metalness );
 			Mem_Free( material );
 		}
