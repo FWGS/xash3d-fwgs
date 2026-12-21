@@ -72,8 +72,10 @@ typedef struct
 	GLint utex1;
 	GLint uspecular;
 	GLint uroughness;
+	GLint uglossiness;
 	GLint ustudio_material;
 	GLint uhas_roughness;
+	GLint uhas_glossiness;
 	GLint uhas_specular;
 	GLint unormal;
 	GLint umetalness;
@@ -113,6 +115,7 @@ static struct
 	GLfloat fog[4]; // color + density
 	GLboolean studio_material;
 	GLboolean has_roughness;
+	GLboolean has_glossiness;
 	GLboolean has_specular;
 	GLboolean has_normal;
 	GLboolean has_metalness;
@@ -391,8 +394,10 @@ static gl2wrap_prog_t *GL2_GetProg( const GLuint flags )
 	prog->utex1  = pglGetUniformLocationARB( glprog, "uTex1" );
 	prog->uspecular = pglGetUniformLocationARB( glprog, "uSpecularMap" );
 	prog->uroughness = pglGetUniformLocationARB( glprog, "uRoughnessMap" );
+	prog->uglossiness = pglGetUniformLocationARB( glprog, "uGlossinessMap" );
 	prog->ustudio_material = pglGetUniformLocationARB( glprog, "uStudioMaterial" );
 	prog->uhas_roughness = pglGetUniformLocationARB( glprog, "uHasRoughness" );
+	prog->uhas_glossiness = pglGetUniformLocationARB( glprog, "uHasGlossiness" );
 	prog->uhas_specular = pglGetUniformLocationARB( glprog, "uHasSpecular" );
 	prog->unormal = pglGetUniformLocationARB( glprog, "uNormalMap" );
 	prog->umetalness = pglGetUniformLocationARB( glprog, "uMetalnessMap" );
@@ -438,6 +443,8 @@ static gl2wrap_prog_t *GL2_GetProg( const GLuint flags )
 		pglUniform1iARB( prog->uspecular, 2 );
 	if( prog->uroughness >= 0 )
 		pglUniform1iARB( prog->uroughness, 3 );
+	if( prog->uglossiness >= 0 )
+		pglUniform1iARB( prog->uglossiness, 6 );
 	if( prog->unormal >= 0 )
 		pglUniform1iARB( prog->unormal, 4 );
 	if( prog->umetalness >= 0 )
@@ -480,6 +487,8 @@ static gl2wrap_prog_t *GL2_SetProg( const GLuint flags )
 				pglUniform1fARB( prog->ustudio_material, gl2wrap.studio_material ? 1.0f : 0.0f );
 			if( prog->uhas_roughness >= 0 )
 				pglUniform1fARB( prog->uhas_roughness, gl2wrap.has_roughness ? 1.0f : 0.0f );
+			if( prog->uhas_glossiness >= 0 )
+				pglUniform1fARB( prog->uhas_glossiness, gl2wrap.has_glossiness ? 1.0f : 0.0f );
 			if( prog->uhas_specular >= 0 )
 				pglUniform1fARB( prog->uhas_specular, gl2wrap.has_specular ? 1.0f : 0.0f );
 			if( prog->uhas_normal >= 0 )
@@ -1871,35 +1880,30 @@ static void APIENTRY GL2_Normal3fv(const GLfloat *v)
 		SetBits( gl2wrap.cur_flags, BIT( GL2_ATTR_NORMAL ));
 }
 
-void GL2_ShimSetStudioMaterial( int specular, int roughness, int normal, int metalness, const float *tangent, const float *bitangent )
+void GL2_ShimSetStudioMaterial( int specular, int roughness, int normal, int metalness, int glossiness, const float *tangent, const float *bitangent )
 {
 	if( !gl2wrap_init )
 		return;
-
-	if( gl2wrap.studio_material != ( specular || roughness || normal || metalness ) ||
-		gl2wrap.has_roughness != ( roughness != 0 ) ||
-		gl2wrap.has_specular != ( specular != 0 ) ||
-		gl2wrap.has_normal != ( normal != 0 ) ||
+	if( gl2wrap.studio_material != ( specular || roughness || normal || metalness || glossiness ) ||
+		gl2wrap.has_roughness != ( roughness != 0 ) || gl2wrap.has_glossiness != ( glossiness != 0 ) ||
+		gl2wrap.has_specular != ( specular != 0 ) || gl2wrap.has_normal != ( normal != 0 ) ||
 		gl2wrap.has_metalness != ( metalness != 0 ) ||
 		( tangent && ( gl2wrap.tangent[0] != tangent[0] || gl2wrap.tangent[1] != tangent[1] || gl2wrap.tangent[2] != tangent[2] )) ||
 		( bitangent && ( gl2wrap.bitangent[0] != bitangent[0] || gl2wrap.bitangent[1] != bitangent[1] || gl2wrap.bitangent[2] != bitangent[2] )))
 		gl2wrap.material_changed = GL_TRUE;
-
-	// A material pass must be enabled when any supported map is present.
-	// Previously this depended on specular alone, so roughness-only
-	// materials never reached the fragment shader.
-	gl2wrap.studio_material = specular || roughness || normal || metalness;
+	gl2wrap.studio_material = specular || roughness || normal || metalness || glossiness;
 	gl2wrap.has_roughness = roughness != 0;
+	gl2wrap.has_glossiness = glossiness != 0;
 	gl2wrap.has_specular = specular != 0;
 	gl2wrap.has_normal = normal != 0;
+	gl2wrap.has_metalness = metalness != 0;
 	if( tangent ) VectorCopy( tangent, gl2wrap.tangent );
 	if( bitangent ) VectorCopy( bitangent, gl2wrap.bitangent );
-	gl2wrap.has_metalness = metalness != 0;
-
 	if( specular ) GL_Bind( 2, specular );
 	if( roughness ) GL_Bind( 3, roughness );
 	if( normal ) GL_Bind( 4, normal );
 	if( metalness ) GL_Bind( 5, metalness );
+	if( glossiness ) GL_Bind( 6, glossiness );
 	GL_SelectTexture( 0 );
 }
 
@@ -1907,26 +1911,21 @@ void GL2_ShimSetWorldMaterial( int specular, int roughness, int normal, int meta
 {
 	if( !gl2wrap_init )
 		return;
-
 	if( gl2wrap.studio_material != ( specular || roughness || normal || metalness ) ||
-		gl2wrap.has_roughness != ( roughness != 0 ) ||
-		gl2wrap.has_specular != ( specular != 0 ) ||
-		gl2wrap.has_normal != ( normal != 0 ) ||
+		gl2wrap.has_roughness != ( roughness != 0 ) || gl2wrap.has_glossiness ||
+		gl2wrap.has_specular != ( specular != 0 ) || gl2wrap.has_normal != ( normal != 0 ) ||
 		gl2wrap.has_metalness != ( metalness != 0 ) ||
 		( tangent && ( gl2wrap.tangent[0] != tangent[0] || gl2wrap.tangent[1] != tangent[1] || gl2wrap.tangent[2] != tangent[2] )) ||
 		( bitangent && ( gl2wrap.bitangent[0] != bitangent[0] || gl2wrap.bitangent[1] != bitangent[1] || gl2wrap.bitangent[2] != bitangent[2] )))
 		gl2wrap.material_changed = GL_TRUE;
-
 	gl2wrap.studio_material = specular || roughness || normal || metalness;
 	gl2wrap.has_roughness = roughness != 0;
+	gl2wrap.has_glossiness = GL_FALSE;
 	gl2wrap.has_specular = specular != 0;
 	gl2wrap.has_normal = normal != 0;
 	gl2wrap.has_metalness = metalness != 0;
 	if( tangent ) VectorCopy( tangent, gl2wrap.tangent );
 	if( bitangent ) VectorCopy( bitangent, gl2wrap.bitangent );
-
-	// Missing maps are guarded by their has-map uniforms, so leave their
-	// texture units untouched instead of binding the white texture per face.
 	if( specular ) GL_Bind( 2, specular );
 	if( roughness ) GL_Bind( 3, roughness );
 	if( normal ) GL_Bind( 4, normal );
