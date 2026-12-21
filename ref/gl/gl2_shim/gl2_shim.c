@@ -769,17 +769,20 @@ init_attrbufs:
 		gl2wrap_config.version = 300;
 		if( !GL2_InitProgs( ))
 		{
+#if XASH_GLES
+			// Do not try desktop GLSL versions on an OpenGL ES context.
+			gl2wrap_config.version = 100;
+#else
 			gl2wrap_config.version = 120;
 			if( !GL2_InitProgs( ))
 			{
 				gl2wrap_config.version = 110;
 				if( !GL2_InitProgs( ))
-				{
 					gl2wrap_config.version = 100;
-					if( !GL2_InitProgs( ))
-						gEngfuncs.Host_Error( "%s: Failed to compile shaders!\n", __func__ );
-				}
 			}
+#endif
+			if( !GL2_InitProgs( ))
+				gEngfuncs.Host_Error( "%s: Failed to compile shaders!\n", __func__ );
 		}
 	}
 
