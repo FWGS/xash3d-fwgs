@@ -74,6 +74,7 @@ typedef struct
 	GLint uroughness;
 	GLint ustudio_material;
 	GLint uhas_roughness;
+	GLint uhas_specular;
 	GLint unormal;
 	GLint umetalness;
 	GLint uhas_normal;
@@ -112,6 +113,7 @@ static struct
 	GLfloat fog[4]; // color + density
 	GLboolean studio_material;
 	GLboolean has_roughness;
+	GLboolean has_specular;
 	GLboolean has_normal;
 	GLboolean has_metalness;
 	GLfloat tangent[3];
@@ -390,6 +392,7 @@ static gl2wrap_prog_t *GL2_GetProg( const GLuint flags )
 	prog->uroughness = pglGetUniformLocationARB( glprog, "uRoughnessMap" );
 	prog->ustudio_material = pglGetUniformLocationARB( glprog, "uStudioMaterial" );
 	prog->uhas_roughness = pglGetUniformLocationARB( glprog, "uHasRoughness" );
+	prog->uhas_specular = pglGetUniformLocationARB( glprog, "uHasSpecular" );
 	prog->unormal = pglGetUniformLocationARB( glprog, "uNormalMap" );
 	prog->umetalness = pglGetUniformLocationARB( glprog, "uMetalnessMap" );
 	prog->uhas_normal = pglGetUniformLocationARB( glprog, "uHasNormal" );
@@ -473,6 +476,8 @@ static gl2wrap_prog_t *GL2_SetProg( const GLuint flags )
 			pglUniform1fARB( prog->ustudio_material, gl2wrap.studio_material ? 1.0f : 0.0f );
 		if( prog->uhas_roughness >= 0 )
 			pglUniform1fARB( prog->uhas_roughness, gl2wrap.has_roughness ? 1.0f : 0.0f );
+		if( prog->uhas_specular >= 0 )
+			pglUniform1fARB( prog->uhas_specular, gl2wrap.has_specular ? 1.0f : 0.0f );
 		if( prog->uhas_normal >= 0 )
 			pglUniform1fARB( prog->uhas_normal, gl2wrap.has_normal ? 1.0f : 0.0f );
 		if( prog->uhas_metalness >= 0 )
@@ -1850,6 +1855,7 @@ void GL2_ShimSetStudioMaterial( int specular, int roughness )
 
 	gl2wrap.studio_material = specular != 0;
 	gl2wrap.has_roughness = roughness != 0;
+	gl2wrap.has_specular = specular != 0;
 	gl2wrap.has_normal = GL_FALSE;
 	gl2wrap.has_metalness = GL_FALSE;
 	gl2wrap.uchanged = GL_TRUE;
@@ -1869,6 +1875,7 @@ void GL2_ShimSetWorldMaterial( int specular, int roughness, int normal, int meta
 
 	gl2wrap.studio_material = specular || roughness || normal || metalness;
 	gl2wrap.has_roughness = roughness != 0;
+	gl2wrap.has_specular = specular != 0;
 	gl2wrap.has_normal = normal != 0;
 	gl2wrap.has_metalness = metalness != 0;
 	if( tangent ) VectorCopy( tangent, gl2wrap.tangent );
