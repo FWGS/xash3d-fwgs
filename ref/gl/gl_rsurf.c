@@ -1650,14 +1650,22 @@ static void R_RenderBrushPoly( msurface_t *fa, int cull_type )
 	if( material && ( material->specular || material->roughness || material->normal || material->metalness ))
 	{
 		vec3_t tangent, bitangent;
-		VectorMA( fa->texinfo->vecs[0], -DotProduct( fa->texinfo->vecs[0], fa->plane->normal ), fa->plane->normal, tangent );
-		if( VectorNormalize( tangent ) == 0.0f )
-			VectorSet( tangent, 1.0f, 0.0f, 0.0f );
-		VectorMA( fa->texinfo->vecs[1], -DotProduct( fa->texinfo->vecs[1], fa->plane->normal ), fa->plane->normal, bitangent );
-		VectorMA( bitangent, -DotProduct( bitangent, tangent ), tangent, bitangent );
-		if( VectorNormalize( bitangent ) == 0.0f )
-			CrossProduct( fa->plane->normal, tangent, bitangent );
-		GL2_ShimSetWorldMaterial( material->specular, material->roughness, material->normal, material->metalness, tangent, bitangent );
+		const vec3_t *tangent_ptr = NULL;
+		const vec3_t *bitangent_ptr = NULL;
+		// Only build a tangent frame when a normal map is actually present.
+		if( material->normal )
+		{
+			VectorMA( fa->texinfo->vecs[0], -DotProduct( fa->texinfo->vecs[0], fa->plane->normal ), fa->plane->normal, tangent );
+			if( VectorNormalize( tangent ) == 0.0f )
+				VectorSet( tangent, 1.0f, 0.0f, 0.0f );
+			VectorMA( fa->texinfo->vecs[1], -DotProduct( fa->texinfo->vecs[1], fa->plane->normal ), fa->plane->normal, bitangent );
+			VectorMA( bitangent, -DotProduct( bitangent, tangent ), tangent, bitangent );
+			if( VectorNormalize( bitangent ) == 0.0f )
+				CrossProduct( fa->plane->normal, tangent, bitangent );
+			tangent_ptr = &tangent;
+			bitangent_ptr = &bitangent;
+		}
+		GL2_ShimSetWorldMaterial( material->specular, material->roughness, material->normal, material->metalness, tangent_ptr ? *tangent_ptr : NULL, bitangent_ptr ? *bitangent_ptr : NULL );
 	}
 	else
 		GL2_ShimSetWorldMaterial( 0, 0, 0, 0, NULL, NULL );
