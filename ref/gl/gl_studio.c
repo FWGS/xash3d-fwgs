@@ -112,6 +112,7 @@ typedef struct
 
 	// drawelements renderer
 	vec3_t			arrayverts[MAXSTUDIOVERTS];
+	vec3_t			arraynorms[MAXSTUDIOVERTS];
 	vec2_t			arraycoord[MAXSTUDIOVERTS];
 	unsigned short	arrayelems[MAXSTUDIOVERTS*6];
 	GLubyte			arraycolor[MAXSTUDIOVERTS][4];
@@ -1783,6 +1784,7 @@ static void R_StudioBuildArrayNormalMesh( short *ptricmds, vec3_t *pstudionorms,
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
 
 			R_StudioSetColorArray( ptricmds, pstudionorms, cl );
+			VectorCopy( g_studio.norms[ptricmds[1]], g_studio.arraynorms[g_studio.numverts] );
 
 			g_studio.arraycoord[g_studio.numverts][0] = ptricmds[2] * s;
 			g_studio.arraycoord[g_studio.numverts][1] = ptricmds[3] * t;
@@ -1822,6 +1824,7 @@ static void R_StudioBuildArrayFloatMesh( short *ptricmds, vec3_t *pstudionorms )
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
 
 			R_StudioSetColorArray( ptricmds, pstudionorms, cl );
+			VectorCopy( g_studio.norms[ptricmds[1]], g_studio.arraynorms[g_studio.numverts] );
 
 			g_studio.arraycoord[g_studio.numverts][0] = HalfToFloat( ptricmds[2] );
 			g_studio.arraycoord[g_studio.numverts][1] = HalfToFloat( ptricmds[3] );
@@ -1885,6 +1888,11 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 				VectorCopy( g_studio.verts[ptricmds[0]], g_studio.arrayverts[g_studio.numverts] );
 			}
 
+			if( glowShell )
+				VectorCopy( g_studio.norms[ptricmds[0]], g_studio.arraynorms[g_studio.numverts] );
+			else
+				VectorCopy( g_studio.norms[idx], g_studio.arraynorms[g_studio.numverts] );
+
 			g_studio.arraycoord[g_studio.numverts][0] = g_studio.chrome[idx][0] * s;
 			g_studio.arraycoord[g_studio.numverts][1] = g_studio.chrome[idx][1] * t;
 
@@ -1904,6 +1912,9 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	pglEnableClientState( GL_TEXTURE_COORD_ARRAY );
 	pglTexCoordPointer( 2, GL_FLOAT, 0, g_studio.arraycoord );
 
+	pglEnableClientState( GL_NORMAL_ARRAY );
+	pglNormalPointer( GL_FLOAT, 0, g_studio.arraynorms );
+
 	if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ) )
 	{
 		pglEnableClientState( GL_COLOR_ARRAY );
@@ -1913,6 +1924,7 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	GL_DrawRangeElements( GL_TRIANGLES, startverts, g_studio.numverts - 1, g_studio.numelems - startelems, GL_UNSIGNED_SHORT, &g_studio.arrayelems[startelems] );
 	pglDisableClientState( GL_VERTEX_ARRAY );
 	pglDisableClientState( GL_TEXTURE_COORD_ARRAY );
+	pglDisableClientState( GL_NORMAL_ARRAY );
 	if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ) )
 		pglDisableClientState( GL_COLOR_ARRAY );
 }
@@ -2009,6 +2021,9 @@ static void R_StudioDrawPoints( void )
 	{
 		for( int i = 0; i < numverts; i++ )
 			Matrix3x4_VectorTransform( g_studio.bonestransform[pvertbone[i]], pstudioverts[i], g_studio.verts[i] );
+
+		for( int i = 0; i < numnorms; i++ )
+			Matrix3x4_VectorRotate( g_studio.bonestransform[pnormbone[i]], pstudionorms[i], g_studio.norms[i] );
 
 		for( int i = 0; i < numverts; i++ )
 			R_LightStrength( pvertbone[i], pstudioverts[i], g_studio.lightpos[i] );
