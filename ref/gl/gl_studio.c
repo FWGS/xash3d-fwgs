@@ -2179,7 +2179,7 @@ static void R_StudioDrawPoints( void )
 
 		R_StudioSubmitMesh( ptricmds, pstudionorms, s, t, shellscale, 0 );
 #if !XASH_GL_STATIC
-		GL2_ShimSetStudioMaterial( 0, 0 );
+		GL2_ShimSetStudioMaterial( 0, 0, 0 );
 #endif
 
 		if( FBitSet( g_nFaceFlags, STUDIO_NF_MASKED ))
