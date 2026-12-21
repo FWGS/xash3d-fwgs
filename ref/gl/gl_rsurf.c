@@ -1629,8 +1629,8 @@ static void R_RenderBrushPoly( msurface_t *fa, int cull_type )
 	// Fake RTX material maps are applied to regular world and inline brush
 	// polygons. The shader uses the geometric face normal in this first pass.
 	surface_material_t *material = R_FindSurfaceMaterial( t );
-	if( material )
-		GL2_ShimSetStudioMaterial( material->specular, material->roughness );
+	if( material && ( material->specular || material->roughness ))
+		GL2_ShimSetStudioMaterial( material->specular ? material->specular : tr.whiteTexture, material->roughness );
 	else
 		GL2_ShimSetStudioMaterial( 0, 0 );
 #endif
