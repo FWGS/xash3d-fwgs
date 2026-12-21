@@ -116,6 +116,7 @@ static struct
 	GLboolean has_specular;
 	GLboolean has_normal;
 	GLboolean has_metalness;
+	GLboolean material_changed;
 	GLfloat tangent[3];
 	GLfloat bitangent[3];
 	GLfloat alpharef;
@@ -461,6 +462,7 @@ static gl2wrap_prog_t *GL2_SetProg( const GLuint flags )
 		{
 			pglUseProgramObjectARB( prog->glprog );
 			gl2wrap.uchanged = GL_TRUE;
+			gl2wrap.material_changed = GL_TRUE;
 		}
 		if( gl2wrap.uchanged )
 		{
@@ -474,18 +476,22 @@ static gl2wrap_prog_t *GL2_SetProg( const GLuint flags )
 		}
 		if( prog->ustudio_material >= 0 )
 			pglUniform1fARB( prog->ustudio_material, gl2wrap.studio_material ? 1.0f : 0.0f );
-		if( prog->uhas_roughness >= 0 )
-			pglUniform1fARB( prog->uhas_roughness, gl2wrap.has_roughness ? 1.0f : 0.0f );
-		if( prog->uhas_specular >= 0 )
-			pglUniform1fARB( prog->uhas_specular, gl2wrap.has_specular ? 1.0f : 0.0f );
-		if( prog->uhas_normal >= 0 )
-			pglUniform1fARB( prog->uhas_normal, gl2wrap.has_normal ? 1.0f : 0.0f );
-		if( prog->uhas_metalness >= 0 )
-			pglUniform1fARB( prog->uhas_metalness, gl2wrap.has_metalness ? 1.0f : 0.0f );
-		if( prog->utangent >= 0 )
-			pglUniform3fvARB( prog->utangent, 1, gl2wrap.tangent );
-		if( prog->ubitangent >= 0 )
-			pglUniform3fvARB( prog->ubitangent, 1, gl2wrap.bitangent );
+		if( gl2wrap.material_changed )
+		{
+			if( prog->uhas_roughness >= 0 )
+				pglUniform1fARB( prog->uhas_roughness, gl2wrap.has_roughness ? 1.0f : 0.0f );
+			if( prog->uhas_specular >= 0 )
+				pglUniform1fARB( prog->uhas_specular, gl2wrap.has_specular ? 1.0f : 0.0f );
+			if( prog->uhas_normal >= 0 )
+				pglUniform1fARB( prog->uhas_normal, gl2wrap.has_normal ? 1.0f : 0.0f );
+			if( prog->uhas_metalness >= 0 )
+				pglUniform1fARB( prog->uhas_metalness, gl2wrap.has_metalness ? 1.0f : 0.0f );
+			if( prog->utangent >= 0 )
+				pglUniform3fvARB( prog->utangent, 1, gl2wrap.tangent );
+			if( prog->ubitangent >= 0 )
+				pglUniform3fvARB( prog->ubitangent, 1, gl2wrap.bitangent );
+			gl2wrap.material_changed = GL_FALSE;
+		}
 		GL2_UpdateMVP( prog );
 	}
 	else
@@ -1853,6 +1859,12 @@ void GL2_ShimSetStudioMaterial( int specular, int roughness )
 	if( !gl2wrap_init )
 		return;
 
+	if( gl2wrap.studio_material != ( specular != 0 ) ||
+		gl2wrap.has_roughness != ( roughness != 0 ) ||
+		gl2wrap.has_specular != ( specular != 0 ) ||
+		gl2wrap.has_normal || gl2wrap.has_metalness )
+		gl2wrap.material_changed = GL_TRUE;
+
 	gl2wrap.studio_material = specular != 0;
 	gl2wrap.has_roughness = roughness != 0;
 	gl2wrap.has_specular = specular != 0;
@@ -1860,18 +1872,24 @@ void GL2_ShimSetStudioMaterial( int specular, int roughness )
 	gl2wrap.has_metalness = GL_FALSE;
 	gl2wrap.uchanged = GL_TRUE;
 
-	if( gl2wrap.studio_material )
-	{
-		GL_Bind( 2, specular );
-		GL_Bind( 3, roughness ? roughness : tr.whiteTexture );
-		GL_SelectTexture( 0 );
-	}
+	if( specular ) GL_Bind( 2, specular );
+	if( roughness ) GL_Bind( 3, roughness );
+	GL_SelectTexture( 0 );
 }
 
 void GL2_ShimSetWorldMaterial( int specular, int roughness, int normal, int metalness, const float *tangent, const float *bitangent )
 {
 	if( !gl2wrap_init )
 		return;
+
+	if( gl2wrap.studio_material != ( specular || roughness || normal || metalness ) ||
+		gl2wrap.has_roughness != ( roughness != 0 ) ||
+		gl2wrap.has_specular != ( specular != 0 ) ||
+		gl2wrap.has_normal != ( normal != 0 ) ||
+		gl2wrap.has_metalness != ( metalness != 0 ) ||
+		( tangent && ( gl2wrap.tangent[0] != tangent[0] || gl2wrap.tangent[1] != tangent[1] || gl2wrap.tangent[2] != tangent[2] )) ||
+		( bitangent && ( gl2wrap.bitangent[0] != bitangent[0] || gl2wrap.bitangent[1] != bitangent[1] || gl2wrap.bitangent[2] != bitangent[2] )))
+		gl2wrap.material_changed = GL_TRUE;
 
 	gl2wrap.studio_material = specular || roughness || normal || metalness;
 	gl2wrap.has_roughness = roughness != 0;
@@ -1882,14 +1900,13 @@ void GL2_ShimSetWorldMaterial( int specular, int roughness, int normal, int meta
 	if( bitangent ) VectorCopy( bitangent, gl2wrap.bitangent );
 	gl2wrap.uchanged = GL_TRUE;
 
-	if( gl2wrap.studio_material )
-	{
-		GL_Bind( 2, specular ? specular : tr.whiteTexture );
-		GL_Bind( 3, roughness ? roughness : tr.whiteTexture );
-		GL_Bind( 4, normal ? normal : tr.whiteTexture );
-		GL_Bind( 5, metalness ? metalness : tr.whiteTexture );
-		GL_SelectTexture( 0 );
-	}
+	// Missing maps are guarded by their has-map uniforms, so leave their
+	// texture units untouched instead of binding the white texture per face.
+	if( specular ) GL_Bind( 2, specular );
+	if( roughness ) GL_Bind( 3, roughness );
+	if( normal ) GL_Bind( 4, normal );
+	if( metalness ) GL_Bind( 5, metalness );
+	GL_SelectTexture( 0 );
 }
 
 static void APIENTRY GL2_Hint(GLenum target, GLenum mode)
