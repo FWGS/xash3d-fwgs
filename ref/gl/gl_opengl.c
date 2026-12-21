@@ -1115,6 +1115,13 @@ void GL_InitExtensions( void )
 	glConfig.version_string = (const char *)pglGetString( GL_VERSION );
 	glConfig.extensions_string = (const char *)pglGetString( GL_EXTENSIONS );
 
+#if XASH_GLES3COMPAT && defined( __ANDROID__ )
+	// Do not silently run the native GLES3 renderer on an older context.
+	if( !glConfig.version_string || !Q_stristr( glConfig.version_string, "OpenGL ES 3.2" ))
+		gEngfuncs.Host_Error( "ref_gles3compat requires OpenGL ES 3.2; driver reports: %s\n",
+			glConfig.version_string ? glConfig.version_string : "(unknown)" );
+#endif
+
 	pglGetIntegerv( GL_MAJOR_VERSION, &major );
 	pglGetIntegerv( GL_MINOR_VERSION, &minor );
 	if( !major && glConfig.version_string )
@@ -1470,10 +1477,16 @@ void GL_SetupAttributes( int safegl )
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, 1 );
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MINOR_VERSION, 1 );
 #elif XASH_GLES3COMPAT
-	// Native GLES renderer: request an actual OpenGL ES 3.2 context.
+#if defined( __ANDROID__ )
+	// Native Android GLES renderer: request an actual OpenGL ES 3.2 context.
 	// GL4ES keeps its separate GLES 2.0 context path below.
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, 3 );
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MINOR_VERSION, 2 );
+#else
+	// Preserve the existing context request on non-Android GLES platforms.
+	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, 2 );
+	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MINOR_VERSION, 0 );
+#endif
 #else // GLES 2.x
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, 2 );
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MINOR_VERSION, 0 );
