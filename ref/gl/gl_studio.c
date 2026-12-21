@@ -52,6 +52,7 @@ typedef struct studio_material_s
 	int texture_index;
 	int specular;
 	int roughness;
+	int glossiness;
 	int normal;
 	int metalness;
 	struct studio_material_s *next;
@@ -1588,7 +1589,7 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index, const vec3_t
 		return;
 
 #if !XASH_GL_STATIC
-	GL2_ShimSetStudioMaterial( 0, 0, 0, 0, NULL, NULL );
+	GL2_ShimSetStudioMaterial( 0, 0, 0, 0, 0, NULL, NULL );
 #endif
 
 	if( FBitSet( g_nForceFaceFlags, STUDIO_NF_CHROME ))
@@ -1623,7 +1624,7 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index, const vec3_t
 	{
 		studio_material_t *material = R_StudioFindMaterial( ptexturehdr, index );
 		if( material )
-			GL2_ShimSetStudioMaterial( material->specular, material->roughness, tangent && bitangent ? material->normal : 0, material->metalness, tangent, bitangent );
+			GL2_ShimSetStudioMaterial( material->specular, material->roughness, tangent && bitangent ? material->normal : 0, material->metalness, material->glossiness, tangent, bitangent );
 	}
 #endif
 }
@@ -3641,6 +3642,13 @@ static void R_StudioLoadTexture( model_t *mod, studiohdr_t *phdr, mstudiotexture
 				R_TextureReplacementReport( mdlname, material->roughness, texname );
 		}
 
+		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_glossiness.tga", mdlname, name ))
+		{
+			material->glossiness = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
+			if( material->glossiness )
+				R_TextureReplacementReport( mdlname, material->glossiness, texname );
+		}
+
 		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_normal.tga", mdlname, name ))
 		{
 			material->normal = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
@@ -3655,7 +3663,7 @@ static void R_StudioLoadTexture( model_t *mod, studiohdr_t *phdr, mstudiotexture
 				R_TextureReplacementReport( mdlname, material->metalness, texname );
 		}
 
-		if( material->specular || material->roughness || material->normal || material->metalness )
+		if( material->specular || material->roughness || material->glossiness || material->normal || material->metalness )
 		{
 			material->next = s_studio_materials;
 			s_studio_materials = material;
@@ -3716,6 +3724,7 @@ void Mod_StudioUnloadTextures( void *data )
 			*link = material->next;
 			if( material->specular ) GL_FreeTexture( material->specular );
 			if( material->roughness ) GL_FreeTexture( material->roughness );
+			if( material->glossiness ) GL_FreeTexture( material->glossiness );
 			if( material->normal ) GL_FreeTexture( material->normal );
 			if( material->metalness ) GL_FreeTexture( material->metalness );
 			Mem_Free( material );
