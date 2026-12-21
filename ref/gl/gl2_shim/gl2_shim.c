@@ -70,8 +70,13 @@ typedef struct
 	GLint ualpha;
 	GLint utex0;
 	GLint utex1;
+	GLint uspecular;
+	GLint uroughness;
+	GLint ustudio_material;
+	GLint uhas_roughness;
 	GLint ufog;
 	GLint uMVP;
+	GLint uMV;
 	GLuint *vao_begin;
 } gl2wrap_prog_t;
 
@@ -97,7 +102,10 @@ static struct
 	GLint end;
 	GLenum prim;
 	GLfloat color[4];
+	GLfloat normal[3];
 	GLfloat fog[4]; // color + density
+	GLboolean studio_material;
+	GLboolean has_roughness;
 	GLfloat alpharef;
 	gl2wrap_prog_t progs[MAX_PROGS];
 	gl2wrap_prog_t *cur_prog;
@@ -368,8 +376,13 @@ static gl2wrap_prog_t *GL2_GetProg( const GLuint flags )
 	prog->ualpha = pglGetUniformLocationARB( glprog, "uAlphaTest" );
 	prog->utex0  = pglGetUniformLocationARB( glprog, "uTex0" );
 	prog->utex1  = pglGetUniformLocationARB( glprog, "uTex1" );
+	prog->uspecular = pglGetUniformLocationARB( glprog, "uSpecularMap" );
+	prog->uroughness = pglGetUniformLocationARB( glprog, "uRoughnessMap" );
+	prog->ustudio_material = pglGetUniformLocationARB( glprog, "uStudioMaterial" );
+	prog->uhas_roughness = pglGetUniformLocationARB( glprog, "uHasRoughness" );
 	prog->ufog   = pglGetUniformLocationARB( glprog, "uFog" );
 	prog->uMVP   = pglGetUniformLocationARB( glprog, "uMVP" );
+	prog->uMV    = pglGetUniformLocationARB( glprog, "uMV" );
 
 	if( gl2wrap_config.vao_mandatory )
 	{
@@ -401,6 +414,10 @@ static gl2wrap_prog_t *GL2_GetProg( const GLuint flags )
 		pglUniform1iARB( prog->utex0, 0 );
 	if( FBitSet( prog->flags, BIT( GL2_ATTR_TEXCOORD1 )) && prog->utex1 >= 0 )
 		pglUniform1iARB( prog->utex1, 1 );
+	if( prog->uspecular >= 0 )
+		pglUniform1iARB( prog->uspecular, 2 );
+	if( prog->uroughness >= 0 )
+		pglUniform1iARB( prog->uroughness, 3 );
 	if( gl2wrap.cur_prog )
 		pglUseProgramObjectARB( gl2wrap.cur_prog->glprog );
 	prog->glprog = glprog;
@@ -431,6 +448,11 @@ static gl2wrap_prog_t *GL2_SetProg( const GLuint flags )
 			if( prog->ufog >= 0 )
 				pglUniform4fvARB( prog->ufog, 1, gl2wrap.fog );
 			gl2wrap.uchanged = GL_FALSE;
+		}
+		if( prog->ustudio_material >= 0 )
+			pglUniform1fARB( prog->ustudio_material, gl2wrap.studio_material ? 1.0f : 0.0f );
+		if( prog->uhas_roughness >= 0 )
+			pglUniform1fARB( prog->uhas_roughness, gl2wrap.has_roughness ? 1.0f : 0.0f );
 		}
 		GL2_UpdateMVP( prog );
 	}
@@ -1100,11 +1122,17 @@ static void APIENTRY GL2_Vertex3f( GLfloat x, GLfloat y, GLfloat z )
 	if( FBitSet( gl2wrap.cur_flags, BIT( GL2_ATTR_COLOR )))
 	{
 		GLfloat *p = gl2wrap.attrbuf[GL2_ATTR_COLOR] + gl2wrap.end * 4;
-		SetBits( gl2wrap.cur_flags, BIT( GL2_ATTR_COLOR ));
 		*p++ = gl2wrap.color[0];
 		*p++ = gl2wrap.color[1];
 		*p++ = gl2wrap.color[2];
 		*p++ = gl2wrap.color[3];
+	}
+	if( FBitSet( gl2wrap.cur_flags, BIT( GL2_ATTR_NORMAL )))
+	{
+		GLfloat *p = gl2wrap.attrbuf[GL2_ATTR_NORMAL] + gl2wrap.end * 3;
+		*p++ = gl2wrap.normal[0];
+		*p++ = gl2wrap.normal[1];
+		*p++ = gl2wrap.normal[2];
 	}
 	++gl2wrap.end;
 
@@ -1357,6 +1385,8 @@ static void GL2_UpdateMVP( gl2wrap_prog_t *prog )
 		ClearBits( gl2wrap_matrix.update, BIT64( prog->flags ));
 		GL2_Mul4x4( gl2wrap_matrix.mv, gl2wrap_matrix.pr, gl2wrap_matrix.mvp );
 		pglUniformMatrix4fvARB( prog->uMVP, 1, false, (void *)gl2wrap_matrix.mvp );
+		if( prog->uMV >= 0 )
+			pglUniformMatrix4fvARB( prog->uMV, 1, false, (void *)gl2wrap_matrix.mv );
 	}
 }
 
@@ -1780,6 +1810,26 @@ static void APIENTRY GL2_ClientActiveTextureARB( GLenum tex )
 
 static void APIENTRY GL2_Normal3fv(const GLfloat *v)
 {
+	VectorCopy( v, gl2wrap.normal );
+	if( gl2wrap.prim )
+		SetBits( gl2wrap.cur_flags, BIT( GL2_ATTR_NORMAL ));
+}
+
+void GL2_ShimSetStudioMaterial( int specular, int roughness )
+{
+	if( !gl2wrap_init )
+		return;
+
+	gl2wrap.studio_material = specular != 0;
+	gl2wrap.has_roughness = roughness != 0;
+	gl2wrap.uchanged = GL_TRUE;
+
+	if( gl2wrap.studio_material )
+	{
+		GL_Bind( 2, specular );
+		GL_Bind( 3, roughness ? roughness : tr.whiteTexture );
+		GL_SelectTexture( 0 );
+	}
 }
 
 static void APIENTRY GL2_Hint(GLenum target, GLenum mode)
