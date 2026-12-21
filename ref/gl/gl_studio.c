@@ -1505,35 +1505,76 @@ R_StudioSetupSkin
 static qboolean R_StudioBuildTangent( short *ptricmds, float s, float t, vec3_t tangent, vec3_t bitangent )
 {
 	short *p = ptricmds;
-	int count = *p++;
-	if( !count )
-		return false;
-	if( count < 0 ) count = -count;
-	if( count < 3 )
-		return false;
+	vec3_t tangent_sum, bitangent_sum;
+	int valid_triangles = 0;
 
-	short *v0 = p;
-	short *v1 = p + 4;
-	short *v2 = p + 8;
-	vec3_t e1, e2;
-	float du1, dv1, du2, dv2, det, invdet;
+	VectorClear( tangent_sum );
+	VectorClear( bitangent_sum );
 
-	VectorSubtract( g_studio.verts[v1[0]], g_studio.verts[v0[0]], e1 );
-	VectorSubtract( g_studio.verts[v2[0]], g_studio.verts[v0[0]], e2 );
-	du1 = ( v1[2] - v0[2] ) * s;
-	dv1 = ( v1[3] - v0[3] ) * t;
-	du2 = ( v2[2] - v0[2] ) * s;
-	dv2 = ( v2[3] - v0[3] ) * t;
-	det = du1 * dv2 - du2 * dv1;
-	if( fabs( det ) < 0.000001f )
-		return false;
-
-	invdet = 1.0f / det;
-	for( int i = 0; i < 3; i++ )
+	// Studio meshes are stored as a sequence of triangle strips and fans.
+	// Accumulate the tangent frame from every valid triangle instead of
+	// relying on the first triangle, which may have degenerate UVs.
+	while( *p )
 	{
-		tangent[i] = ( e1[i] * dv2 - e2[i] * dv1 ) * invdet;
-		bitangent[i] = ( e2[i] * du1 - e1[i] * du2 ) * invdet;
+		int count = *p++;
+		qboolean triangle_fan = count < 0;
+		if( triangle_fan ) count = -count;
+		if( count < 3 )
+		{
+			p += count * 4;
+			continue;
+		}
+
+		short *anchor = p;
+		for( int j = 2; j < count; j++ )
+		{
+			short *v0, *v1, *v2;
+			if( triangle_fan )
+			{
+				v0 = anchor;
+				v1 = anchor + ( j - 1 ) * 4;
+				v2 = anchor + j * 4;
+			}
+			else if( j & 1 )
+			{
+				v0 = anchor + ( j - 1 ) * 4;
+				v1 = anchor + ( j - 2 ) * 4;
+				v2 = anchor + j * 4;
+			}
+			else
+			{
+				v0 = anchor + ( j - 2 ) * 4;
+				v1 = anchor + ( j - 1 ) * 4;
+				v2 = anchor + j * 4;
+			}
+
+			vec3_t e1, e2;
+			float du1 = ( v1[2] - v0[2] ) * s;
+			float dv1 = ( v1[3] - v0[3] ) * t;
+			float du2 = ( v2[2] - v0[2] ) * s;
+			float dv2 = ( v2[3] - v0[3] ) * t;
+			float det = du1 * dv2 - du2 * dv1;
+			if( fabs( det ) < 0.000001f )
+				continue;
+
+			VectorSubtract( g_studio.verts[v1[0]], g_studio.verts[v0[0]], e1 );
+			VectorSubtract( g_studio.verts[v2[0]], g_studio.verts[v0[0]], e2 );
+			float invdet = 1.0f / det;
+			for( int k = 0; k < 3; k++ )
+			{
+				tangent_sum[k] += ( e1[k] * dv2 - e2[k] * dv1 ) * invdet;
+				bitangent_sum[k] += ( e2[k] * du1 - e1[k] * du2 ) * invdet;
+			}
+			valid_triangles++;
+		}
+		p += count * 4;
 	}
+
+	if( !valid_triangles || VectorIsNull( tangent_sum ) || VectorIsNull( bitangent_sum ))
+		return false;
+
+	VectorCopy( tangent_sum, tangent );
+	VectorCopy( bitangent_sum, bitangent );
 	VectorNormalize( tangent );
 	VectorNormalize( bitangent );
 	return true;
@@ -1582,7 +1623,7 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index, const vec3_t
 	{
 		studio_material_t *material = R_StudioFindMaterial( ptexturehdr, index );
 		if( material )
-			GL2_ShimSetStudioMaterial( material->specular, material->roughness, material->normal, material->metalness, tangent, bitangent );
+			GL2_ShimSetStudioMaterial( material->specular, material->roughness, tangent && bitangent ? material->normal : 0, material->metalness, tangent, bitangent );
 	}
 #endif
 }
