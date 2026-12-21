@@ -1678,7 +1678,10 @@ static void R_DrawTextureChains( void )
 		skychain = NULL;
 	}
 
-	R_DrawVBO( !r_fullbright->value && !!WORLDMODEL->lightdata, true );
+	// Per-surface Fake RTX maps need individual material bindings; render the
+	// world through the immediate path while this optional effect is enabled.
+	if( !r_fake_rtx.value )
+		R_DrawVBO( !r_fullbright->value && !!WORLDMODEL->lightdata, true );
 
 	for( int i = 0; i < WORLDMODEL->numtextures; i++ )
 	{
@@ -1961,7 +1964,7 @@ void R_DrawBrushModel( cl_entity_t *e )
 {
 	vec3_t mins, maxs;
 	qboolean rotated;
-	qboolean allow_vbo = R_HasEnabledVBO();
+	qboolean allow_vbo = R_HasEnabledVBO() && !r_fake_rtx.value;
 
 	if( !FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))
 		return;
@@ -2046,7 +2049,8 @@ void R_DrawBrushModel( cl_entity_t *e )
 			R_RenderBrushPoly( gpGlobals->draw_surfaces[i].surf, gpGlobals->draw_surfaces[i].cull );
 	}
 
-	R_DrawVBO( drawlightmap, true );
+	if( allow_vbo )
+		R_DrawVBO( drawlightmap, true );
 
 	if( e->curstate.rendermode == kRenderTransColor )
 		pglEnable( GL_TEXTURE_2D );
@@ -3651,7 +3655,7 @@ loc0:
 			surf->texturechain = skychain;
 			skychain = surf;
 		}
-		else if( !R_AddSurfToVBO( surf, true ) )
+		else if( r_fake_rtx.value || !R_AddSurfToVBO( surf, true ) )
 		{
 			surf->texturechain = surf->texinfo->texture->texturechain;
 			surf->texinfo->texture->texturechain = surf;
