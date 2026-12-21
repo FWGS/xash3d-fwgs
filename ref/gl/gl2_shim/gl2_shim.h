@@ -23,3 +23,4 @@ void GL2_ShimInstall( void );
 void GL2_ShimShutdown( void );
 void GL2_ShimEndFrame( void );
 void GL2_ShimSetStudioMaterial( int specular, int roughness );
+void GL2_ShimSetWorldMaterial( int specular, int roughness, int normal, int metalness, const vec3_t tangent, const vec3_t bitangent );
