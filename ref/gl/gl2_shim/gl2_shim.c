@@ -1850,6 +1850,8 @@ void GL2_ShimSetStudioMaterial( int specular, int roughness )
 
 	gl2wrap.studio_material = specular != 0;
 	gl2wrap.has_roughness = roughness != 0;
+	gl2wrap.has_normal = GL_FALSE;
+	gl2wrap.has_metalness = GL_FALSE;
 	gl2wrap.uchanged = GL_TRUE;
 
 	if( gl2wrap.studio_material )
