@@ -1469,7 +1469,12 @@ void GL_SetupAttributes( int safegl )
 #if XASH_NANOGL
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, 1 );
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MINOR_VERSION, 1 );
-#else // !XASH_NANOGL
+#elif XASH_GLES3COMPAT
+	// Native GLES renderer: request an actual OpenGL ES 3.2 context.
+	// GL4ES keeps its separate GLES 2.0 context path below.
+	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, 3 );
+	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MINOR_VERSION, 2 );
+#else // GLES 2.x
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, 2 );
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MINOR_VERSION, 0 );
 #endif
