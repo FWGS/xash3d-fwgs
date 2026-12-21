@@ -74,6 +74,12 @@ typedef struct
 	GLint uroughness;
 	GLint ustudio_material;
 	GLint uhas_roughness;
+	GLint unormal;
+	GLint umetalness;
+	GLint uhas_normal;
+	GLint uhas_metalness;
+	GLint utangent;
+	GLint ubitangent;
 	GLint ufog;
 	GLint uMVP;
 	GLint uMV;
@@ -106,6 +112,10 @@ static struct
 	GLfloat fog[4]; // color + density
 	GLboolean studio_material;
 	GLboolean has_roughness;
+	GLboolean has_normal;
+	GLboolean has_metalness;
+	GLfloat tangent[3];
+	GLfloat bitangent[3];
 	GLfloat alpharef;
 	gl2wrap_prog_t progs[MAX_PROGS];
 	gl2wrap_prog_t *cur_prog;
@@ -380,6 +390,12 @@ static gl2wrap_prog_t *GL2_GetProg( const GLuint flags )
 	prog->uroughness = pglGetUniformLocationARB( glprog, "uRoughnessMap" );
 	prog->ustudio_material = pglGetUniformLocationARB( glprog, "uStudioMaterial" );
 	prog->uhas_roughness = pglGetUniformLocationARB( glprog, "uHasRoughness" );
+	prog->unormal = pglGetUniformLocationARB( glprog, "uNormalMap" );
+	prog->umetalness = pglGetUniformLocationARB( glprog, "uMetalnessMap" );
+	prog->uhas_normal = pglGetUniformLocationARB( glprog, "uHasNormal" );
+	prog->uhas_metalness = pglGetUniformLocationARB( glprog, "uHasMetalness" );
+	prog->utangent = pglGetUniformLocationARB( glprog, "uTangent" );
+	prog->ubitangent = pglGetUniformLocationARB( glprog, "uBitangent" );
 	prog->ufog   = pglGetUniformLocationARB( glprog, "uFog" );
 	prog->uMVP   = pglGetUniformLocationARB( glprog, "uMVP" );
 	prog->uMV    = pglGetUniformLocationARB( glprog, "uMV" );
@@ -418,6 +434,10 @@ static gl2wrap_prog_t *GL2_GetProg( const GLuint flags )
 		pglUniform1iARB( prog->uspecular, 2 );
 	if( prog->uroughness >= 0 )
 		pglUniform1iARB( prog->uroughness, 3 );
+	if( prog->unormal >= 0 )
+		pglUniform1iARB( prog->unormal, 4 );
+	if( prog->umetalness >= 0 )
+		pglUniform1iARB( prog->umetalness, 5 );
 	if( gl2wrap.cur_prog )
 		pglUseProgramObjectARB( gl2wrap.cur_prog->glprog );
 	prog->glprog = glprog;
@@ -453,6 +473,14 @@ static gl2wrap_prog_t *GL2_SetProg( const GLuint flags )
 			pglUniform1fARB( prog->ustudio_material, gl2wrap.studio_material ? 1.0f : 0.0f );
 		if( prog->uhas_roughness >= 0 )
 			pglUniform1fARB( prog->uhas_roughness, gl2wrap.has_roughness ? 1.0f : 0.0f );
+		if( prog->uhas_normal >= 0 )
+			pglUniform1fARB( prog->uhas_normal, gl2wrap.has_normal ? 1.0f : 0.0f );
+		if( prog->uhas_metalness >= 0 )
+			pglUniform1fARB( prog->uhas_metalness, gl2wrap.has_metalness ? 1.0f : 0.0f );
+		if( prog->utangent >= 0 )
+			pglUniform3fvARB( prog->utangent, 1, gl2wrap.tangent );
+		if( prog->ubitangent >= 0 )
+			pglUniform3fvARB( prog->ubitangent, 1, gl2wrap.bitangent );
 		GL2_UpdateMVP( prog );
 	}
 	else
@@ -1828,6 +1856,29 @@ void GL2_ShimSetStudioMaterial( int specular, int roughness )
 	{
 		GL_Bind( 2, specular );
 		GL_Bind( 3, roughness ? roughness : tr.whiteTexture );
+		GL_SelectTexture( 0 );
+	}
+}
+
+void GL2_ShimSetWorldMaterial( int specular, int roughness, int normal, int metalness, const vec3_t tangent, const vec3_t bitangent )
+{
+	if( !gl2wrap_init )
+		return;
+
+	gl2wrap.studio_material = specular || roughness || normal || metalness;
+	gl2wrap.has_roughness = roughness != 0;
+	gl2wrap.has_normal = normal != 0;
+	gl2wrap.has_metalness = metalness != 0;
+	if( tangent ) VectorCopy( tangent, gl2wrap.tangent );
+	if( bitangent ) VectorCopy( bitangent, gl2wrap.bitangent );
+	gl2wrap.uchanged = GL_TRUE;
+
+	if( gl2wrap.studio_material )
+	{
+		GL_Bind( 2, specular ? specular : tr.whiteTexture );
+		GL_Bind( 3, roughness ? roughness : tr.whiteTexture );
+		GL_Bind( 4, normal ? normal : tr.whiteTexture );
+		GL_Bind( 5, metalness ? metalness : tr.whiteTexture );
 		GL_SelectTexture( 0 );
 	}
 }
