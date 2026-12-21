@@ -2213,7 +2213,9 @@ static void R_StudioDrawPoints( void )
 			else pglBlendFunc( GL_SRC_ALPHA, GL_ONE );
 		}
 
-		vec3_t tangent, bitangent;\n\t\tqboolean hasTangent = R_StudioBuildTangent( ptricmds, s, t, tangent, bitangent );\n\t\tR_StudioSetupSkin( m_pStudioHeader, pskinref[pmesh->skinref], hasTangent ? tangent : NULL, hasTangent ? bitangent : NULL );
+		vec3_t tangent, bitangent;
+		qboolean hasTangent = R_StudioBuildTangent( ptricmds, s, t, tangent, bitangent );
+		R_StudioSetupSkin( m_pStudioHeader, pskinref[pmesh->skinref], hasTangent ? tangent : NULL, hasTangent ? bitangent : NULL );
 
 		R_StudioSubmitMesh( ptricmds, pstudionorms, s, t, shellscale, 0 );
 #if !XASH_GL_STATIC
