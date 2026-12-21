@@ -453,7 +453,6 @@ static gl2wrap_prog_t *GL2_SetProg( const GLuint flags )
 			pglUniform1fARB( prog->ustudio_material, gl2wrap.studio_material ? 1.0f : 0.0f );
 		if( prog->uhas_roughness >= 0 )
 			pglUniform1fARB( prog->uhas_roughness, gl2wrap.has_roughness ? 1.0f : 0.0f );
-		}
 		GL2_UpdateMVP( prog );
 	}
 	else
@@ -1122,6 +1121,7 @@ static void APIENTRY GL2_Vertex3f( GLfloat x, GLfloat y, GLfloat z )
 	if( FBitSet( gl2wrap.cur_flags, BIT( GL2_ATTR_COLOR )))
 	{
 		GLfloat *p = gl2wrap.attrbuf[GL2_ATTR_COLOR] + gl2wrap.end * 4;
+		SetBits( gl2wrap.cur_flags, BIT( GL2_ATTR_COLOR ));
 		*p++ = gl2wrap.color[0];
 		*p++ = gl2wrap.color[1];
 		*p++ = gl2wrap.color[2];
