@@ -1502,7 +1502,44 @@ R_StudioSetupSkin
 
 ===============
 */
-static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
+static qboolean R_StudioBuildTangent( short *ptricmds, float s, float t, vec3_t tangent, vec3_t bitangent )
+{
+	short *p = ptricmds;
+	int count = *p++;
+	if( !count )
+		return false;
+	if( count < 0 ) count = -count;
+	if( count < 3 )
+		return false;
+
+	short *v0 = p;
+	short *v1 = p + 4;
+	short *v2 = p + 8;
+	vec3_t e1, e2;
+	float du1, dv1, du2, dv2, det, invdet;
+
+	VectorSubtract( g_studio.verts[v1[0]], g_studio.verts[v0[0]], e1 );
+	VectorSubtract( g_studio.verts[v2[0]], g_studio.verts[v0[0]], e2 );
+	du1 = ( v1[2] - v0[2] ) * s;
+	dv1 = ( v1[3] - v0[3] ) * t;
+	du2 = ( v2[2] - v0[2] ) * s;
+	dv2 = ( v2[3] - v0[3] ) * t;
+	det = du1 * dv2 - du2 * dv1;
+	if( fabs( det ) < 0.000001f )
+		return false;
+
+	invdet = 1.0f / det;
+	for( int i = 0; i < 3; i++ )
+	{
+		tangent[i] = ( e1[i] * dv2 - e2[i] * dv1 ) * invdet;
+		bitangent[i] = ( e2[i] * du1 - e1[i] * du2 ) * invdet;
+	}
+	VectorNormalize( tangent );
+	VectorNormalize( bitangent );
+	return true;
+}
+
+static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index, const vec3_t tangent, const vec3_t bitangent )
 {
 	mstudiotexture_t	*ptexture = NULL;
 
@@ -1510,7 +1547,7 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
 		return;
 
 #if !XASH_GL_STATIC
-	GL2_ShimSetStudioMaterial( 0, 0, 0 );
+	GL2_ShimSetStudioMaterial( 0, 0, 0, 0, NULL, NULL );
 #endif
 
 	if( FBitSet( g_nForceFaceFlags, STUDIO_NF_CHROME ))
@@ -1545,7 +1582,7 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
 	{
 		studio_material_t *material = R_StudioFindMaterial( ptexturehdr, index );
 		if( material )
-			GL2_ShimSetStudioMaterial( material->specular, material->roughness, material->normal, material->metalness, NULL, NULL );
+			GL2_ShimSetStudioMaterial( material->specular, material->roughness, material->normal, material->metalness, tangent, bitangent );
 	}
 #endif
 }
@@ -2176,7 +2213,7 @@ static void R_StudioDrawPoints( void )
 			else pglBlendFunc( GL_SRC_ALPHA, GL_ONE );
 		}
 
-		R_StudioSetupSkin( m_pStudioHeader, pskinref[pmesh->skinref] );
+		vec3_t tangent, bitangent;\n\t\tqboolean hasTangent = R_StudioBuildTangent( ptricmds, s, t, tangent, bitangent );\n\t\tR_StudioSetupSkin( m_pStudioHeader, pskinref[pmesh->skinref], hasTangent ? tangent : NULL, hasTangent ? bitangent : NULL );
 
 		R_StudioSubmitMesh( ptricmds, pstudionorms, s, t, shellscale, 0 );
 #if !XASH_GL_STATIC
