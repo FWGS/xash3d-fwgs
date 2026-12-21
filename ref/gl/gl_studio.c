@@ -46,6 +46,28 @@ static const vec3_t hullcolor[8] =
 { 1.0f, 1.0f, 1.0f },
 };
 
+typedef struct studio_material_s
+{
+	studiohdr_t *header;
+	int texture_index;
+	int specular;
+	int roughness;
+	struct studio_material_s *next;
+} studio_material_t;
+
+static studio_material_t *s_studio_materials;
+
+static studio_material_t *R_StudioFindMaterial( studiohdr_t *header, int texture_index )
+{
+	studio_material_t *material;
+	for( material = s_studio_materials; material; material = material->next )
+	{
+		if( material->header == header && material->texture_index == texture_index )
+			return material;
+	}
+	return NULL;
+}
+
 typedef struct sortedmesh_s
 {
 	mstudiomesh_t	*mesh;
@@ -1482,10 +1504,14 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
 {
 	mstudiotexture_t	*ptexture = NULL;
 
-	if( FBitSet( g_nForceFaceFlags, STUDIO_NF_CHROME ))
+	if( ptexturehdr == NULL )
 		return;
 
-	if( ptexturehdr == NULL )
+#if !XASH_GL_STATIC
+	GL2_ShimSetStudioMaterial( 0, 0 );
+#endif
+
+	if( FBitSet( g_nForceFaceFlags, STUDIO_NF_CHROME ))
 		return;
 
 	int numtextures = ptexturehdr->numtextures;
@@ -1509,6 +1535,17 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
 	else if( index < 0 || index >= numtextures )
 		GL_Bind( XASH_TEXTURE0, tr.defaultTexture );
 	else GL_Bind( XASH_TEXTURE0, ptexture[index].index );
+
+#if !XASH_GL_STATIC
+	if( r_fake_rtx.value && Mod_AllowMaterials() && !( r_lightmap->value && !r_fullbright->value ) &&
+		ptexture == (mstudiotexture_t *)((byte *)ptexturehdr + ptexturehdr->textureindex) &&
+		index >= 0 && index < ptexturehdr->numtextures )
+	{
+		studio_material_t *material = R_StudioFindMaterial( ptexturehdr, index );
+		if( material )
+			GL2_ShimSetStudioMaterial( material->specular, material->roughness );
+	}
+#endif
 }
 
 /*
@@ -2140,6 +2177,9 @@ static void R_StudioDrawPoints( void )
 		R_StudioSetupSkin( m_pStudioHeader, pskinref[pmesh->skinref] );
 
 		R_StudioSubmitMesh( ptricmds, pstudionorms, s, t, shellscale, 0 );
+#if !XASH_GL_STATIC
+		GL2_ShimSetStudioMaterial( 0, 0 );
+#endif
 
 		if( FBitSet( g_nFaceFlags, STUDIO_NF_MASKED ))
 		{
@@ -3497,6 +3537,36 @@ static void R_StudioLoadTexture( model_t *mod, studiohdr_t *phdr, mstudiotexture
 		// duplicate texnum for easy acess
 		tx->gl_texturenum = ptexture->index;
 	}
+
+	// Load optional Fake RTX maps for this Studio Model texture.
+	if( Mod_AllowMaterials() && !FBitSet( ptexture->flags, STUDIO_NF_COLORMAP ))
+	{
+		studio_material_t *material = Mem_Calloc( mod->mempool, sizeof( *material ));
+		material->header = phdr;
+		material->texture_index = ptexture - (mstudiotexture_t *)((byte *)phdr + phdr->textureindex);
+
+		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_specular.tga", mdlname, name ))
+		{
+			material->specular = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
+			if( material->specular )
+				R_TextureReplacementReport( mdlname, material->specular, texname );
+		}
+
+		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_roughness.tga", mdlname, name ))
+		{
+			material->roughness = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
+			if( material->roughness )
+				R_TextureReplacementReport( mdlname, material->roughness, texname );
+		}
+
+		if( material->specular || material->roughness )
+		{
+			material->next = s_studio_materials;
+			s_studio_materials = material;
+		}
+		else
+			Mem_Free( material );
+	}
 }
 
 /*
@@ -3536,9 +3606,23 @@ void Mod_StudioUnloadTextures( void *data )
 	// release all textures
 	for( int i = 0; i < phdr->numtextures; i++ )
 	{
-		if( ptexture[i].index == tr.defaultTexture )
-			continue;
-		GL_FreeTexture( ptexture[i].index );
+		if( ptexture[i].index != tr.defaultTexture )
+			GL_FreeTexture( ptexture[i].index );
+	}
+
+	// Release companion material textures and remove their cache entries.
+	studio_material_t **link = &s_studio_materials;
+	while( *link )
+	{
+		studio_material_t *material = *link;
+		if( material->header == phdr )
+		{
+			*link = material->next;
+			if( material->specular ) GL_FreeTexture( material->specular );
+			if( material->roughness ) GL_FreeTexture( material->roughness );
+			Mem_Free( material );
+		}
+		else link = &material->next;
 	}
 }
 
