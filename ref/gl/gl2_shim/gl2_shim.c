@@ -1857,25 +1857,30 @@ static void APIENTRY GL2_Normal3fv(const GLfloat *v)
 		SetBits( gl2wrap.cur_flags, BIT( GL2_ATTR_NORMAL ));
 }
 
-void GL2_ShimSetStudioMaterial( int specular, int roughness )
+void GL2_ShimSetStudioMaterial( int specular, int roughness, int metalness )
 {
 	if( !gl2wrap_init )
 		return;
 
-	if( gl2wrap.studio_material != ( specular != 0 ) ||
+	if( gl2wrap.studio_material != ( specular || roughness || metalness ) ||
 		gl2wrap.has_roughness != ( roughness != 0 ) ||
 		gl2wrap.has_specular != ( specular != 0 ) ||
-		gl2wrap.has_normal || gl2wrap.has_metalness )
+		gl2wrap.has_metalness != ( metalness != 0 ) ||
+		gl2wrap.has_normal )
 		gl2wrap.material_changed = GL_TRUE;
 
-	gl2wrap.studio_material = specular != 0;
+	// A material pass must be enabled when any supported map is present.
+	// Previously this depended on specular alone, so roughness-only
+	// materials never reached the fragment shader.
+	gl2wrap.studio_material = specular || roughness || metalness;
 	gl2wrap.has_roughness = roughness != 0;
 	gl2wrap.has_specular = specular != 0;
 	gl2wrap.has_normal = GL_FALSE;
-	gl2wrap.has_metalness = GL_FALSE;
+	gl2wrap.has_metalness = metalness != 0;
 
 	if( specular ) GL_Bind( 2, specular );
 	if( roughness ) GL_Bind( 3, roughness );
+	if( metalness ) GL_Bind( 5, metalness );
 	GL_SelectTexture( 0 );
 }
 
