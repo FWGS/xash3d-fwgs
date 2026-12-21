@@ -1530,6 +1530,8 @@ typedef struct surface_material_s
 	texture_t *texture;
 	int specular;
 	int roughness;
+	int normal;
+	int metalness;
 	struct surface_material_s *next;
 } surface_material_t;
 
@@ -1544,6 +1546,8 @@ static void R_ClearSurfaceMaterials( void )
 		s_surface_materials = material->next;
 		if( material->specular ) GL_FreeTexture( material->specular );
 		if( material->roughness ) GL_FreeTexture( material->roughness );
+		if( material->normal ) GL_FreeTexture( material->normal );
+		if( material->metalness ) GL_FreeTexture( material->metalness );
 		Mem_Free( material );
 	}
 	s_surface_material_world = NULL;
@@ -1588,6 +1592,20 @@ static surface_material_t *R_FindSurfaceMaterial( texture_t *texture )
 			R_TextureReplacementReport( mapname, material->roughness, texname );
 	}
 
+	if( R_SearchForTextureReplacement( texname, sizeof( texname ), mapname, "materials/%s/%s_normal.tga", mapname, name ))
+	{
+		material->normal = GL_LoadTexture( texname, NULL, 0, 0 );
+		if( material->normal )
+			R_TextureReplacementReport( mapname, material->normal, texname );
+	}
+
+	if( R_SearchForTextureReplacement( texname, sizeof( texname ), mapname, "materials/%s/%s_metalness.tga", mapname, name ))
+	{
+		material->metalness = GL_LoadTexture( texname, NULL, 0, 0 );
+		if( material->metalness )
+			R_TextureReplacementReport( mapname, material->metalness, texname );
+	}
+
 	// Cache misses too, avoiding filesystem lookups for every surface/frame.
 	material->next = s_surface_materials;
 	s_surface_materials = material;
@@ -1626,18 +1644,28 @@ static void R_RenderBrushPoly( msurface_t *fa, int cull_type )
 	R_RenderDetailsForSurface( fa, t );
 
 #if !XASH_GL_STATIC
-	// Fake RTX material maps are applied to regular world and inline brush
-	// polygons. The shader uses the geometric face normal in this first pass.
+	// Per-surface tangent basis follows the texture S/T axes. It is shared by
+	// the world surface and inline brush-model paths.
 	surface_material_t *material = R_FindSurfaceMaterial( t );
-	if( material && ( material->specular || material->roughness ))
-		GL2_ShimSetStudioMaterial( material->specular ? material->specular : tr.whiteTexture, material->roughness );
+	if( material && ( material->specular || material->roughness || material->normal || material->metalness ))
+	{
+		vec3_t tangent, bitangent;
+		VectorMA( fa->texinfo->vecs[0], -DotProduct( fa->texinfo->vecs[0], fa->plane->normal ), fa->plane->normal, tangent );
+		if( VectorNormalize( tangent ) == 0.0f )
+			VectorSet( tangent, 1.0f, 0.0f, 0.0f );
+		VectorMA( fa->texinfo->vecs[1], -DotProduct( fa->texinfo->vecs[1], fa->plane->normal ), fa->plane->normal, bitangent );
+		VectorMA( bitangent, -DotProduct( bitangent, tangent ), tangent, bitangent );
+		if( VectorNormalize( bitangent ) == 0.0f )
+			CrossProduct( fa->plane->normal, tangent, bitangent );
+		GL2_ShimSetWorldMaterial( material->specular, material->roughness, material->normal, material->metalness, tangent, bitangent );
+	}
 	else
-		GL2_ShimSetStudioMaterial( 0, 0 );
+		GL2_ShimSetWorldMaterial( 0, 0, 0, 0, NULL, NULL );
 #endif
 
 	DrawGLPoly( fa->polys, 0.0f, 0.0f, fa->plane->normal );
 #if !XASH_GL_STATIC
-	GL2_ShimSetStudioMaterial( 0, 0 );
+	GL2_ShimSetWorldMaterial( 0, 0, 0, 0, NULL, NULL );
 #endif
 	R_RenderDecalsForSurface( fa, cull_type );
 	R_RenderLightmapForSurface( fa );
