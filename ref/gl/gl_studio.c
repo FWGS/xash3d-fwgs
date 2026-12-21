@@ -52,6 +52,7 @@ typedef struct studio_material_s
 	int texture_index;
 	int specular;
 	int roughness;
+	int metalness;
 	struct studio_material_s *next;
 } studio_material_t;
 
@@ -1508,7 +1509,7 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
 		return;
 
 #if !XASH_GL_STATIC
-	GL2_ShimSetStudioMaterial( 0, 0 );
+	GL2_ShimSetStudioMaterial( 0, 0, 0 );
 #endif
 
 	if( FBitSet( g_nForceFaceFlags, STUDIO_NF_CHROME ))
@@ -1543,7 +1544,7 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
 	{
 		studio_material_t *material = R_StudioFindMaterial( ptexturehdr, index );
 		if( material )
-			GL2_ShimSetStudioMaterial( material->specular, material->roughness );
+			GL2_ShimSetStudioMaterial( material->specular, material->roughness, material->metalness );
 	}
 #endif
 }
@@ -3559,7 +3560,14 @@ static void R_StudioLoadTexture( model_t *mod, studiohdr_t *phdr, mstudiotexture
 				R_TextureReplacementReport( mdlname, material->roughness, texname );
 		}
 
-		if( material->specular || material->roughness )
+		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_metalness.tga", mdlname, name ))
+		{
+			material->metalness = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
+			if( material->metalness )
+				R_TextureReplacementReport( mdlname, material->metalness, texname );
+		}
+
+		if( material->specular || material->roughness || material->metalness )
 		{
 			material->next = s_studio_materials;
 			s_studio_materials = material;
@@ -3620,6 +3628,7 @@ void Mod_StudioUnloadTextures( void *data )
 			*link = material->next;
 			if( material->specular ) GL_FreeTexture( material->specular );
 			if( material->roughness ) GL_FreeTexture( material->roughness );
+			if( material->metalness ) GL_FreeTexture( material->metalness );
 			Mem_Free( material );
 		}
 		else link = &material->next;
