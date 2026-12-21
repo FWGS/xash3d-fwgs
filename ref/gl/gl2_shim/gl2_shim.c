@@ -474,10 +474,10 @@ static gl2wrap_prog_t *GL2_SetProg( const GLuint flags )
 				pglUniform4fvARB( prog->ufog, 1, gl2wrap.fog );
 			gl2wrap.uchanged = GL_FALSE;
 		}
-		if( prog->ustudio_material >= 0 )
-			pglUniform1fARB( prog->ustudio_material, gl2wrap.studio_material ? 1.0f : 0.0f );
 		if( gl2wrap.material_changed )
 		{
+			if( prog->ustudio_material >= 0 )
+				pglUniform1fARB( prog->ustudio_material, gl2wrap.studio_material ? 1.0f : 0.0f );
 			if( prog->uhas_roughness >= 0 )
 				pglUniform1fARB( prog->uhas_roughness, gl2wrap.has_roughness ? 1.0f : 0.0f );
 			if( prog->uhas_specular >= 0 )
@@ -1870,7 +1870,6 @@ void GL2_ShimSetStudioMaterial( int specular, int roughness )
 	gl2wrap.has_specular = specular != 0;
 	gl2wrap.has_normal = GL_FALSE;
 	gl2wrap.has_metalness = GL_FALSE;
-	gl2wrap.uchanged = GL_TRUE;
 
 	if( specular ) GL_Bind( 2, specular );
 	if( roughness ) GL_Bind( 3, roughness );
@@ -1898,7 +1897,6 @@ void GL2_ShimSetWorldMaterial( int specular, int roughness, int normal, int meta
 	gl2wrap.has_metalness = metalness != 0;
 	if( tangent ) VectorCopy( tangent, gl2wrap.tangent );
 	if( bitangent ) VectorCopy( bitangent, gl2wrap.bitangent );
-	gl2wrap.uchanged = GL_TRUE;
 
 	// Missing maps are guarded by their has-map uniforms, so leave their
 	// texture units untouched instead of binding the white texture per face.
