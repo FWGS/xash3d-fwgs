@@ -37,7 +37,7 @@
 "in PREC vec2 vTexCoord1;\n"
 "#endif\n"
 "#if ATTR_NORMAL\n"
-"in PREC vec2 vNormal;\n"
+"in PREC vec3 vNormal;\n"
 "#endif\n"
 "#if VER >= 300\n"
 "out vec4 oFragColor;\n"
