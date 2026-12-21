@@ -18,7 +18,7 @@
 "#endif\n"
 "\n"
 "#if ATTR_NORMAL\n"
-"in vec3 inNormal;\n"
+"layout(location = LOC_ATTR_NORMAL) in vec3 inNormal;\n"
 "#endif\n"
 "#if ATTR_COLOR\n"
 "out vec4 vColor;\n"
