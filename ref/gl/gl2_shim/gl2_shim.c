@@ -670,9 +670,15 @@ int GL2_ShimInit( void )
 	if( gEngfuncs.Sys_CheckParm( "-noincremental" ))
 		gl2wrap_config.incremental = gl2wrap_config.buf_storage = false;
 
+#if XASH_GLES
+	// GL4ES Android path: keep the shim on the widely supported GLSL ES 1.00
+	// profile instead of generating desktop/ES 3.10 shaders.
+	gl2wrap_config.version = 100;
+#else
 	gl2wrap_config.version = 310;
 	if( gEngfuncs.Sys_CheckParm( "-minshaders" ))
 		gl2wrap_config.version = 100;
+#endif
 	if( gl2wrap_config.buf_storage )
 		gl2wrap_config.incremental = gl2wrap_config.vao_mandatory = true;
 	if( !pglBindVertexArray || !gl2wrap_config.vao_mandatory )
