@@ -1649,19 +1649,39 @@ static void R_RenderBrushPoly( msurface_t *fa, int cull_type )
 	surface_material_t *material = R_FindSurfaceMaterial( t );
 	if( material && ( material->specular || material->roughness || material->normal || material->metalness ))
 	{
-		vec3_t tangent, bitangent;
+		vec3_t tangent, bitangent, fallback_axis;
 		const float *tangent_ptr = NULL;
 		const float *bitangent_ptr = NULL;
 		// Only build a tangent frame when a normal map is actually present.
 		if( material->normal )
 		{
+			float tangent_length, bitangent_length;
+
 			VectorMA( fa->texinfo->vecs[0], -DotProduct( fa->texinfo->vecs[0], fa->plane->normal ), fa->plane->normal, tangent );
-			if( VectorNormalize( tangent ) == 0.0f )
-				VectorSet( tangent, 1.0f, 0.0f, 0.0f );
+			tangent_length = VectorLength( tangent );
+			if( tangent_length > 0.000001f )
+				VectorScale( tangent, 1.0f / tangent_length, tangent );
+			else
+			{
+				// Pick an axis that is not parallel to the surface normal.
+				if( fabs( fa->plane->normal[2] ) < 0.9f )
+					VectorSet( fallback_axis, 0.0f, 0.0f, 1.0f );
+				else
+					VectorSet( fallback_axis, 0.0f, 1.0f, 0.0f );
+				CrossProduct( fallback_axis, fa->plane->normal, tangent );
+				VectorNormalize( tangent );
+			}
+
 			VectorMA( fa->texinfo->vecs[1], -DotProduct( fa->texinfo->vecs[1], fa->plane->normal ), fa->plane->normal, bitangent );
 			VectorMA( bitangent, -DotProduct( bitangent, tangent ), tangent, bitangent );
-			if( VectorNormalize( bitangent ) == 0.0f )
+			bitangent_length = VectorLength( bitangent );
+			if( bitangent_length > 0.000001f )
+				VectorScale( bitangent, 1.0f / bitangent_length, bitangent );
+			else
+			{
 				CrossProduct( fa->plane->normal, tangent, bitangent );
+				VectorNormalize( bitangent );
+			}
 			tangent_ptr = tangent;
 			bitangent_ptr = bitangent;
 		}
