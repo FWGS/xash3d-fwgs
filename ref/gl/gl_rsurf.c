@@ -1622,6 +1622,9 @@ static void R_RenderBrushPoly( msurface_t *fa, int cull_type )
 	}
 	else GL_Bind( XASH_TEXTURE0, t->gl_texturenum );
 
+	R_RenderFullbrightForSurface( fa, t );
+	R_RenderDetailsForSurface( fa, t );
+
 #if !XASH_GL_STATIC
 	// Fake RTX material maps are applied to regular world and inline brush
 	// polygons. The shader uses the geometric face normal in this first pass.
@@ -1632,8 +1635,6 @@ static void R_RenderBrushPoly( msurface_t *fa, int cull_type )
 		GL2_ShimSetStudioMaterial( 0, 0 );
 #endif
 
-	R_RenderFullbrightForSurface( fa, t );
-	R_RenderDetailsForSurface( fa, t );
 	DrawGLPoly( fa->polys, 0.0f, 0.0f, fa->plane->normal );
 #if !XASH_GL_STATIC
 	GL2_ShimSetStudioMaterial( 0, 0 );
