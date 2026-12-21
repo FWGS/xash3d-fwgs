@@ -1868,7 +1868,7 @@ void GL2_ShimSetStudioMaterial( int specular, int roughness )
 	}
 }
 
-void GL2_ShimSetWorldMaterial( int specular, int roughness, int normal, int metalness, const vec3_t tangent, const vec3_t bitangent )
+void GL2_ShimSetWorldMaterial( int specular, int roughness, int normal, int metalness, const float *tangent, const float *bitangent )
 {
 	if( !gl2wrap_init )
 		return;
