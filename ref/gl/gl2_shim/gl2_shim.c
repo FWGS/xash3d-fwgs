@@ -486,10 +486,13 @@ static gl2wrap_prog_t *GL2_SetProg( const GLuint flags )
 				pglUniform1fARB( prog->uhas_normal, gl2wrap.has_normal ? 1.0f : 0.0f );
 			if( prog->uhas_metalness >= 0 )
 				pglUniform1fARB( prog->uhas_metalness, gl2wrap.has_metalness ? 1.0f : 0.0f );
-			if( prog->utangent >= 0 )
-				pglUniform3fvARB( prog->utangent, 1, gl2wrap.tangent );
-			if( prog->ubitangent >= 0 )
-				pglUniform3fvARB( prog->ubitangent, 1, gl2wrap.bitangent );
+			if( gl2wrap.has_normal )
+			{
+				if( prog->utangent >= 0 )
+					pglUniform3fvARB( prog->utangent, 1, gl2wrap.tangent );
+				if( prog->ubitangent >= 0 )
+					pglUniform3fvARB( prog->ubitangent, 1, gl2wrap.bitangent );
+			}
 			gl2wrap.material_changed = GL_FALSE;
 		}
 		GL2_UpdateMVP( prog );
