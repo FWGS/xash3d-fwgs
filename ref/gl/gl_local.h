@@ -796,6 +796,7 @@ extern convar_t gl_fog;
 extern convar_t	gl_litwater_force;
 
 extern convar_t	r_lighting_ambient;
+extern convar_t	r_fake_rtx;
 extern convar_t	r_studio_lambert;
 extern convar_t	r_detailtextures;
 extern convar_t	r_novis;

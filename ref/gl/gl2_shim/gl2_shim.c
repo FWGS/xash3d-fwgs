@@ -47,6 +47,7 @@ enum gl2wrap_attrib_e
 	GL2_ATTR_COLOR,         // 2
 	GL2_ATTR_TEXCOORD0,     // 4
 	GL2_ATTR_TEXCOORD1,     // 8
+	GL2_ATTR_NORMAL,        // 16
 	GL2_ATTR_MAX
 };
 
@@ -55,9 +56,8 @@ enum gl2wrap_attrib_e
 // continuation of previous enum
 enum gl2wrap_flag_e
 {
-	GL2_FLAG_ALPHA_TEST = GL2_ATTR_MAX, // 16
-	GL2_FLAG_FOG,                       // 32
-	GL2_FLAG_NORMAL,                    // 64
+	GL2_FLAG_ALPHA_TEST = GL2_ATTR_MAX, // 32
+	GL2_FLAG_FOG,                       // 64
 	GL2_FLAG_MAX
 };
 
@@ -70,8 +70,22 @@ typedef struct
 	GLint ualpha;
 	GLint utex0;
 	GLint utex1;
+	GLint uspecular;
+	GLint uroughness;
+	GLint uglossiness;
+	GLint ustudio_material;
+	GLint uhas_roughness;
+	GLint uhas_glossiness;
+	GLint uhas_specular;
+	GLint unormal;
+	GLint umetalness;
+	GLint uhas_normal;
+	GLint uhas_metalness;
+	GLint utangent;
+	GLint ubitangent;
 	GLint ufog;
 	GLint uMVP;
+	GLint uMV;
 	GLuint *vao_begin;
 } gl2wrap_prog_t;
 
@@ -97,7 +111,17 @@ static struct
 	GLint end;
 	GLenum prim;
 	GLfloat color[4];
+	GLfloat normal[3];
 	GLfloat fog[4]; // color + density
+	GLboolean studio_material;
+	GLboolean has_roughness;
+	GLboolean has_glossiness;
+	GLboolean has_specular;
+	GLboolean has_normal;
+	GLboolean has_metalness;
+	GLboolean material_changed;
+	GLfloat tangent[3];
+	GLfloat bitangent[3];
 	GLfloat alpharef;
 	gl2wrap_prog_t progs[MAX_PROGS];
 	gl2wrap_prog_t *cur_prog;
@@ -145,7 +169,7 @@ static struct
 } gl2wrap_quad;
 #endif
 
-static const int gl2wrap_attr_size[GL2_ATTR_MAX] = { 3, 4, 2, 2 };
+static const int gl2wrap_attr_size[GL2_ATTR_MAX] = { 3, 4, 2, 2, 3 };
 
 static const char *gl2wrap_flag_name[GL2_FLAG_MAX] =
 {
@@ -153,9 +177,9 @@ static const char *gl2wrap_flag_name[GL2_FLAG_MAX] =
 	"ATTR_COLOR",
 	"ATTR_TEXCOORD0",
 	"ATTR_TEXCOORD1",
+	"ATTR_NORMAL",
 	"FEAT_ALPHA_TEST",
 	"FEAT_FOG",
-	"ATTR_NORMAL",
 };
 
 static const char *gl2wrap_attr_name[GL2_ATTR_MAX] =
@@ -164,6 +188,7 @@ static const char *gl2wrap_attr_name[GL2_ATTR_MAX] =
 	"inColor",
 	"inTexCoord0",
 	"inTexCoord1",
+	"inNormal",
 };
 
 #define MB( x, y ) (( x ) ? GL_MAP_##y##_BIT : 0 )
@@ -367,8 +392,22 @@ static gl2wrap_prog_t *GL2_GetProg( const GLuint flags )
 	prog->ualpha = pglGetUniformLocationARB( glprog, "uAlphaTest" );
 	prog->utex0  = pglGetUniformLocationARB( glprog, "uTex0" );
 	prog->utex1  = pglGetUniformLocationARB( glprog, "uTex1" );
+	prog->uspecular = pglGetUniformLocationARB( glprog, "uSpecularMap" );
+	prog->uroughness = pglGetUniformLocationARB( glprog, "uRoughnessMap" );
+	prog->uglossiness = pglGetUniformLocationARB( glprog, "uGlossinessMap" );
+	prog->ustudio_material = pglGetUniformLocationARB( glprog, "uStudioMaterial" );
+	prog->uhas_roughness = pglGetUniformLocationARB( glprog, "uHasRoughness" );
+	prog->uhas_glossiness = pglGetUniformLocationARB( glprog, "uHasGlossiness" );
+	prog->uhas_specular = pglGetUniformLocationARB( glprog, "uHasSpecular" );
+	prog->unormal = pglGetUniformLocationARB( glprog, "uNormalMap" );
+	prog->umetalness = pglGetUniformLocationARB( glprog, "uMetalnessMap" );
+	prog->uhas_normal = pglGetUniformLocationARB( glprog, "uHasNormal" );
+	prog->uhas_metalness = pglGetUniformLocationARB( glprog, "uHasMetalness" );
+	prog->utangent = pglGetUniformLocationARB( glprog, "uTangent" );
+	prog->ubitangent = pglGetUniformLocationARB( glprog, "uBitangent" );
 	prog->ufog   = pglGetUniformLocationARB( glprog, "uFog" );
 	prog->uMVP   = pglGetUniformLocationARB( glprog, "uMVP" );
+	prog->uMV    = pglGetUniformLocationARB( glprog, "uMV" );
 
 	if( gl2wrap_config.vao_mandatory )
 	{
@@ -400,6 +439,16 @@ static gl2wrap_prog_t *GL2_GetProg( const GLuint flags )
 		pglUniform1iARB( prog->utex0, 0 );
 	if( FBitSet( prog->flags, BIT( GL2_ATTR_TEXCOORD1 )) && prog->utex1 >= 0 )
 		pglUniform1iARB( prog->utex1, 1 );
+	if( prog->uspecular >= 0 )
+		pglUniform1iARB( prog->uspecular, 2 );
+	if( prog->uroughness >= 0 )
+		pglUniform1iARB( prog->uroughness, 3 );
+	if( prog->uglossiness >= 0 )
+		pglUniform1iARB( prog->uglossiness, 6 );
+	if( prog->unormal >= 0 )
+		pglUniform1iARB( prog->unormal, 4 );
+	if( prog->umetalness >= 0 )
+		pglUniform1iARB( prog->umetalness, 5 );
 	if( gl2wrap.cur_prog )
 		pglUseProgramObjectARB( gl2wrap.cur_prog->glprog );
 	prog->glprog = glprog;
@@ -420,6 +469,7 @@ static gl2wrap_prog_t *GL2_SetProg( const GLuint flags )
 		{
 			pglUseProgramObjectARB( prog->glprog );
 			gl2wrap.uchanged = GL_TRUE;
+			gl2wrap.material_changed = GL_TRUE;
 		}
 		if( gl2wrap.uchanged )
 		{
@@ -430,6 +480,29 @@ static gl2wrap_prog_t *GL2_SetProg( const GLuint flags )
 			if( prog->ufog >= 0 )
 				pglUniform4fvARB( prog->ufog, 1, gl2wrap.fog );
 			gl2wrap.uchanged = GL_FALSE;
+		}
+		if( gl2wrap.material_changed )
+		{
+			if( prog->ustudio_material >= 0 )
+				pglUniform1fARB( prog->ustudio_material, gl2wrap.studio_material ? 1.0f : 0.0f );
+			if( prog->uhas_roughness >= 0 )
+				pglUniform1fARB( prog->uhas_roughness, gl2wrap.has_roughness ? 1.0f : 0.0f );
+			if( prog->uhas_glossiness >= 0 )
+				pglUniform1fARB( prog->uhas_glossiness, gl2wrap.has_glossiness ? 1.0f : 0.0f );
+			if( prog->uhas_specular >= 0 )
+				pglUniform1fARB( prog->uhas_specular, gl2wrap.has_specular ? 1.0f : 0.0f );
+			if( prog->uhas_normal >= 0 )
+				pglUniform1fARB( prog->uhas_normal, gl2wrap.has_normal ? 1.0f : 0.0f );
+			if( prog->uhas_metalness >= 0 )
+				pglUniform1fARB( prog->uhas_metalness, gl2wrap.has_metalness ? 1.0f : 0.0f );
+			if( gl2wrap.has_normal )
+			{
+				if( prog->utangent >= 0 )
+					pglUniform3fvARB( prog->utangent, 1, gl2wrap.tangent );
+				if( prog->ubitangent >= 0 )
+					pglUniform3fvARB( prog->ubitangent, 1, gl2wrap.bitangent );
+			}
+			gl2wrap.material_changed = GL_FALSE;
 		}
 		GL2_UpdateMVP( prog );
 	}
@@ -606,9 +679,16 @@ int GL2_ShimInit( void )
 	if( gEngfuncs.Sys_CheckParm( "-noincremental" ))
 		gl2wrap_config.incremental = gl2wrap_config.buf_storage = false;
 
-	gl2wrap_config.version = 310;
+#if XASH_GLES
+	// Android / GL4ES: GLSL ES 1.00.
+	gl2wrap_config.version = 100;
+#else
+	// Desktop OpenGL compatibility path: GLSL 1.20.
+	// Keep GLSL 3.10 for core contexts, which require a newer shader profile.
+	gl2wrap_config.version = ( glConfig.context == CONTEXT_TYPE_GL_CORE ) ? 310 : 120;
 	if( gEngfuncs.Sys_CheckParm( "-minshaders" ))
 		gl2wrap_config.version = 100;
+#endif
 	if( gl2wrap_config.buf_storage )
 		gl2wrap_config.incremental = gl2wrap_config.vao_mandatory = true;
 	if( !pglBindVertexArray || !gl2wrap_config.vao_mandatory )
@@ -698,13 +778,20 @@ init_attrbufs:
 		gl2wrap_config.version = 300;
 		if( !GL2_InitProgs( ))
 		{
-			gl2wrap_config.version = 110;
+#if XASH_GLES
+			// Do not try desktop GLSL versions on an OpenGL ES context.
+			gl2wrap_config.version = 100;
+#else
+			gl2wrap_config.version = 120;
 			if( !GL2_InitProgs( ))
 			{
-				gl2wrap_config.version = 100;
+				gl2wrap_config.version = 110;
 				if( !GL2_InitProgs( ))
-					gEngfuncs.Host_Error( "%s: Failed to compile shaders!\n", __func__ );
+					gl2wrap_config.version = 100;
 			}
+#endif
+			if( !GL2_InitProgs( ))
+				gEngfuncs.Host_Error( "%s: Failed to compile shaders!\n", __func__ );
 		}
 	}
 
@@ -1105,6 +1192,13 @@ static void APIENTRY GL2_Vertex3f( GLfloat x, GLfloat y, GLfloat z )
 		*p++ = gl2wrap.color[2];
 		*p++ = gl2wrap.color[3];
 	}
+	if( FBitSet( gl2wrap.cur_flags, BIT( GL2_ATTR_NORMAL )))
+	{
+		GLfloat *p = gl2wrap.attrbuf[GL2_ATTR_NORMAL] + gl2wrap.end * 3;
+		*p++ = gl2wrap.normal[0];
+		*p++ = gl2wrap.normal[1];
+		*p++ = gl2wrap.normal[2];
+	}
 	++gl2wrap.end;
 
 	if( gl2wrap.prim == GL_QUADS )
@@ -1356,6 +1450,8 @@ static void GL2_UpdateMVP( gl2wrap_prog_t *prog )
 		ClearBits( gl2wrap_matrix.update, BIT64( prog->flags ));
 		GL2_Mul4x4( gl2wrap_matrix.mv, gl2wrap_matrix.pr, gl2wrap_matrix.mvp );
 		pglUniformMatrix4fvARB( prog->uMVP, 1, false, (void *)gl2wrap_matrix.mvp );
+		if( prog->uMV >= 0 )
+			pglUniformMatrix4fvARB( prog->uMV, 1, false, (void *)gl2wrap_matrix.mv );
 	}
 }
 
@@ -1448,6 +1544,11 @@ static void APIENTRY GL2_TexCoordPointer( GLint size, GLenum type, GLsizei strid
 	GL2_SetPointer( GL2_ATTR_TEXCOORD0 + gl2wrap_state.tmu, size, type, stride, pointer );
 }
 
+static void APIENTRY GL2_NormalPointer( GLenum type, GLsizei stride, const GLvoid *pointer )
+{
+	GL2_SetPointer( GL2_ATTR_NORMAL, 3, type, stride, pointer );
+}
+
 static unsigned int GL2_GetArrIdx( GLenum array )
 {
 	switch( array )
@@ -1458,6 +1559,8 @@ static unsigned int GL2_GetArrIdx( GLenum array )
 		return GL2_ATTR_COLOR;
 	case GL_TEXTURE_COORD_ARRAY:
 		return GL2_ATTR_TEXCOORD0 + gl2wrap_state.tmu;
+	case GL_NORMAL_ARRAY:
+		return GL2_ATTR_NORMAL;
 	}
 	return 0;
 }
@@ -1772,6 +1875,62 @@ static void APIENTRY GL2_ClientActiveTextureARB( GLenum tex )
 
 static void APIENTRY GL2_Normal3fv(const GLfloat *v)
 {
+	VectorCopy( v, gl2wrap.normal );
+	if( gl2wrap.prim )
+		SetBits( gl2wrap.cur_flags, BIT( GL2_ATTR_NORMAL ));
+}
+
+void GL2_ShimSetStudioMaterial( int specular, int roughness, int normal, int metalness, int glossiness, const float *tangent, const float *bitangent )
+{
+	if( !gl2wrap_init )
+		return;
+	if( gl2wrap.studio_material != ( specular || roughness || normal || metalness || glossiness ) ||
+		gl2wrap.has_roughness != ( roughness != 0 ) || gl2wrap.has_glossiness != ( glossiness != 0 ) ||
+		gl2wrap.has_specular != ( specular != 0 ) || gl2wrap.has_normal != ( normal != 0 ) ||
+		gl2wrap.has_metalness != ( metalness != 0 ) ||
+		( tangent && ( gl2wrap.tangent[0] != tangent[0] || gl2wrap.tangent[1] != tangent[1] || gl2wrap.tangent[2] != tangent[2] )) ||
+		( bitangent && ( gl2wrap.bitangent[0] != bitangent[0] || gl2wrap.bitangent[1] != bitangent[1] || gl2wrap.bitangent[2] != bitangent[2] )))
+		gl2wrap.material_changed = GL_TRUE;
+	gl2wrap.studio_material = specular || roughness || normal || metalness || glossiness;
+	gl2wrap.has_roughness = roughness != 0;
+	gl2wrap.has_glossiness = glossiness != 0;
+	gl2wrap.has_specular = specular != 0;
+	gl2wrap.has_normal = normal != 0;
+	gl2wrap.has_metalness = metalness != 0;
+	if( tangent ) VectorCopy( tangent, gl2wrap.tangent );
+	if( bitangent ) VectorCopy( bitangent, gl2wrap.bitangent );
+	if( specular ) GL_Bind( 2, specular );
+	if( roughness ) GL_Bind( 3, roughness );
+	if( normal ) GL_Bind( 4, normal );
+	if( metalness ) GL_Bind( 5, metalness );
+	if( glossiness ) GL_Bind( 6, glossiness );
+	GL_SelectTexture( 0 );
+}
+
+void GL2_ShimSetWorldMaterial( int specular, int roughness, int normal, int metalness, const float *tangent, const float *bitangent )
+{
+	if( !gl2wrap_init )
+		return;
+	if( gl2wrap.studio_material != ( specular || roughness || normal || metalness ) ||
+		gl2wrap.has_roughness != ( roughness != 0 ) || gl2wrap.has_glossiness ||
+		gl2wrap.has_specular != ( specular != 0 ) || gl2wrap.has_normal != ( normal != 0 ) ||
+		gl2wrap.has_metalness != ( metalness != 0 ) ||
+		( tangent && ( gl2wrap.tangent[0] != tangent[0] || gl2wrap.tangent[1] != tangent[1] || gl2wrap.tangent[2] != tangent[2] )) ||
+		( bitangent && ( gl2wrap.bitangent[0] != bitangent[0] || gl2wrap.bitangent[1] != bitangent[1] || gl2wrap.bitangent[2] != bitangent[2] )))
+		gl2wrap.material_changed = GL_TRUE;
+	gl2wrap.studio_material = specular || roughness || normal || metalness;
+	gl2wrap.has_roughness = roughness != 0;
+	gl2wrap.has_glossiness = GL_FALSE;
+	gl2wrap.has_specular = specular != 0;
+	gl2wrap.has_normal = normal != 0;
+	gl2wrap.has_metalness = metalness != 0;
+	if( tangent ) VectorCopy( tangent, gl2wrap.tangent );
+	if( bitangent ) VectorCopy( bitangent, gl2wrap.bitangent );
+	if( specular ) GL_Bind( 2, specular );
+	if( roughness ) GL_Bind( 3, roughness );
+	if( normal ) GL_Bind( 4, normal );
+	if( metalness ) GL_Bind( 5, metalness );
+	GL_SelectTexture( 0 );
 }
 
 static void APIENTRY GL2_Hint(GLenum target, GLenum mode)
@@ -1882,6 +2041,7 @@ void GL2_ShimInstall( void )
 	GL2_OVERRIDE_PTR( VertexPointer )
 	GL2_OVERRIDE_PTR( ColorPointer )
 	GL2_OVERRIDE_PTR( TexCoordPointer )
+	GL2_OVERRIDE_PTR( NormalPointer )
 
 #ifdef QUAD_BATCH
 	GL2_OVERRIDE_PTR_B( BindTexture )

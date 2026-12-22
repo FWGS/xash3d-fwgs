@@ -883,7 +883,7 @@ static void R_DrawTriangleOutlines( void )
 DrawGLPoly
 ================
 */
-static void DrawGLPoly( glpoly2_t *p, float xScale, float yScale )
+static void DrawGLPoly( glpoly2_t *p, float xScale, float yScale, const vec3_t normal )
 {
 	float sOffset, tOffset;
 
@@ -934,6 +934,9 @@ static void DrawGLPoly( glpoly2_t *p, float xScale, float yScale )
 	const qboolean hasScale = xScale != 0.0f && yScale != 0.0f;
 
 	pglBegin( GL_POLYGON );
+#if !XASH_GL_STATIC
+	if( normal ) pglNormal3fv( normal );
+#endif
 
 	float *v = p->verts[0];
 	for( int i = 0; i < p->numverts; i++, v += VERTEXSIZE )
@@ -1309,7 +1312,7 @@ static void R_RenderFullbrights( qboolean allow_vbo )
 		GL_Bind( XASH_TEXTURE0, i );
 
 		for( mextrasurf_t *p = es; p; p = p->lumachain )
-			DrawGLPoly( p->surf->polys, 0.0f, 0.0f );
+			DrawGLPoly( p->surf->polys, 0.0f, 0.0f, p->surf->plane->normal );
 
 		fullbright_surfaces[i] = NULL;
 		es->lumachain = NULL;
@@ -1384,7 +1387,7 @@ static void R_RenderDetails( int passes )
 				}
 			}
 
-			DrawGLPoly( fa->polys, glt->xscale, glt->yscale );
+			DrawGLPoly( fa->polys, glt->xscale, glt->yscale, fa->plane->normal );
 		}
 
 		detail_surfaces[i] = NULL;
@@ -1521,6 +1524,95 @@ static void R_RenderLightmapForSurface( msurface_t *fa )
 	}
 }
 
+#if !XASH_GL_STATIC
+typedef struct surface_material_s
+{
+	texture_t *texture;
+	int specular;
+	int roughness;
+	int normal;
+	int metalness;
+	struct surface_material_s *next;
+} surface_material_t;
+
+static surface_material_t *s_surface_materials;
+static model_t *s_surface_material_world;
+
+static void R_ClearSurfaceMaterials( void )
+{
+	while( s_surface_materials )
+	{
+		surface_material_t *material = s_surface_materials;
+		s_surface_materials = material->next;
+		if( material->specular ) GL_FreeTexture( material->specular );
+		if( material->roughness ) GL_FreeTexture( material->roughness );
+		if( material->normal ) GL_FreeTexture( material->normal );
+		if( material->metalness ) GL_FreeTexture( material->metalness );
+		Mem_Free( material );
+	}
+	s_surface_material_world = NULL;
+}
+
+static surface_material_t *R_FindSurfaceMaterial( texture_t *texture )
+{
+	if( !r_fake_rtx.value || !Mod_AllowMaterials() || !WORLDMODEL || !texture )
+		return NULL;
+
+	// Inline brush models share the world texture table. Drop stale entries
+	// when the loaded world changes.
+	if( s_surface_material_world != WORLDMODEL )
+	{
+		R_ClearSurfaceMaterials();
+		s_surface_material_world = WORLDMODEL;
+	}
+
+	for( surface_material_t *it = s_surface_materials; it; it = it->next )
+	{
+		if( it->texture == texture )
+			return it;
+	}
+
+	surface_material_t *material = Mem_Calloc( r_temppool, sizeof( *material ));
+	char mapname[MAX_OSPATH], name[128], texname[MAX_OSPATH];
+	material->texture = texture;
+	COM_FileBase( WORLDMODEL->name, mapname, sizeof( mapname ));
+	COM_FileBase( texture->name, name, sizeof( name ));
+
+	if( R_SearchForTextureReplacement( texname, sizeof( texname ), mapname, "materials/%s/%s_specular.tga", mapname, name ))
+	{
+		material->specular = GL_LoadTexture( texname, NULL, 0, 0 );
+		if( material->specular )
+			R_TextureReplacementReport( mapname, material->specular, texname );
+	}
+
+	if( R_SearchForTextureReplacement( texname, sizeof( texname ), mapname, "materials/%s/%s_roughness.tga", mapname, name ))
+	{
+		material->roughness = GL_LoadTexture( texname, NULL, 0, 0 );
+		if( material->roughness )
+			R_TextureReplacementReport( mapname, material->roughness, texname );
+	}
+
+	if( R_SearchForTextureReplacement( texname, sizeof( texname ), mapname, "materials/%s/%s_normal.tga", mapname, name ))
+	{
+		material->normal = GL_LoadTexture( texname, NULL, 0, 0 );
+		if( material->normal )
+			R_TextureReplacementReport( mapname, material->normal, texname );
+	}
+
+	if( R_SearchForTextureReplacement( texname, sizeof( texname ), mapname, "materials/%s/%s_metalness.tga", mapname, name ))
+	{
+		material->metalness = GL_LoadTexture( texname, NULL, 0, 0 );
+		if( material->metalness )
+			R_TextureReplacementReport( mapname, material->metalness, texname );
+	}
+
+	// Cache misses too, avoiding filesystem lookups for every surface/frame.
+	material->next = s_surface_materials;
+	s_surface_materials = material;
+	return material;
+}
+#endif
+
 /*
 ================
 R_RenderBrushPoly
@@ -1550,7 +1642,59 @@ static void R_RenderBrushPoly( msurface_t *fa, int cull_type )
 
 	R_RenderFullbrightForSurface( fa, t );
 	R_RenderDetailsForSurface( fa, t );
-	DrawGLPoly( fa->polys, 0.0f, 0.0f );
+
+#if !XASH_GL_STATIC
+	// Per-surface tangent basis follows the texture S/T axes. It is shared by
+	// the world surface and inline brush-model paths.
+	surface_material_t *material = R_FindSurfaceMaterial( t );
+	if( material && ( material->specular || material->roughness || material->normal || material->metalness ))
+	{
+		vec3_t tangent, bitangent, fallback_axis;
+		const float *tangent_ptr = NULL;
+		const float *bitangent_ptr = NULL;
+		// Only build a tangent frame when a normal map is actually present.
+		if( material->normal )
+		{
+			float tangent_length, bitangent_length;
+
+			VectorMA( fa->texinfo->vecs[0], -DotProduct( fa->texinfo->vecs[0], fa->plane->normal ), fa->plane->normal, tangent );
+			tangent_length = VectorLength( tangent );
+			if( tangent_length > 0.000001f )
+				VectorScale( tangent, 1.0f / tangent_length, tangent );
+			else
+			{
+				// Pick an axis that is not parallel to the surface normal.
+				if( fabs( fa->plane->normal[2] ) < 0.9f )
+					VectorSet( fallback_axis, 0.0f, 0.0f, 1.0f );
+				else
+					VectorSet( fallback_axis, 0.0f, 1.0f, 0.0f );
+				CrossProduct( fallback_axis, fa->plane->normal, tangent );
+				VectorNormalize( tangent );
+			}
+
+			VectorMA( fa->texinfo->vecs[1], -DotProduct( fa->texinfo->vecs[1], fa->plane->normal ), fa->plane->normal, bitangent );
+			VectorMA( bitangent, -DotProduct( bitangent, tangent ), tangent, bitangent );
+			bitangent_length = VectorLength( bitangent );
+			if( bitangent_length > 0.000001f )
+				VectorScale( bitangent, 1.0f / bitangent_length, bitangent );
+			else
+			{
+				CrossProduct( fa->plane->normal, tangent, bitangent );
+				VectorNormalize( bitangent );
+			}
+			tangent_ptr = tangent;
+			bitangent_ptr = bitangent;
+		}
+		GL2_ShimSetWorldMaterial( material->specular, material->roughness, material->normal, material->metalness, tangent_ptr, bitangent_ptr );
+	}
+	else
+		GL2_ShimSetWorldMaterial( 0, 0, 0, 0, NULL, NULL );
+#endif
+
+	DrawGLPoly( fa->polys, 0.0f, 0.0f, fa->plane->normal );
+#if !XASH_GL_STATIC
+	GL2_ShimSetWorldMaterial( 0, 0, 0, 0, NULL, NULL );
+#endif
 	R_RenderDecalsForSurface( fa, cull_type );
 	R_RenderLightmapForSurface( fa );
 }
@@ -1590,7 +1734,10 @@ static void R_DrawTextureChains( void )
 		skychain = NULL;
 	}
 
-	R_DrawVBO( !r_fullbright->value && !!WORLDMODEL->lightdata, true );
+	// Per-surface Fake RTX maps need individual material bindings; render the
+	// world through the immediate path while this optional effect is enabled.
+	if( !r_fake_rtx.value )
+		R_DrawVBO( !r_fullbright->value && !!WORLDMODEL->lightdata, true );
 
 	for( int i = 0; i < WORLDMODEL->numtextures; i++ )
 	{
@@ -1873,7 +2020,7 @@ void R_DrawBrushModel( cl_entity_t *e )
 {
 	vec3_t mins, maxs;
 	qboolean rotated;
-	qboolean allow_vbo = R_HasEnabledVBO();
+	qboolean allow_vbo = R_HasEnabledVBO() && !r_fake_rtx.value;
 
 	if( !FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))
 		return;
@@ -1958,7 +2105,8 @@ void R_DrawBrushModel( cl_entity_t *e )
 			R_RenderBrushPoly( gpGlobals->draw_surfaces[i].surf, gpGlobals->draw_surfaces[i].cull );
 	}
 
-	R_DrawVBO( drawlightmap, true );
+	if( allow_vbo )
+		R_DrawVBO( drawlightmap, true );
 
 	if( e->curstate.rendermode == kRenderTransColor )
 		pglEnable( GL_TEXTURE_2D );
@@ -3563,7 +3711,7 @@ loc0:
 			surf->texturechain = skychain;
 			skychain = surf;
 		}
-		else if( !R_AddSurfToVBO( surf, true ) )
+		else if( r_fake_rtx.value || !R_AddSurfToVBO( surf, true ) )
 		{
 			surf->texturechain = surf->texinfo->texture->texturechain;
 			surf->texinfo->texture->texturechain = surf;

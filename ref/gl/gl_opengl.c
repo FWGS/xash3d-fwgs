@@ -25,6 +25,7 @@ CVAR_DEFINE_AUTO( gl_overbright, "1", FCVAR_GLCONFIG, "overbrights" );
 CVAR_DEFINE_AUTO( gl_fog, "1", FCVAR_GLCONFIG, "allow for rendering fog using built-in OpenGL fog implementation" );
 CVAR_DEFINE_AUTO( gl_litwater_force, "0", FCVAR_GLCONFIG, "force enable lightmapped water, even if support not declared in the map" );
 CVAR_DEFINE_AUTO( r_lighting_ambient, "0.3", FCVAR_GLCONFIG, "map ambient lighting scale" );
+CVAR_DEFINE_AUTO( r_fake_rtx, "0", FCVAR_GLCONFIG, "enable SensitiveSoul Fake RTX effects" );
 CVAR_DEFINE_AUTO( r_detailtextures, "1", FCVAR_GLCONFIG, "enable detail textures support" );
 CVAR_DEFINE_AUTO( r_novis, "0", 0, "ignore vis information (perfomance test)" );
 CVAR_DEFINE_AUTO( r_nocull, "0", 0, "ignore frustrum culling (perfomance test)" );
@@ -1114,6 +1115,13 @@ void GL_InitExtensions( void )
 	glConfig.version_string = (const char *)pglGetString( GL_VERSION );
 	glConfig.extensions_string = (const char *)pglGetString( GL_EXTENSIONS );
 
+#if XASH_GLES3COMPAT && defined( __ANDROID__ )
+	// Do not silently run the native GLES3 renderer on an older context.
+	if( !glConfig.version_string || !Q_stristr( glConfig.version_string, "OpenGL ES 3.2" ))
+		gEngfuncs.Host_Error( "ref_gles3compat requires OpenGL ES 3.2; driver reports: %s\n",
+			glConfig.version_string ? glConfig.version_string : "(unknown)" );
+#endif
+
 	pglGetIntegerv( GL_MAJOR_VERSION, &major );
 	pglGetIntegerv( GL_MINOR_VERSION, &minor );
 	if( !major && glConfig.version_string )
@@ -1233,6 +1241,7 @@ GL_InitCommands
 static void GL_InitCommands( void )
 {
 	gEngfuncs.Cvar_RegisterVariable( &r_lighting_ambient );
+	gEngfuncs.Cvar_RegisterVariable( &r_fake_rtx );
 	gEngfuncs.Cvar_RegisterVariable( &r_novis );
 	gEngfuncs.Cvar_RegisterVariable( &r_nocull );
 	gEngfuncs.Cvar_RegisterVariable( &r_detailtextures );
@@ -1467,7 +1476,18 @@ void GL_SetupAttributes( int safegl )
 #if XASH_NANOGL
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, 1 );
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MINOR_VERSION, 1 );
-#else // !XASH_NANOGL
+#elif XASH_GLES3COMPAT
+#if defined( __ANDROID__ )
+	// Native Android GLES renderer: request an actual OpenGL ES 3.2 context.
+	// GL4ES keeps its separate GLES 2.0 context path below.
+	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, 3 );
+	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MINOR_VERSION, 2 );
+#else
+	// Preserve the existing context request on non-Android GLES platforms.
+	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, 2 );
+	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MINOR_VERSION, 0 );
+#endif
+#else // GLES 2.x
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MAJOR_VERSION, 2 );
 	gEngfuncs.GL_SetAttribute( REF_GL_CONTEXT_MINOR_VERSION, 0 );
 #endif

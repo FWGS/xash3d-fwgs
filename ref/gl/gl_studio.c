@@ -46,6 +46,31 @@ static const vec3_t hullcolor[8] =
 { 1.0f, 1.0f, 1.0f },
 };
 
+typedef struct studio_material_s
+{
+	studiohdr_t *header;
+	int texture_index;
+	int specular;
+	int roughness;
+	int glossiness;
+	int normal;
+	int metalness;
+	struct studio_material_s *next;
+} studio_material_t;
+
+static studio_material_t *s_studio_materials;
+
+static studio_material_t *R_StudioFindMaterial( studiohdr_t *header, int texture_index )
+{
+	studio_material_t *material;
+	for( material = s_studio_materials; material; material = material->next )
+	{
+		if( material->header == header && material->texture_index == texture_index )
+			return material;
+	}
+	return NULL;
+}
+
 typedef struct sortedmesh_s
 {
 	mstudiomesh_t	*mesh;
@@ -112,6 +137,7 @@ typedef struct
 
 	// drawelements renderer
 	vec3_t			arrayverts[MAXSTUDIOVERTS];
+	vec3_t			arraynorms[MAXSTUDIOVERTS];
 	vec2_t			arraycoord[MAXSTUDIOVERTS];
 	unsigned short	arrayelems[MAXSTUDIOVERTS*6];
 	GLubyte			arraycolor[MAXSTUDIOVERTS][4];
@@ -1477,14 +1503,96 @@ R_StudioSetupSkin
 
 ===============
 */
-static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
+static qboolean R_StudioBuildTangent( short *ptricmds, float s, float t, vec3_t tangent, vec3_t bitangent )
+{
+	short *p = ptricmds;
+	vec3_t tangent_sum, bitangent_sum;
+	int valid_triangles = 0;
+
+	VectorClear( tangent_sum );
+	VectorClear( bitangent_sum );
+
+	// Studio meshes are stored as a sequence of triangle strips and fans.
+	// Accumulate the tangent frame from every valid triangle instead of
+	// relying on the first triangle, which may have degenerate UVs.
+	while( *p )
+	{
+		int count = *p++;
+		qboolean triangle_fan = count < 0;
+		if( triangle_fan ) count = -count;
+		if( count < 3 )
+		{
+			p += count * 4;
+			continue;
+		}
+
+		short *anchor = p;
+		for( int j = 2; j < count; j++ )
+		{
+			short *v0, *v1, *v2;
+			if( triangle_fan )
+			{
+				v0 = anchor;
+				v1 = anchor + ( j - 1 ) * 4;
+				v2 = anchor + j * 4;
+			}
+			else if( j & 1 )
+			{
+				v0 = anchor + ( j - 1 ) * 4;
+				v1 = anchor + ( j - 2 ) * 4;
+				v2 = anchor + j * 4;
+			}
+			else
+			{
+				v0 = anchor + ( j - 2 ) * 4;
+				v1 = anchor + ( j - 1 ) * 4;
+				v2 = anchor + j * 4;
+			}
+
+			vec3_t e1, e2;
+			float du1 = ( v1[2] - v0[2] ) * s;
+			float dv1 = ( v1[3] - v0[3] ) * t;
+			float du2 = ( v2[2] - v0[2] ) * s;
+			float dv2 = ( v2[3] - v0[3] ) * t;
+			float det = du1 * dv2 - du2 * dv1;
+			if( fabs( det ) < 0.000001f )
+				continue;
+
+			VectorSubtract( g_studio.verts[v1[0]], g_studio.verts[v0[0]], e1 );
+			VectorSubtract( g_studio.verts[v2[0]], g_studio.verts[v0[0]], e2 );
+			float invdet = 1.0f / det;
+			for( int k = 0; k < 3; k++ )
+			{
+				tangent_sum[k] += ( e1[k] * dv2 - e2[k] * dv1 ) * invdet;
+				bitangent_sum[k] += ( e2[k] * du1 - e1[k] * du2 ) * invdet;
+			}
+			valid_triangles++;
+		}
+		p += count * 4;
+	}
+
+	if( !valid_triangles || VectorIsNull( tangent_sum ) || VectorIsNull( bitangent_sum ))
+		return false;
+
+	VectorCopy( tangent_sum, tangent );
+	VectorCopy( bitangent_sum, bitangent );
+	VectorNormalize( tangent );
+	VectorNormalize( bitangent );
+	return true;
+}
+
+static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index, const vec3_t tangent, const vec3_t bitangent )
 {
 	mstudiotexture_t	*ptexture = NULL;
 
-	if( FBitSet( g_nForceFaceFlags, STUDIO_NF_CHROME ))
+	if( ptexturehdr == NULL )
 		return;
 
-	if( ptexturehdr == NULL )
+#if !XASH_GL_STATIC
+	GL2_ShimSetStudioMaterial( 0, 0, 0, 0, 0, NULL, NULL );
+#endif
+
+	if( FBitSet( g_nForceFaceFlags, STUDIO_NF_CHROME ))
 		return;
 
 	int numtextures = ptexturehdr->numtextures;
@@ -1508,6 +1616,17 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
 	else if( index < 0 || index >= numtextures )
 		GL_Bind( XASH_TEXTURE0, tr.defaultTexture );
 	else GL_Bind( XASH_TEXTURE0, ptexture[index].index );
+
+#if !XASH_GL_STATIC
+	if( r_fake_rtx.value && Mod_AllowMaterials() && !( r_lightmap->value && !r_fullbright->value ) &&
+		ptexture == (mstudiotexture_t *)((byte *)ptexturehdr + ptexturehdr->textureindex) &&
+		index >= 0 && index < ptexturehdr->numtextures )
+	{
+		studio_material_t *material = R_StudioFindMaterial( ptexturehdr, index );
+		if( material )
+			GL2_ShimSetStudioMaterial( material->specular, material->roughness, tangent && bitangent ? material->normal : 0, material->metalness, material->glossiness, tangent, bitangent );
+	}
+#endif
 }
 
 /*
@@ -1783,6 +1902,7 @@ static void R_StudioBuildArrayNormalMesh( short *ptricmds, vec3_t *pstudionorms,
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
 
 			R_StudioSetColorArray( ptricmds, pstudionorms, cl );
+			VectorCopy( g_studio.norms[ptricmds[1]], g_studio.arraynorms[g_studio.numverts] );
 
 			g_studio.arraycoord[g_studio.numverts][0] = ptricmds[2] * s;
 			g_studio.arraycoord[g_studio.numverts][1] = ptricmds[3] * t;
@@ -1822,6 +1942,7 @@ static void R_StudioBuildArrayFloatMesh( short *ptricmds, vec3_t *pstudionorms )
 			vertexState = R_StudioBuildIndices( tri_strip, vertexState );
 
 			R_StudioSetColorArray( ptricmds, pstudionorms, cl );
+			VectorCopy( g_studio.norms[ptricmds[1]], g_studio.arraynorms[g_studio.numverts] );
 
 			g_studio.arraycoord[g_studio.numverts][0] = HalfToFloat( ptricmds[2] );
 			g_studio.arraycoord[g_studio.numverts][1] = HalfToFloat( ptricmds[3] );
@@ -1885,6 +2006,11 @@ static void R_StudioBuildArrayChromeMesh( short *ptricmds, vec3_t *pstudionorms,
 				VectorCopy( g_studio.verts[ptricmds[0]], g_studio.arrayverts[g_studio.numverts] );
 			}
 
+			if( glowShell )
+				VectorCopy( g_studio.norms[ptricmds[0]], g_studio.arraynorms[g_studio.numverts] );
+			else
+				VectorCopy( g_studio.norms[idx], g_studio.arraynorms[g_studio.numverts] );
+
 			g_studio.arraycoord[g_studio.numverts][0] = g_studio.chrome[idx][0] * s;
 			g_studio.arraycoord[g_studio.numverts][1] = g_studio.chrome[idx][1] * t;
 
@@ -1904,6 +2030,9 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	pglEnableClientState( GL_TEXTURE_COORD_ARRAY );
 	pglTexCoordPointer( 2, GL_FLOAT, 0, g_studio.arraycoord );
 
+	pglEnableClientState( GL_NORMAL_ARRAY );
+	pglNormalPointer( GL_FLOAT, 0, g_studio.arraynorms );
+
 	if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ) )
 	{
 		pglEnableClientState( GL_COLOR_ARRAY );
@@ -1913,6 +2042,7 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	GL_DrawRangeElements( GL_TRIANGLES, startverts, g_studio.numverts - 1, g_studio.numelems - startelems, GL_UNSIGNED_SHORT, &g_studio.arrayelems[startelems] );
 	pglDisableClientState( GL_VERTEX_ARRAY );
 	pglDisableClientState( GL_TEXTURE_COORD_ARRAY );
+	pglDisableClientState( GL_NORMAL_ARRAY );
 	if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ) )
 		pglDisableClientState( GL_COLOR_ARRAY );
 }
@@ -2009,6 +2139,9 @@ static void R_StudioDrawPoints( void )
 	{
 		for( int i = 0; i < numverts; i++ )
 			Matrix3x4_VectorTransform( g_studio.bonestransform[pvertbone[i]], pstudioverts[i], g_studio.verts[i] );
+
+		for( int i = 0; i < numnorms; i++ )
+			Matrix3x4_VectorRotate( g_studio.bonestransform[pnormbone[i]], pstudionorms[i], g_studio.norms[i] );
 
 		for( int i = 0; i < numverts; i++ )
 			R_LightStrength( pvertbone[i], pstudioverts[i], g_studio.lightpos[i] );
@@ -2122,9 +2255,14 @@ static void R_StudioDrawPoints( void )
 			else pglBlendFunc( GL_SRC_ALPHA, GL_ONE );
 		}
 
-		R_StudioSetupSkin( m_pStudioHeader, pskinref[pmesh->skinref] );
+		vec3_t tangent, bitangent;
+		qboolean hasTangent = R_StudioBuildTangent( ptricmds, s, t, tangent, bitangent );
+		R_StudioSetupSkin( m_pStudioHeader, pskinref[pmesh->skinref], hasTangent ? tangent : NULL, hasTangent ? bitangent : NULL );
 
 		R_StudioSubmitMesh( ptricmds, pstudionorms, s, t, shellscale, 0 );
+#if !XASH_GL_STATIC
+		GL2_ShimSetStudioMaterial( 0, 0, 0, 0, NULL, NULL );
+#endif
 
 		if( FBitSet( g_nFaceFlags, STUDIO_NF_MASKED ))
 		{
@@ -3482,6 +3620,57 @@ static void R_StudioLoadTexture( model_t *mod, studiohdr_t *phdr, mstudiotexture
 		// duplicate texnum for easy acess
 		tx->gl_texturenum = ptexture->index;
 	}
+
+	// Load optional Fake RTX maps for this Studio Model texture.
+	if( Mod_AllowMaterials() && !FBitSet( ptexture->flags, STUDIO_NF_COLORMAP ))
+	{
+		studio_material_t *material = Mem_Calloc( mod->mempool, sizeof( *material ));
+		material->header = phdr;
+		material->texture_index = ptexture - (mstudiotexture_t *)((byte *)phdr + phdr->textureindex);
+
+		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_specular.tga", mdlname, name ))
+		{
+			material->specular = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
+			if( material->specular )
+				R_TextureReplacementReport( mdlname, material->specular, texname );
+		}
+
+		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_roughness.tga", mdlname, name ))
+		{
+			material->roughness = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
+			if( material->roughness )
+				R_TextureReplacementReport( mdlname, material->roughness, texname );
+		}
+
+		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_glossiness.tga", mdlname, name ))
+		{
+			material->glossiness = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
+			if( material->glossiness )
+				R_TextureReplacementReport( mdlname, material->glossiness, texname );
+		}
+
+		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_normal.tga", mdlname, name ))
+		{
+			material->normal = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
+			if( material->normal )
+				R_TextureReplacementReport( mdlname, material->normal, texname );
+		}
+
+		if( R_SearchForTextureReplacement( texname, sizeof( texname ), mdlname, "materials/%s/%s_metalness.tga", mdlname, name ))
+		{
+			material->metalness = GL_LoadTexture( texname, NULL, 0, flags & TF_NOMIPMAP );
+			if( material->metalness )
+				R_TextureReplacementReport( mdlname, material->metalness, texname );
+		}
+
+		if( material->specular || material->roughness || material->glossiness || material->normal || material->metalness )
+		{
+			material->next = s_studio_materials;
+			s_studio_materials = material;
+		}
+		else
+			Mem_Free( material );
+	}
 }
 
 /*
@@ -3521,9 +3710,26 @@ void Mod_StudioUnloadTextures( void *data )
 	// release all textures
 	for( int i = 0; i < phdr->numtextures; i++ )
 	{
-		if( ptexture[i].index == tr.defaultTexture )
-			continue;
-		GL_FreeTexture( ptexture[i].index );
+		if( ptexture[i].index != tr.defaultTexture )
+			GL_FreeTexture( ptexture[i].index );
+	}
+
+	// Release companion material textures and remove their cache entries.
+	studio_material_t **link = &s_studio_materials;
+	while( *link )
+	{
+		studio_material_t *material = *link;
+		if( material->header == phdr )
+		{
+			*link = material->next;
+			if( material->specular ) GL_FreeTexture( material->specular );
+			if( material->roughness ) GL_FreeTexture( material->roughness );
+			if( material->glossiness ) GL_FreeTexture( material->glossiness );
+			if( material->normal ) GL_FreeTexture( material->normal );
+			if( material->metalness ) GL_FreeTexture( material->metalness );
+			Mem_Free( material );
+		}
+		else link = &material->next;
 	}
 }
 
