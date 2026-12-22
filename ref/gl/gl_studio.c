@@ -78,6 +78,7 @@ typedef struct
 	sortedmesh_t	meshes[MAXSTUDIOMESHES];	// sorted meshes
 	vec3_t		verts[MAXSTUDIOVERTS];
 	vec3_t		norms[MAXSTUDIOVERTS];
+	vec3_t		specnorms[MAXSTUDIOVERTS];
 
 	// lighting state
 	float		ambientlight;
@@ -123,6 +124,9 @@ typedef struct
 CVAR_DEFINE_AUTO( r_studio_sort_textures, "0", FCVAR_GLCONFIG, "change draw order for additive meshes" );
 CVAR_DEFINE_AUTO( r_studio_drawelements, "1", FCVAR_GLCONFIG, "use glDrawElements for studiomodels" );
 CVAR_DEFINE_AUTO( r_studio_builtin_renderer, "0", 0, "use built-in studio model renderer instead of the one provided by client library (debugging)" );
+CVAR_DEFINE_AUTO( r_studio_specular, "0", FCVAR_GLCONFIG, "enable directional specular highlights on studio models" );
+CVAR_DEFINE_AUTO( r_studio_specular_intensity, "0.5", FCVAR_GLCONFIG, "studio directional specular intensity" );
+CVAR_DEFINE_AUTO( r_studio_specular_power, "32", FCVAR_GLCONFIG, "studio directional specular shininess" );
 static cvar_t			*cl_righthand = NULL;
 
 static r_studio_interface_t	*pStudioDraw;
@@ -1429,12 +1433,57 @@ static void R_LightLambert( vec4_t light[MAX_LOCALLIGHTS], const vec3_t normal, 
 	}
 }
 
+static void R_StudioAddDirectionalSpecular( short *ptricmds, int flags, byte *color )
+{
+	vec3_t lightDir, viewDir, halfDir;
+	float ndoth, specular;
+
+	if( !r_studio_specular.value || g_studio.rendermode != kRenderNormal )
+		return;
+
+	if( RI.currententity->curstate.renderfx == kRenderFxGlowShell ||
+		FBitSet( flags, STUDIO_NF_ADDITIVE|STUDIO_NF_CHROME|STUDIO_NF_FULLBRIGHT|STUDIO_NF_FLATSHADE ))
+		return;
+
+	VectorScale( g_studio.lightvec, -1.0f, lightDir );
+	if( VectorNormalize( lightDir ) <= 0.0001f )
+		return;
+
+	VectorSubtract( RI.rvp.vieworigin, g_studio.verts[ptricmds[0]], viewDir );
+	if( VectorNormalize( viewDir ) <= 0.0001f )
+		return;
+
+	VectorAdd( lightDir, viewDir, halfDir );
+	if( VectorNormalize( halfDir ) <= 0.0001f )
+		return;
+
+	ndoth = bound( 0.0f, DotProduct( g_studio.specnorms[ptricmds[1]], halfDir ), 1.0f );
+	if( ndoth <= 0.0f )
+		return;
+
+	specular = bound( 0.0f, r_studio_specular_intensity.value, 4.0f ) *
+		pow( ndoth, bound( 1.0f, r_studio_specular_power.value, 128.0f ));
+	if( specular <= 0.0f )
+		return;
+
+	for( int i = 0; i < 3; i++ )
+	{
+		float c = LinearGammaTable( color[i] * 4 ) + specular * g_studio.lightcolor[i] * 1023.0f;
+
+		if( c >= 1023.0f )
+			color[i] = 255;
+		else
+			color[i] = ScreenGammaTable( c ) >> 2;
+	}
+}
+
 static void R_StudioSetColorArray( short *ptricmds, vec3_t *pstudionorms, byte *color )
 {
 	float	*lv = (float *)g_studio.lightvalues[ptricmds[1]];
 
 	color[3] = tr.blend * 255;
 	R_LightLambert( g_studio.lightpos[ptricmds[0]], pstudionorms[ptricmds[1]], lv, color );
+	R_StudioAddDirectionalSpecular( ptricmds, g_nFaceFlags, color );
 }
 
 static void R_StudioSetColorBegin( short *ptricmds, vec3_t *pstudionorms )
@@ -2003,6 +2052,8 @@ static void R_StudioDrawPoints( void )
 		{
 			R_StudioComputeSkinMatrix( &pnormweight[i], skinMat );
 			Matrix3x4_VectorRotate( skinMat, pstudionorms[i], g_studio.norms[i] );
+			VectorCopy( g_studio.norms[i], g_studio.specnorms[i] );
+			VectorNormalize( g_studio.specnorms[i] );
 		}
 	}
 	else
@@ -2012,6 +2063,12 @@ static void R_StudioDrawPoints( void )
 
 		for( int i = 0; i < numverts; i++ )
 			R_LightStrength( pvertbone[i], pstudioverts[i], g_studio.lightpos[i] );
+
+		for( int i = 0; i < numnorms; i++ )
+		{
+			Matrix3x4_VectorRotate( g_studio.bonestransform[pnormbone[i]], pstudionorms[i], g_studio.specnorms[i] );
+			VectorNormalize( g_studio.specnorms[i] );
+		}
 	}
 
 	// generate shared normals for properly scaling glowing shell
