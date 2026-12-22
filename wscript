@@ -74,8 +74,9 @@ class Subproject:
 		return True
 
 class RefDll:
-	def __init__(self, name, default, key = None, all_renderers = True):
+	def __init__(self, name, readable, default, key = None, all_renderers = True):
 		self.name = name
+		self.readable = readable
 		self.default = default
 		self.dest = key if key else name.upper()
 		self.all_renderers = all_renderers
@@ -101,7 +102,15 @@ class RefDll:
 		env[self.dest] = (force and self.all_renderers) or opts.__dict__[self.dest]
 
 	def register_define(self, conf):
-		conf.define_cond('XASH_REF_%s_ENABLED' % self.dest, conf.env[self.dest])
+		short_names = conf.get_define('XASH_REF_SHORT_NAMES') or ''
+		long_names = conf.get_define('XASH_REF_LONG_NAMES') or ''
+
+		if conf.env[self.dest]:
+			short_names += '"%s",' % self.name
+			long_names += '"%s",' % self.readable
+
+		conf.define('XASH_REF_SHORT_NAMES', short_names, quote = False)
+		conf.define('XASH_REF_LONG_NAMES', long_names, quote = False)
 
 SUBDIRS = [
 	# always configured and built
@@ -160,14 +169,15 @@ SUBDIRS = [
 	Subproject('ref/gl/gnm_shim',            lambda x: x.env.CLIENT and x.env.GL and x.env.DEST_OS == 'ps4'),
 ]
 
+# ordering is important, the engine tries renderers in this order
 REFDLLS = [
-	RefDll('soft', False, all_renderers = False),
-	RefDll('gl', True),
-	RefDll('gles1', False, 'NANOGL'),
-	RefDll('gles2', False, 'GLWES'),
-	RefDll('gl4es', False),
-	RefDll('gles3compat', False, 'GLES3COMPAT'),
-	RefDll('null', False),
+	RefDll('gl', 'OpenGL', True),
+	RefDll('gles1', 'GLES1 (NanoGL)', False, 'NANOGL'),
+	RefDll('gles2', 'GLES2 (gl-wes-v2)', False, 'GLWES'),
+	RefDll('gl4es', 'GL4ES', False),
+	RefDll('gles3compat', 'GLES3 (gl2_shim)', False, 'GLES3COMPAT'),
+	RefDll('soft', 'Software', False, all_renderers = False),
+	RefDll('null', 'Null', False),
 ]
 
 def options(opt):

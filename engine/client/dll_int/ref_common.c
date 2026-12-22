@@ -690,55 +690,17 @@ static void SetFullscreenModeFromCommandLine( void )
 
 static void R_CollectRendererNames( void )
 {
-	// ordering is important!
-	static const char *short_names[] =
-	{
-#if XASH_REF_GL_ENABLED
-		"gl",
-#endif
-#if XASH_REF_NANOGL_ENABLED
-		"gles1",
-#endif
-#if XASH_REF_GLWES_ENABLED
-		"gles2",
-#endif
-#if XASH_REF_GL4ES_ENABLED
-		"gl4es",
-#endif
-#if XASH_REF_GLES3COMPAT_ENABLED
-		"gles3compat",
-#endif
-#if XASH_REF_SOFT_ENABLED
-		"soft",
-#endif
-	};
+	// ordering is set by REFDLLS in wscript
+	static const char *short_names[] = { XASH_REF_SHORT_NAMES NULL };
+	static const char *long_names[ARRAYSIZE( short_names )] = { XASH_REF_LONG_NAMES NULL };
 
-	// ordering is important here too!
-	static const char *long_names[ARRAYSIZE( short_names )] =
-	{
-#if XASH_REF_GL_ENABLED
-		"OpenGL",
-#endif
-#if XASH_REF_NANOGL_ENABLED
-		"GLES1 (NanoGL)",
-#endif
-#if XASH_REF_GLWES_ENABLED
-		"GLES2 (gl-wes-v2)",
-#endif
-#if XASH_REF_GL4ES_ENABLED
-		"GL4ES",
-#endif
-#if XASH_REF_GLES3COMPAT_ENABLED
-		"GLES3 (gl2_shim)",
-#endif
-#if XASH_REF_SOFT_ENABLED
-		"Software",
-#endif
-	};
-
-	ref.num_renderers = ARRAYSIZE( short_names );
+	ref.num_renderers = ARRAYSIZE( short_names ) - 1;
 	ref.short_names = short_names;
 	ref.long_names = long_names;
+
+	// ref_null is always last, it's never offered to the user nor used as a fallback
+	if( ref.num_renderers > 0 && !Q_strcmp( short_names[ref.num_renderers - 1], "null" ))
+		ref.num_renderers--;
 }
 
 qboolean R_Init( void )
