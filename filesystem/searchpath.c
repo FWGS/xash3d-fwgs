@@ -1086,17 +1086,34 @@ qboolean FS_IsArchiveExtensionSupported( const char *ext, uint flags )
 	return false;
 }
 
-searchpath_t *FS_GetArchiveByName( const char *name, searchpath_t *prev )
+static searchpath_t *FS_FindArchiveByName( const char *name, searchpath_t *sp, qboolean untrusted )
 {
-	searchpath_t *sp = prev ? prev->next : fs_searchpaths;
-
 	for( ; sp; sp = sp->next )
 	{
+		if( FBitSet( sp->flags, FS_UNTRUSTED_PATH ) != ( untrusted ? FS_UNTRUSTED_PATH : 0 ))
+			continue;
+
 		if( !Q_stricmp( COM_FileWithoutPath( sp->filename ), name ))
 			return sp;
 	}
 
 	return NULL;
+}
+
+searchpath_t *FS_GetArchiveByName( const char *name, searchpath_t *prev )
+{
+	searchpath_t *sp = prev ? prev->next : fs_searchpaths;
+
+	// downloaded archives go after all others
+	if( prev && FBitSet( prev->flags, FS_UNTRUSTED_PATH ))
+		return FS_FindArchiveByName( name, sp, true );
+
+	searchpath_t *found = FS_FindArchiveByName( name, sp, false );
+
+	if( found )
+		return found;
+
+	return FS_FindArchiveByName( name, fs_searchpaths, true );
 }
 
 int FS_FindFileInArchive( searchpath_t *sp, const char *path, char *truepath, size_t len )

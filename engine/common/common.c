@@ -40,6 +40,9 @@ static const char *const file_exts[] =
 
 	// ban mobile archives
 	"apk", "ipa",
+
+	// ban archives that would be mounted with everything inside them, only WADs are allowed
+	"pak", "pk3",
 };
 
 static int idum = 0;
@@ -981,6 +984,9 @@ void Test_RunCommon( void )
 	TASSERT_EQi( COM_IsSafeFileToDownload( "media/StartupVids.txt" ), false );
 	TASSERT_EQi( COM_IsSafeFileToDownload( "./media//STARTUPVIDS.TXT" ), false );
 	TASSERT_EQi( COM_IsSafeFileToDownload( "media/credits.txt" ), true );
+	TASSERT_EQi( COM_IsSafeFileToDownload( "pak0.pak" ), false );
+	TASSERT_EQi( COM_IsSafeFileToDownload( "Maps.PK3" ), false );
+	TASSERT_EQi( COM_IsSafeFileToDownload( "halflife.wad" ), true );
 
 	Msg( "Checking LZSS_Decompress...\n" );
 	Test_LZSS();

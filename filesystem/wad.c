@@ -133,6 +133,21 @@ static const char *W_ExtFromType( signed char lumptype )
 
 /*
 ===========
+W_IsTypeAllowed
+
+Downloaded wads can only provide map textures
+===========
+*/
+static qboolean W_IsTypeAllowed( const searchpath_t *search, signed char lumptype )
+{
+	if( !FBitSet( search->flags, FS_UNTRUSTED_PATH ))
+		return true;
+
+	return lumptype == TYP_MIPTEX || lumptype == TYP_DDSTEX;
+}
+
+/*
+===========
 W_FindLump
 
 Serach for already existed lump
@@ -173,50 +188,31 @@ static dlumpinfo_t *W_FindLump( wfile_t *wad, const char *name, const signed cha
 	return NULL;
 }
 
+typedef struct wadsortlump_s
+{
+	dlumpinfo_t lump;
+	int index;
+} wadsortlump_t;
+
 /*
 ====================
-W_AddFileToWad
+W_SortLumps
 
-Add a file to the list of files contained into a package
-and sort LAT in alpha-bethical order
+Must match the order W_FindLump expects: by name, then higher types first, duplicates in file order
 ====================
 */
-static dlumpinfo_t *W_AddFileToWad( const char *wadfile, const char *name, wfile_t *wad, dlumpinfo_t *newlump )
+static int W_SortLumps( const void *_a, const void *_b )
 {
-	dlumpinfo_t *plump;
+	const wadsortlump_t *a = _a, *b = _b;
+	int diff = Q_stricmp( a->lump.name, b->lump.name );
 
-	// look for the slot we should put that file into (binary search)
-	int left = 0;
-	int right = wad->numlumps - 1;
+	if( diff )
+		return diff;
 
-	while( left <= right )
-	{
-		int middle = ( left + right ) / 2;
-		int diff = Q_stricmp( wad->lumps[middle].name, name );
+	if( a->lump.type != b->lump.type )
+		return b->lump.type - a->lump.type;
 
-		if( !diff )
-		{
-			if( wad->lumps[middle].type < newlump->type )
-				diff = 1;
-			else if( wad->lumps[middle].type > newlump->type )
-				diff = -1;
-			else Con_Reportf( S_WARN "Wad %s contains the file %s several times\n", wadfile, name );
-		}
-
-		// If we're too far in the list
-		if( diff > 0 ) right = middle - 1;
-		else left = middle + 1;
-	}
-
-	// we have to move the right of the list by one slot to free the one we need
-	plump = &wad->lumps[left];
-	memmove( plump + 1, plump, ( wad->numlumps - left ) * sizeof( *plump ));
-	wad->numlumps++;
-
-	*plump = *newlump;
-	memcpy( plump->name, name, sizeof( plump->name ));
-
-	return plump;
+	return a->index - b->index;
 }
 
 /*
@@ -366,11 +362,8 @@ static wfile_t *W_Open( const char *filename, int *error, uint flags )
 		srclumps[i].size = LittleLong( srclumps[i].size );
 	}
 
-	// starting to add lumps
-	wad->lumps = (dlumpinfo_t *)Mem_Calloc( wad->mempool, lat_size );
-	wad->numlumps = 0;
+	wadsortlump_t *sorted = (wadsortlump_t *)Mem_Malloc( wad->mempool, lumpcount * sizeof( *sorted ));
 
-	// sort lumps for binary search
 	for( int i = 0; i < lumpcount; i++ )
 	{
 		char name[16];
@@ -384,14 +377,32 @@ static wfile_t *W_Open( const char *filename, int *error, uint flags )
 		if( k ) name[Q_strlen( name ) - k] = '!';
 
 		// check for Quake 'conchars' issues (only lmp loader really allows to read this lame pic)
-		if( srclumps[i].type == 68 && !Q_stricmp( srclumps[i].name, "conchars" ))
+		if( srclumps[i].type == 68 && !Q_stricmp( name, "conchars" ))
 			srclumps[i].type = TYP_GFXPIC;
 
-		W_AddFileToWad( filename, name, wad, &srclumps[i] );
+		sorted[i].lump = srclumps[i];
+		sorted[i].index = i;
+		memcpy( sorted[i].lump.name, name, sizeof( sorted[i].lump.name ));
 	}
 
 	// release source lumps
 	Mem_Free( srclumps );
+
+	// sort lumps for binary search
+	qsort( sorted, lumpcount, sizeof( *sorted ), W_SortLumps );
+
+	wad->lumps = (dlumpinfo_t *)Mem_Malloc( wad->mempool, lat_size );
+	wad->numlumps = lumpcount;
+
+	for( int i = 0; i < lumpcount; i++ )
+	{
+		wad->lumps[i] = sorted[i].lump;
+
+		if( i > 0 && wad->lumps[i - 1].type == wad->lumps[i].type && !Q_stricmp( wad->lumps[i - 1].name, wad->lumps[i].name ))
+			Con_Reportf( S_WARN "%s: %s contains the file %s several times\n", __func__, filename, wad->lumps[i].name );
+	}
+
+	Mem_Free( sorted );
 
 	// and leave the file open
 	return wad;
@@ -436,7 +447,7 @@ static int FS_FindFile_WAD( searchpath_t *search, const char *path, char *fixedn
 	string shortname;
 
 	// quick reject by filetype
-	if( type == TYP_NONE )
+	if( type == TYP_NONE || !W_IsTypeAllowed( search, type ))
 		return -1;
 
 	COM_ExtractFilePath( path, wadname );
@@ -521,6 +532,9 @@ static void FS_Search_WAD( searchpath_t *search, stringlist_t *list, const char 
 		if( type != TYP_ANY && search->wad->lumps[i].type != type )
 			continue;
 
+		if( !W_IsTypeAllowed( search, search->wad->lumps[i].type ))
+			continue;
+
 		// build the lumpname with image suffix (if present)
 		Q_strncpy( temp, search->wad->lumps[i].name, sizeof( temp ));
 
@@ -601,7 +615,7 @@ static byte *W_ReadLump( searchpath_t *search, const char *path, int pack_ind, f
 		return NULL;
 	}
 
-	buf = (byte *)pfnAlloc( lump->disksize );
+	buf = (byte *)pfnAlloc((size_t)lump->disksize + 1 );
 	if( unlikely( !buf ))
 	{
 		Con_Reportf( S_ERROR "%s: can't alloc %d bytes, no free memory\n", __func__, lump->disksize );
@@ -609,6 +623,7 @@ static byte *W_ReadLump( searchpath_t *search, const char *path, int pack_ind, f
 		return NULL;
 	}
 
+	buf[lump->disksize] = '\0';
 	size = FS_Read( wad->handle, buf, lump->disksize );
 	FS_Seek( wad->handle, oldpos, SEEK_SET );
 
