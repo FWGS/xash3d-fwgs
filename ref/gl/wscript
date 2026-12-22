@@ -24,6 +24,14 @@ def configure(conf):
 	if conf.env.DEST_OS2 == 'android':
 		conf.check_cc(lib='log')
 
+	# ref_metal, see ref/gl/mtl_shim
+	if conf.env.METAL:
+		if conf.env.DEST_OS != 'darwin' or conf.env.IOS:
+			conf.fatal('The Metal renderer is only supported on macOS')
+
+		for i in ['Metal', 'QuartzCore', 'Foundation', 'AppKit']:
+			conf.check(features='c cprogram', framework=i, uselib_store=i, msg='Checking for %s framework' % i)
+
 def build(bld):
 	libs = [ 'ref_common', 'engine_includes', 'werror', 'yy_thunks' ]
 	# on PSVita do not link any libraries that are already in the main executable, but add the includes target
@@ -64,6 +72,12 @@ def build(bld):
 			'enable':  bld.env.GLES3COMPAT,
 			'libs':    [],
 			'defines': ['XASH_GLES3COMPAT=1'],
+		},
+		# OpenGL over Metal, see ref/gl/mtl_shim
+		'ref_metal': {
+			'enable':  bld.env.METAL,
+			'libs':    ['mtl_shim', 'Metal', 'QuartzCore', 'Foundation', 'AppKit'],
+			'defines': ['XASH_METAL=1'],
 		},
 	}
 

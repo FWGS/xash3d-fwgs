@@ -1175,7 +1175,11 @@ void R_EndFrame( void )
 #if XASH_WIN32
 	R_NudgePresent();
 #endif
+#if XASH_METAL
+	MTL_ShimEndFrame( gl_vsync->value, gl_frame_delay.value );
+#else
 	gEngfuncs.GL_SwapBuffers();
+#endif
 }
 
 /*
