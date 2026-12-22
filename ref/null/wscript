@@ -10,7 +10,7 @@ def configure(conf):
 
 def build(bld):
 	bld.shlib(
-		source   = 'r_context.c',
+		source   = bld.path.ant_glob('*.c'),
 		target   = 'ref_null',
 		defines  = 'REF_DLL',
 		features = 'format',
