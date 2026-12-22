@@ -618,15 +618,22 @@ static void CL_ParseCustomization( sizebuf_t *msg )
 	Q_strncpy( pRes->szFileName, MSG_ReadString( msg ), sizeof( pRes->szFileName ));
 	pRes->nIndex = MSG_ReadShort( msg );
 	pRes->nDownloadSize = MSG_ReadLong( msg );
-	pRes->ucFlags = MSG_ReadByte( msg ) & ~RES_WASMISSING;
+	pRes->ucFlags = MSG_ReadByte( msg );
 	pRes->pNext = pRes->pPrev = NULL;
 
 	if( FBitSet( pRes->ucFlags, RES_CUSTOM ))
 		MSG_ReadBytes( msg, pRes->rgucMD5_hash, sizeof( pRes->rgucMD5_hash ), 16 );
 	pRes->playernum = i;
 
-	if( !CL_CheckResourceType( pRes ))
+	if( !COM_IsCustomDecalResource( pRes ))
+	{
+		Con_Printf( S_WARN "Ignoring customization %s for player %i: not a custom decal\n", pRes->szFileName, i );
+		Mem_Free( pRes );
 		return;
+	}
+
+	// the rest of the flags is our own download state, never trust the server with it
+	pRes->ucFlags = RES_CUSTOM;
 
 	if( !cl_allow_download.value )
 	{

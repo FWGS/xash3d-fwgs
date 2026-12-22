@@ -694,6 +694,7 @@ void Host_FinalizeConfig( file_t *f, const char *config );
 // custom.c
 //
 void COM_ClearCustomizationList( customization_t *pHead, qboolean bCleanDecals );
+qboolean COM_IsCustomDecalResource( const resource_t *pResource );
 qboolean COM_CreateCustomization( customization_t *pHead, resource_t *pRes, int playernum, int flags, customization_t **pCust, int *nLumps );
 int COM_SizeofResourceList( resource_t *pList, resourceinfo_t *ri );
 

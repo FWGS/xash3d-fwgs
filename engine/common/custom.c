@@ -78,18 +78,26 @@ void COM_ClearCustomizationList( customization_t *pHead, qboolean bCleanDecals )
 	pHead->pNext = NULL;
 }
 
+qboolean COM_IsCustomDecalResource( const resource_t *pResource )
+{
+	if( pResource->type != t_decal || !FBitSet( pResource->ucFlags, RES_CUSTOM ))
+		return false;
+
+	// HPAK refuses to store anything outside of these limits
+	return pResource->nDownloadSize >= HPAK_ENTRY_MIN_SIZE && pResource->nDownloadSize <= HPAK_ENTRY_MAX_SIZE;
+}
+
 qboolean COM_CreateCustomization( customization_t *pListHead, resource_t *pResource, int playernumber, int flags, customization_t **pOut, int *nLumps )
 {
 	qboolean		bError = false;
 
 	if( pOut ) *pOut = NULL;
 
+	if( !COM_IsCustomDecalResource( pResource ))
+		return false;
+
 	customization_t	*pCust = Z_Calloc( sizeof( customization_t ));
 	pCust->resource = *pResource;
-
-	if( pResource->nDownloadSize <= 0 )
-		goto CustomizationError;
-
 	pCust->bInUse = true;
 
 	if( FBitSet( flags, FCUST_FROMHPAK ))
@@ -112,31 +120,18 @@ qboolean COM_CreateCustomization( customization_t *pListHead, resource_t *pResou
 	if( bError )
 		goto CustomizationError;
 
-	if( FBitSet( pCust->resource.ucFlags, RES_CUSTOM ) && pCust->resource.type == t_decal )
+	pCust->resource.playernum = playernumber;
+
+	if( CustomDecal_Validate( pResource->szFileName, pCust->pBuffer, pResource->nDownloadSize ) && !FBitSet( flags, FCUST_IGNOREINIT ))
 	{
-		pCust->resource.playernum = playernumber;
+		pCust->bTranslated = true;
+		pCust->nUserData1 = 0;
+		pCust->nUserData2 = 7;
 
-		if( CustomDecal_Validate( pResource->szFileName, pCust->pBuffer, pResource->nDownloadSize ))
-		{
-			if( !FBitSet( flags, FCUST_IGNOREINIT ))
-			{
-				if( pResource->nDownloadSize >= HPAK_ENTRY_MIN_SIZE && pResource->nDownloadSize <= HPAK_ENTRY_MAX_SIZE )
-				{
-					pCust->bTranslated = true;
-					pCust->nUserData1 = 0;
-					pCust->nUserData2 = 7;
-
-					if( !FBitSet( flags, FCUST_WIPEDATA ))
-						pCust->pInfo = CustomDecal_LoadImage( pResource->szFileName, pCust->pBuffer, pCust->resource.nDownloadSize );
-					else pCust->pInfo = NULL;
-					if( nLumps ) *nLumps = 1;
-				}
-				else
-				{
-					Con_Printf( S_WARN "Ignoring custom decal \"%s\": wrong size (%i bytes)\n", pResource->szFileName, pResource->nDownloadSize );
-				}
-			}
-		}
+		if( !FBitSet( flags, FCUST_WIPEDATA ))
+			pCust->pInfo = CustomDecal_LoadImage( pResource->szFileName, pCust->pBuffer, pCust->resource.nDownloadSize );
+		else pCust->pInfo = NULL;
+		if( nLumps ) *nLumps = 1;
 	}
 
 	if( pOut ) *pOut = pCust;

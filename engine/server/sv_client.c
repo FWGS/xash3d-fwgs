@@ -3534,8 +3534,9 @@ static void SV_ParseResourceList( sv_client_t *cl, sizebuf_t *msg )
 		if( FBitSet( resource->ucFlags, RES_CUSTOM ))
 			MSG_ReadBytes( msg, resource->rgucMD5_hash, sizeof( resource->rgucMD5_hash ), 16 );
 
-		if( !COM_ResourceTypeSupported( resource->type ) || resource->nDownloadSize > 1024 * 1024 * 1024 )
+		if( !COM_IsCustomDecalResource( resource ))
 		{
+			Con_Reportf( S_ERROR "%s: %s sent non-decal customization %s\n", __func__, cl->name, resource->szFileName );
 			Mem_Free( resource );
 			SV_ClearResourceList( &cl->resourcesneeded );
 			SV_ClearResourceList( &cl->resourcesonhand );
