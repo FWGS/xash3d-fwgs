@@ -442,6 +442,8 @@ static void CL_ReadDemoUserCmd( qboolean discard )
 
 		// save last usercmd
 		cl.cmd = pcmd->cmd;
+
+		CL_WriteDemoUserCmd( outgoing_sequence, &pcmd->cmd );
 	}
 }
 

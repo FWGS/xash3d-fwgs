@@ -802,6 +802,8 @@ static void DEM_GS_ReadUserCmd( sizebuf_t *msg )
 	cls.netchan.outgoing_sequence = outgoing_sequence;
 	cl.cmd = cmd;
 	demo.usercmds = true;
+
+	CL_WriteDemoUserCmd( outgoing_sequence, &cmd );
 }
 
 /*
