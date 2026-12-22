@@ -1477,7 +1477,7 @@ static void R_StudioAddDirectionalSpecular( short *ptricmds, int flags, byte *co
 		if( c >= 1023.0f )
 			color[i] = 255;
 		else
-			color[i] = ScreenGammaTable( c ) >> 2;
+			color[i] = ScreenGammaTable((uint)c) >> 2;
 	}
 }
 
