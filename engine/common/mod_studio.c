@@ -40,16 +40,18 @@ typedef struct mstudiocache_s
 } mstudiocache_t;
 
 #if XASH_LOW_MEMORY == 0
-#define STUDIO_CACHESIZE		64
-#define STUDIO_CACHE_HULLS		(STUDIO_CACHESIZE * 24)
+#define STUDIO_CACHESIZE   64
+#define STUDIO_CACHE_HULLS (STUDIO_CACHESIZE * 24) // so with player models the ring wraps before a pool overflow flushes the whole cache
 #elif XASH_LOW_MEMORY == 1
-#define STUDIO_CACHESIZE		16
-#define STUDIO_CACHE_HULLS		256
+#define STUDIO_CACHESIZE   16
+#define STUDIO_CACHE_HULLS 256
 #elif XASH_LOW_MEMORY == 2
-#define STUDIO_CACHESIZE		16
-#define STUDIO_CACHE_HULLS		MAXSTUDIOBONES
+#define STUDIO_CACHESIZE   16
+#define STUDIO_CACHE_HULLS MAXSTUDIOBONES
 #endif
-#define STUDIO_CACHEMASK		(STUDIO_CACHESIZE - 1)
+#define STUDIO_CACHEMASK   (STUDIO_CACHESIZE - 1)
+
+STATIC_ASSERT( STUDIO_CACHE_HULLS >= MAXSTUDIOBONES, "studio cache can't fit a model with MAXSTUDIOBONES hitboxes" );
 
 // trace global variables
 static sv_blending_interface_t	*pBlendAPI = NULL;
@@ -385,8 +387,11 @@ hull_t *Mod_HullForStudio( model_t *model, float frame, int sequence, vec3_t ang
 	*numhitboxes = 0; // assume error
 
 	mod_studiohdr = Mod_StudioExtradata( model );
-	if( !mod_studiohdr || mod_studiohdr->numhitboxes <= 0 )
+	if( !mod_studiohdr )
 		return NULL; // probably not a studiomodel
+
+	if( mod_studiohdr->numhitboxes <= 0 )
+		return studio_hull;
 
 	qboolean bSkipShield = SV_IsValidEdict( pEdict ) && pEdict->v.gamestate == 1;
 
@@ -412,37 +417,35 @@ hull_t *Mod_HullForStudio( model_t *model, float frame, int sequence, vec3_t ang
 	pBlendAPI->SV_StudioSetupBones( model, frame, sequence, angles2, origin, pcontroller, pblending, -1, pEdict );
 	mstudiobbox_t *phitbox = (mstudiobbox_t *)((byte *)mod_studiohdr + mod_studiohdr->hitboxindex);
 
-	int numhitboxes_clamped = Q_min( mod_studiohdr->numhitboxes, MAXSTUDIOBONES );
-	int out = 0;
+	int count = Q_min( mod_studiohdr->numhitboxes, MAXSTUDIOBONES );
 
-	for( int i = 0; i < numhitboxes_clamped; i++ )
+	// CS: the shield is the last hitbox of player models
+	if( bSkipShield )
+		count--;
+
+	for( int i = 0; i < count; i++ )
 	{
-		if( bSkipShield && i == 21 )
-			continue;	// CS stuff
-
 		if( world.version == QBSP2_VERSION )
-			studio_hull[out].clipnodes32 = (mclipnode32_t *)box_clipnodes32;
+			studio_hull[i].clipnodes32 = (mclipnode32_t *)box_clipnodes32;
 		else
-			studio_hull[out].clipnodes16 = (mclipnode16_t *)box_clipnodes16;
+			studio_hull[i].clipnodes16 = (mclipnode16_t *)box_clipnodes16;
 
-		studio_hull_hitgroup[out] = phitbox[i].group;
+		studio_hull_hitgroup[i] = phitbox[i].group;
 
-		int j = out * 6;
+		int j = i * 6;
 		Mod_SetStudioHullPlane( j + 0, phitbox[i].bone, 0, phitbox[i].bbmax[0], size );
 		Mod_SetStudioHullPlane( j + 1, phitbox[i].bone, 0, phitbox[i].bbmin[0], size );
 		Mod_SetStudioHullPlane( j + 2, phitbox[i].bone, 1, phitbox[i].bbmax[1], size );
 		Mod_SetStudioHullPlane( j + 3, phitbox[i].bone, 1, phitbox[i].bbmin[1], size );
 		Mod_SetStudioHullPlane( j + 4, phitbox[i].bone, 2, phitbox[i].bbmax[2], size );
 		Mod_SetStudioHullPlane( j + 5, phitbox[i].bone, 2, phitbox[i].bbmin[2], size );
-
-		out++;
 	}
 
 	// tell trace code about hitbox count
-	*numhitboxes = out;
+	*numhitboxes = count;
 
 	if( mod_studiocache.value )
-		Mod_AddToStudioCache( frame, sequence, angles, origin, size, pcontroller, pblending, model, out, bSkipShield );
+		Mod_AddToStudioCache( frame, sequence, angles, origin, size, pcontroller, pblending, model, count, bSkipShield );
 
 	return studio_hull;
 }
