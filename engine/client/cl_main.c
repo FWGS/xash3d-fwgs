@@ -842,7 +842,7 @@ static void CL_CreateCmd( void )
 	CL_PredictMovement( false );
 }
 
-void CL_WriteUsercmd( connprotocol_t proto, sizebuf_t *msg, int from, int to )
+static void CL_WriteUsercmd( connprotocol_t proto, sizebuf_t *msg, int from, int to )
 {
 	const usercmd_t nullcmd = { 0 };
 	const usercmd_t	*f;
@@ -939,7 +939,7 @@ static void CL_WritePacket( void )
 
 	// immediately add it to the demo, regardless if we send the message or not
 	if( cls.demorecording )
-		CL_WriteDemoUserCmd( cls.netchan.outgoing_sequence & CL_UPDATE_MASK );
+		CL_WriteDemoUserCmd( cls.netchan.outgoing_sequence, &pcmd->cmd );
 
 	if( !pcmd->heldback )
 	{

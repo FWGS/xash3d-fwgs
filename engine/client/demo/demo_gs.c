@@ -256,17 +256,18 @@ static void DEM_GS_WriteUserMessage( int size, byte *buffer )
 	FS_Write( cls.demorecfile, buffer, size );
 }
 
-static void DEM_GS_WriteUserCmd( int cmdnumber )
+static void DEM_GS_WriteUserCmd( int sequence, const usercmd_t *cmd )
 {
+	const usercmd_t nullcmd = { 0 };
 	sizebuf_t buf;
 	byte data[1024];
 
 	MSG_Init( &buf, "UserCmd", data, sizeof( data ));
 	MSG_WriteLong( &buf, DEM_EXT_SIGNATURE );
 	MSG_WriteLong( &buf, DEM_EXT_BUFFER_USERCMD );
-	MSG_WriteLong( &buf, cls.netchan.outgoing_sequence );
-	MSG_WriteLong( &buf, cmdnumber );
-	CL_WriteUsercmd( PROTO_CURRENT, &buf, -1, cmdnumber ); // always no delta, always in current protocol
+	MSG_WriteLong( &buf, sequence );
+	MSG_WriteLong( &buf, sequence & CL_UPDATE_MASK );
+	MSG_WriteDeltaUsercmd( &buf, &nullcmd, cmd );
 
 	DEM_GS_WriteUserMessage( MSG_GetNumBytesWritten( &buf ), data );
 }

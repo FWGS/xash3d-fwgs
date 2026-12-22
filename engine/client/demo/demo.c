@@ -313,10 +313,10 @@ void CL_WriteDemoMessage( qboolean startup, int start, sizebuf_t *msg )
 	}
 }
 
-void CL_WriteDemoUserCmd( int cmdnumber )
+void CL_WriteDemoUserCmd( int sequence, const usercmd_t *cmd )
 {
 	if( cls.demorecording && demo_record->WriteUserCmd )
-		demo_record->WriteUserCmd( cmdnumber );
+		demo_record->WriteUserCmd( sequence, cmd );
 }
 
 void GAME_EXPORT CL_WriteDemoUserMessage( int size, byte *buffer )

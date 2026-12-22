@@ -140,8 +140,10 @@ DEM_Xash_WriteUserCmd
 Writes the current user cmd
 ====================
 */
-static void DEM_Xash_WriteUserCmd( int cmdnumber )
+static void DEM_Xash_WriteUserCmd( int sequence, const usercmd_t *cmd )
 {
+	const usercmd_t nullcmd = { 0 };
+	int cmdnumber = sequence & CL_UPDATE_MASK;
 	sizebuf_t buf;
 	byte data[1024];
 
@@ -150,12 +152,12 @@ static void DEM_Xash_WriteUserCmd( int cmdnumber )
 
 	CL_WriteDemoCmdHeader( dem_usercmd, cls.demorecfile );
 
-	FS_Write( cls.demorecfile, &cls.netchan.outgoing_sequence, sizeof( int ));
+	FS_Write( cls.demorecfile, &sequence, sizeof( int ));
 	FS_Write( cls.demorecfile, &cmdnumber, sizeof( int ));
 
 	// write usercmd_t
 	MSG_Init( &buf, "UserCmd", data, sizeof( data ));
-	CL_WriteUsercmd( PROTO_CURRENT, &buf, -1, cmdnumber ); // always no delta, always in current protocol
+	MSG_WriteDeltaUsercmd( &buf, &nullcmd, cmd );
 
 	word bytes = MSG_GetNumBytesWritten( &buf );
 

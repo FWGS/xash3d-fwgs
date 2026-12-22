@@ -48,7 +48,7 @@ typedef struct demo_handler_s
 	void (*StopRecord)( file_t *file );
 	// file is either cls.demorecfile or the header
 	void (*WriteNetPacket)( file_t *file, int start, sizebuf_t *msg );
-	void (*WriteUserCmd)( int cmdnumber );
+	void (*WriteUserCmd)( int sequence, const usercmd_t *cmd );
 	void (*WriteUserMessage)( int size, byte *buffer );
 	void (*WriteJumpTime)( void );
 	void (*WriteClientData)( const client_data_t *cdata );
