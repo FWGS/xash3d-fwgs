@@ -1436,7 +1436,7 @@ static void R_LightLambert( vec4_t light[MAX_LOCALLIGHTS], const vec3_t normal, 
 static void R_StudioAddDirectionalSpecular( short *ptricmds, int flags, byte *color )
 {
 	vec3_t lightDir, viewDir, halfDir;
-	float ndoth, specular;
+	float ndotl, ndoth, specular;
 
 	if( !r_studio_specular.value || g_studio.rendermode != kRenderNormal )
 		return;
@@ -1447,6 +1447,10 @@ static void R_StudioAddDirectionalSpecular( short *ptricmds, int flags, byte *co
 
 	VectorScale( g_studio.lightvec, -1.0f, lightDir );
 	if( VectorNormalize( lightDir ) <= 0.0001f )
+		return;
+
+	ndotl = DotProduct( g_studio.specnorms[ptricmds[1]], lightDir );
+	if( ndotl <= 0.0f )
 		return;
 
 	VectorSubtract( RI.rvp.vieworigin, g_studio.verts[ptricmds[0]], viewDir );
