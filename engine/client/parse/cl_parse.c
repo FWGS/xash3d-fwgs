@@ -460,7 +460,10 @@ void CL_BatchResourceRequest( qboolean initialize )
 			CL_MoveToOnHandList( p );
 			break;
 		case t_world:
-			ASSERT( 0 );
+		default:
+			Con_Printf( S_WARN "Dropping invalid resource %s (type %d)\n", p->szFileName, p->type );
+			CL_RemoveFromResourceList( p );
+			Mem_Free( p );
 			break;
 		}
 	}
@@ -512,7 +515,7 @@ int CL_EstimateNeededResources( void )
 			}
 			break;
 		case t_world:
-			ASSERT( 0 );
+		default:
 			break;
 		}
 	}
@@ -614,6 +617,14 @@ static void CL_ParseCustomization( sizebuf_t *msg )
 	if( FBitSet( pRes->ucFlags, RES_CUSTOM ))
 		MSG_ReadBytes( msg, pRes->rgucMD5_hash, sizeof( pRes->rgucMD5_hash ), 16 );
 	pRes->playernum = i;
+
+	// player customizations are only valid for custom decals
+	if( pRes->type != t_decal )
+	{
+		Con_Printf( S_WARN "Ignoring invalid customization type %d from player %d\n", pRes->type, i );
+		Mem_Free( pRes );
+		return;
+	}
 
 	if( !cl_allow_download.value )
 	{
@@ -1431,6 +1442,13 @@ void CL_ParseResource( sizebuf_t *msg )
 	if( MSG_ReadOneBit( msg ))
 		MSG_ReadBytes( msg, pResource->rguc_reserved, sizeof( pResource->rguc_reserved ), sizeof( pResource->rguc_reserved ));
 
+	if( pResource->type >= t_world )
+	{
+		Con_Printf( S_WARN "Ignoring invalid resource %s (type %d)\n", pResource->szFileName, pResource->type );
+		Mem_Free( pResource );
+		return;
+	}
+
 	if( pResource->type == t_sound && pResource->nIndex >= MAX_SOUNDS )
 	{
 		Mem_Free( pResource );
@@ -1845,6 +1863,13 @@ void CL_ParseResourceList( sizebuf_t *msg, connprotocol_t proto )
 
 		if( MSG_ReadOneBit( msg ))
 			MSG_ReadBytes( msg, pResource->rguc_reserved, sizeof( pResource->rguc_reserved ), sizeof( pResource->rguc_reserved ));
+
+		if( pResource->type >= t_world )
+		{
+			Con_Printf( S_WARN "Ignoring invalid resource %s (type %d)\n", pResource->szFileName, pResource->type );
+			Mem_Free( pResource );
+			continue;
+		}
 
 		CL_AddToResourceList( pResource, &cl.resourcesneeded );
 	}

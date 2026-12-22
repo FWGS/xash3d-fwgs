@@ -3469,6 +3469,12 @@ qboolean CL_PrecacheResources( void )
 		if( pRes->type != t_model || pRes->nIndex != WORLD_INDEX )
 			continue;
 
+		if( FBitSet( pRes->ucFlags, RES_CUSTOM ))
+		{
+			Con_Printf( S_WARN "Ignoring custom resource %s as world model\n", pRes->szFileName );
+			continue;
+		}
+
 		cl.models[pRes->nIndex] = Mod_LoadWorld( pRes->szFileName, true );
 		SetBits( pRes->ucFlags, RES_PRECACHED );
 		cl.nummodels = 1;
@@ -3483,6 +3489,13 @@ qboolean CL_PrecacheResources( void )
 
 		if( pRes->type == t_model && pRes->szFileName[0] == '*' )
 		{
+			if( FBitSet( pRes->ucFlags, RES_CUSTOM ) || pRes->nIndex < 0 || pRes->nIndex >= ARRAYSIZE( cl.models ))
+			{
+				Con_Printf( S_WARN "Ignoring invalid submodel resource %s (index %d)\n", pRes->szFileName, pRes->nIndex );
+				SetBits( pRes->ucFlags, RES_PRECACHED );
+				continue;
+			}
+
 			cl.models[pRes->nIndex] = Mod_ForName( pRes->szFileName, false, false );
 			cl.nummodels = Q_max( cl.nummodels, pRes->nIndex + 1 );
 			SetBits( pRes->ucFlags, RES_PRECACHED );
@@ -3545,6 +3558,11 @@ qboolean CL_PrecacheResources( void )
 		case t_skin:
 			break;
 		case t_model:
+			if( FBitSet( pRes->ucFlags, RES_CUSTOM ))
+			{
+				Con_Printf( S_WARN "Ignoring custom model resource %s\n", pRes->szFileName );
+				break;
+			}
 			if( pRes->nIndex >= 0 && pRes->nIndex < ARRAYSIZE( cl.models ))
 			{
 				cl.nummodels = Q_max( cl.nummodels, pRes->nIndex + 1 );

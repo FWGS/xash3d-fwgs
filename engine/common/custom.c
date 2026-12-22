@@ -160,6 +160,9 @@ int COM_SizeofResourceList( resource_t *pList, resourceinfo_t *ri )
 
 	for( resource_t *p = pList->pNext; p != pList; p = p->pNext )
 	{
+		if( (unsigned)p->type >= ARRAYSIZE( ri->info ))
+			continue;
+
 		nSize += p->nDownloadSize;
 
 		if( p->type == t_model && p->nIndex == 1 )
