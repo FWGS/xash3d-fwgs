@@ -205,6 +205,13 @@ void FS_AddGameDirectory( const char *dir, uint flags )
 				continue;
 
 			Q_snprintf( fullpath, sizeof( fullpath ), "%s%s", dir, list.strings[i] );
+
+			if( FBitSet( flags, FS_UNTRUSTED_PATH ) && g_archives[j].type != SEARCHPATH_WAD )
+			{
+				Con_Printf( S_WARN "%s: not mounting %s, only WAD archives are allowed in %s\n", __func__, fullpath, dir );
+				continue;
+			}
+
 			FS_AddArchive_Fullpath( &g_archives[j], fullpath, flags );
 		}
 	}
@@ -371,10 +378,10 @@ void FS_AddGameHierarchy( const char *dir, uint flags )
 		FS_AllowDirectPaths( false );
 	}
 
-	if( is_game_dir )
+	if( is_game_dir && FBitSet( mount_flags, FS_MOUNT_DOWNLOADS ))
 	{
 		Q_snprintf( buf, sizeof( buf ), "%s" DEFAULT_DOWNLOADED_DIRECTORY_SUFFIX "/", dir );
-		FS_AddGameDirectory( buf, flags | FS_NOWRITE_PATH | FS_CUSTOM_PATH );
+		FS_AddGameDirectory( buf, flags | FS_NOWRITE_PATH | FS_CUSTOM_PATH | FS_UNTRUSTED_PATH );
 	}
 
 	Q_snprintf( buf, sizeof( buf ), "%s/", dir );

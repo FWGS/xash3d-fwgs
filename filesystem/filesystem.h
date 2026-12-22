@@ -45,16 +45,18 @@ enum
 	FS_GAMERODIR_PATH = BIT( 4 ), // gamedir but read-only
 	FS_EXEC_PATH      = BIT( 5 ), // this directory is allowed to have executable code
 	FS_MOUNTED_PATH   = BIT( 6 ), // _hd, _lv, _addon and localization folders of basedir and falldir
+	FS_UNTRUSTED_PATH = BIT( 7 ), // content came from network, only WADs are mounted from it
 
 	FS_SKIP_ARCHIVED_WADS = BIT( 16 ), // don't mount wads inside archives automatically
 	FS_LOAD_PACKED_WAD    = BIT( 17 ), // this wad is packed inside other archive
 
-	FS_MOUNT_HD    = BIT( 24 ), // mount high definition content folder
-	FS_MOUNT_LV    = BIT( 25 ), // mount low violence content folder
-	FS_MOUNT_ADDON = BIT( 26 ), // mount addon folder
-	FS_MOUNT_L10N  = BIT( 27 ), // mount localization folder
+	FS_MOUNT_HD        = BIT( 24 ), // mount high definition content folder
+	FS_MOUNT_LV        = BIT( 25 ), // mount low violence content folder
+	FS_MOUNT_ADDON     = BIT( 26 ), // mount addon folder
+	FS_MOUNT_L10N      = BIT( 27 ), // mount localization folder
+	FS_MOUNT_DOWNLOADS = BIT( 28 ), // mount downloaded content folder
 
-	FS_MOUNT_FLAGS = FS_MOUNT_HD | FS_MOUNT_LV | FS_MOUNT_ADDON | FS_MOUNT_L10N,
+	FS_MOUNT_FLAGS = FS_MOUNT_HD | FS_MOUNT_LV | FS_MOUNT_ADDON | FS_MOUNT_L10N | FS_MOUNT_DOWNLOADS,
 
 	FS_GAMEDIRONLY_SEARCH_FLAGS = FS_GAMEDIR_PATH | FS_CUSTOM_PATH | FS_GAMERODIR_PATH
 };

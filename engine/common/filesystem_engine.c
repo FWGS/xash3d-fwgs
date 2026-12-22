@@ -93,6 +93,9 @@ static uint32_t FS_MountFlags( void )
 	if( fs_mount_addon.value ) SetBits( flags, FS_MOUNT_ADDON );
 	if( fs_mount_l10n.value ) SetBits( flags, FS_MOUNT_L10N );
 
+	if( !Host_IsDedicated( ))
+		SetBits( flags, FS_MOUNT_DOWNLOADS );
+
 	return flags;
 }
 
