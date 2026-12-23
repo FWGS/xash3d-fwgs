@@ -3,6 +3,8 @@
 
 #include "server.h"    // bot bones and velocity: we are the host
 #include "mod_local.h"
+#include "triangleapi.h"
+#include "input.h"
 
 static CVAR_DEFINE_AUTO( bot_esp, "1", 0, "boxes on enemies" );
 static CVAR_DEFINE_AUTO( bot_aim, "0", 0, "aim assist" );
@@ -175,38 +177,222 @@ static void Cheat_Text( int cx, int y, const char *text, int r, int g, int b )
 	Con_DrawString( (int)( cx * sx ) - w / 2, (int)( y * sy ), text, color );
 }
 
-static void Cheat_Rect( int x, int y, int w, int h, int r, int g, int b )
+// HUD units -> real pixels
+#define SX( v ) (( v ) * refState.width / (float)clgame.scrInfo.iWidth )
+#define SY( v ) (( v ) * refState.height / (float)clgame.scrInfo.iHeight )
+
+// solid line in real pixels
+static void Cheat_Line( float x0, float y0, float x1, float y1, float width, int r, int g, int b, int a )
 {
-	CL_FillRGBABlend( x - 1, y - 1, w + 2, h + 2, 0, 0, 0, 180 ); // shadow
-	CL_FillRGBABlend( x, y, w, h, r, g, b, 255 );
+	float dx = x1 - x0, dy = y1 - y0, len = sqrt( dx * dx + dy * dy );
+	if( len < 0.5f ) return;
+	float nx = -dy / len * width * 0.5f, ny = dx / len * width * 0.5f;
+
+	ref.dllFuncs.GL_SetRenderMode( kRenderTransTexture );
+	ref.dllFuncs.GL_Bind( XASH_TEXTURE0, R_GetBuiltinTexture( REF_WHITE_TEXTURE ));
+	ref.dllFuncs.Begin( TRI_QUADS );
+	ref.dllFuncs.Color4ub( r, g, b, a );
+	ref.dllFuncs.Vertex3f( x0 + nx, y0 + ny, 0 );
+	ref.dllFuncs.Vertex3f( x1 + nx, y1 + ny, 0 );
+	ref.dllFuncs.Vertex3f( x1 - nx, y1 - ny, 0 );
+	ref.dllFuncs.Vertex3f( x0 - nx, y0 - ny, 0 );
+	ref.dllFuncs.End();
+	ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
 }
 
-static void Cheat_Line( int x0, int y0, int x1, int y1, int r, int g, int b )
+static void Cheat_Box( float x, float y, float w, float h, float t, int r, int g, int b )
 {
-	int steps = Q_max( abs( x1 - x0 ), abs( y1 - y0 )) / 2;
-	steps = bound( 1, steps, 600 );
-	for( int i = 0; i <= steps; i++ )
-		CL_FillRGBABlend( x0 + ( x1 - x0 ) * i / steps, y0 + ( y1 - y0 ) * i / steps, 2, 2, r, g, b, 200 );
+	Cheat_Line( x, y, x + w, y, t, r, g, b, 255 );
+	Cheat_Line( x, y + h, x + w, y + h, t, r, g, b, 255 );
+	Cheat_Line( x, y, x, y + h, t, r, g, b, 255 );
+	Cheat_Line( x + w, y, x + w, y + h, t, r, g, b, 255 );
 }
 
-static void Cheat_Circle( float fov, int bone )
+static void Cheat_Circle( float fov, int bone, qboolean silent )
 {
 	float dp, dy;
 	float half = ( cl.local.scr_fov > 1.0f ? cl.local.scr_fov : 90.0f ) * 0.5f;
-	if( fov <= 0.0f || fov >= 89.0f ) return;
-	float radius = tan( fov * M_PI / 180.0f ) / tan( half * M_PI / 180.0f ) * clgame.scrInfo.iWidth * 0.5f;
+	float cx = refState.width * 0.5f, cy = refState.height * 0.5f;
+	float radius = fov >= 89.0f ? cy : tan( fov * M_PI / 180.0f ) / tan( half * M_PI / 180.0f ) * cx;
+	radius = bound( 4.0f, radius, cy - 4.0f ); // wide cones stay visible
 	qboolean hit = Cheat_Target( fov, bone, &dp, &dy );
-	int r = hit ? 255 : 0, g = hit ? 40 : 255;
+	int r = hit ? 255 : ( silent ? 255 : 0 );
+	int g = hit ? 40 : ( silent ? 210 : 255 );
 
-	for( int i = 0; i < 180; i++ )
+	for( int i = 0; i < 96; i++ )
 	{
-		float a = i * ( M_PI * 2.0 / 180.0 );
-		CL_FillRGBABlend( clgame.scrInfo.iWidth / 2 + cos( a ) * radius,
-			clgame.scrInfo.iHeight / 2 + sin( a ) * radius, 2, 2, r, g, 40, 220 );
+		float a0 = i * ( M_PI * 2.0 / 96.0 ), a1 = ( i + 1 ) * ( M_PI * 2.0 / 96.0 );
+		Cheat_Line( cx + cos( a0 ) * radius, cy + sin( a0 ) * radius,
+			cx + cos( a1 ) * radius, cy + sin( a1 ) * radius, 2.0f, r, g, 40, 230 );
 	}
 }
 
-static void Cheat_DrawESP( void )
+// ---------------- menu ----------------
+
+static struct
+{
+	qboolean open, down, click;
+	int finger, tab;
+	float x, y, scale, ox, oy;
+} menu = { .finger = -1, .scale = 1.0f };
+
+static void Menu_Fill( float x, float y, float w, float h, int r, int g, int b, int a )
+{
+	float s = menu.scale;
+	float py = menu.oy + ( y + h * 0.5f ) * s;
+	Cheat_Line( menu.ox + x * s, py, menu.ox + ( x + w ) * s, py, h * s, r, g, b, a );
+}
+
+static void Menu_Text( float x, float y, const char *text )
+{
+	rgba_t white = { 255, 255, 255, 255 };
+	int w = 0, h = 0;
+	Con_DrawStringLen( text, &w, &h );
+	// y is the middle of the row
+	Con_DrawString( menu.ox + x * menu.scale, menu.oy + y * menu.scale - h / 2, text, white );
+}
+
+static qboolean Menu_Inside( float x, float y, float w, float h )
+{
+	float mx = ( menu.x - menu.ox ) / menu.scale, my = ( menu.y - menu.oy ) / menu.scale;
+	return mx >= x && mx <= x + w && my >= y && my <= y + h;
+}
+
+static void Menu_Check( float x, float y, const char *label, convar_t *var )
+{
+	if( menu.click && Menu_Inside( x, y, 370, 40 ))
+		Cvar_SetValue( var->name, var->value ? 0.0f : 1.0f );
+	Menu_Fill( x, y + 8, 24, 24, 45, 45, 45, 255 );
+	if( var->value ) Menu_Fill( x + 4, y + 12, 16, 16, 0, 200, 0, 255 );
+	Menu_Text( x + 34, y + 20, label );
+}
+
+static void Menu_Slider( float x, float y, const char *label, convar_t *var, float lo, float hi )
+{
+	if( menu.down && Menu_Inside( x - 10, y + 18, 340, 30 ))
+	{
+		float mx = ( menu.x - menu.ox ) / menu.scale;
+		float frac = bound( 0.0f, ( mx - x ) / 320.0f, 1.0f );
+		Cvar_SetValue( var->name, (int)( lo + ( hi - lo ) * frac + 0.5f ));
+	}
+	Menu_Text( x, y + 10, va( "%s {%.0f}", label, var->value ));
+	Menu_Fill( x, y + 28, 320, 12, 45, 45, 45, 255 );
+	Menu_Fill( x, y + 28, 320 * bound( 0.0f, ( var->value - lo ) / ( hi - lo ), 1.0f ), 12, 0, 150, 220, 255 );
+}
+
+static void Menu_Combo( float x, float y, const char *label, convar_t *var )
+{
+	if( menu.click && Menu_Inside( x, y + 18, 320, 30 ))
+		Cvar_SetValue( var->name, var->value ? 0.0f : 1.0f );
+	Menu_Text( x, y + 8, label );
+	Menu_Fill( x, y + 20, 320, 28, 50, 50, 50, 255 );
+	Menu_Text( x + 10, y + 34, var->value ? "Body" : "Head" );
+	Menu_Text( x + 300, y + 34, "v" );
+}
+
+static void Cheat_Menu( void )
+{
+	static const char *tabs[] = { "AIMBOT", "SILENT", "ESP" };
+	float W = refState.width, H = refState.height;
+
+	menu.scale = Q_min( W / 830.0f, H / 490.0f ) * 0.9f;
+	menu.ox = ( W - 830 * menu.scale ) * 0.5f;
+	menu.oy = ( H - 490 * menu.scale ) * 0.5f;
+
+	if( !menu.open )
+	{
+		// button in the top left quarter
+		float bx = W * 0.2f, by = 6, bw = 90, bh = 40;
+		rgba_t white = { 255, 255, 255, 255 };
+		Cheat_Line( bx, by + bh / 2, bx + bw, by + bh / 2, bh, 8, 90, 50, 200 );
+		Con_DrawString( bx + 20, by + 12, "MENU", white );
+		return;
+	}
+
+	Menu_Fill( 0, 0, 830, 490, 20, 20, 20, 235 );
+	Menu_Fill( 0, 0, 830, 40, 8, 90, 50, 255 );
+	Menu_Text( 14, 20, "Cheat" );
+	Menu_Fill( 790, 4, 34, 32, 200, 50, 50, 255 );
+	Menu_Text( 802, 20, "X" );
+	if( menu.click && Menu_Inside( 780, 0, 50, 40 )) menu.open = false;
+
+	for( int i = 0; i < 3; i++ )
+	{
+		float tx = i * 830.0f / 3, tw = 830.0f / 3;
+		if( menu.click && Menu_Inside( tx, 40, tw, 36 )) { menu.tab = i; menu.click = false; }
+		if( menu.tab == i ) Menu_Fill( tx, 40, tw, 36, 45, 45, 45, 255 );
+		else Menu_Fill( tx, 40, tw, 36, 10, 100, 60, 255 );
+		Menu_Text( tx + 100, 58, tabs[i] );
+	}
+	Menu_Fill( 12, 86, 806, 392, 30, 30, 30, 235 );
+
+	if( menu.tab == 0 )
+	{
+		Menu_Check( 30, 96, "Enable Aimbot", &bot_aim );
+		Menu_Check( 30, 146, "Aim Without Firing", &bot_aim_always );
+		Menu_Check( 30, 196, "Predict Target", &bot_aim_predict );
+		Menu_Check( 30, 246, "Show FOV Circles", &bot_aim_circle );
+		Menu_Combo( 450, 96, "Aim At", &bot_aim_bone );
+		Menu_Slider( 450, 160, "FOV", &bot_aim_fov, 1, 90 );
+		Menu_Slider( 450, 224, "Smooth", &bot_aim_smooth, 1, 20 );
+		Menu_Slider( 450, 288, "Predict (ms)", &bot_aim_lead, 0, 250 );
+	}
+	else if( menu.tab == 1 )
+	{
+		Menu_Check( 30, 96, "Enable Silent Aim", &bot_silent );
+		Menu_Check( 30, 146, "Show FOV Circles", &bot_aim_circle );
+		Menu_Combo( 450, 96, "Aim At", &bot_silent_bone );
+		Menu_Slider( 450, 160, "Silent FOV", &bot_silent_fov, 1, 90 );
+	}
+	else
+	{
+		Menu_Check( 30, 96, "Enable ESP", &bot_esp );
+		Menu_Check( 30, 146, "ESP Lines", &bot_esp_line );
+		Menu_Check( 30, 196, "ESP Names", &bot_esp_name );
+		Menu_Check( 30, 246, "ESP Distance", &bot_esp_dist );
+		Menu_Check( 450, 96, "Weapon / C4 / VIP", &bot_esp_tags );
+		Menu_Check( 450, 146, "Show Teammates", &bot_esp_team );
+	}
+}
+
+// called from IN_TouchEvent; returns true when the menu used the touch
+qboolean Cheat_Touch( touchEventType type, int finger, float x, float y )
+{
+	if( !SV_Active() || cls.key_dest != key_game || cls.state != ca_active )
+	{
+		menu.down = false;
+		menu.finger = -1;
+		return false;
+	}
+
+	float px = x * refState.width, py = y * refState.height;
+
+	if( type == event_down )
+	{
+		float bx = refState.width * 0.2f;
+		qboolean button = !menu.open && px >= bx && px <= bx + 90 && py <= 50;
+		if( !menu.open && !button ) return false;
+		if( menu.finger != -1 ) return true;
+		menu.finger = finger;
+		menu.x = px;
+		menu.y = py;
+		if( button ) menu.open = true;
+		else menu.down = menu.click = true;
+		return true;
+	}
+
+	if( finger != menu.finger ) return false; // let held sticks release
+	menu.x = px;
+	menu.y = py;
+	if( type == event_up )
+	{
+		menu.down = false;
+		menu.finger = -1;
+	}
+	return true;
+}
+
+static void Cheat_DrawWorld( void )
 {
 	vec3_t eye, top, bot, head;
 	int tx, ty, bx, by;
@@ -216,8 +402,8 @@ static void Cheat_DrawESP( void )
 
 	if( bot_aim_circle.value )
 	{
-		if( bot_aim.value ) Cheat_Circle( bot_aim_fov.value, (int)bot_aim_bone.value );
-		if( bot_silent.value ) Cheat_Circle( bot_silent_fov.value, (int)bot_silent_bone.value );
+		if( bot_aim.value ) Cheat_Circle( bot_aim_fov.value, (int)bot_aim_bone.value, false );
+		if( bot_silent.value ) Cheat_Circle( bot_silent_fov.value, (int)bot_silent_bone.value, true );
 	}
 	if( !bot_esp.value ) return;
 
@@ -246,16 +432,11 @@ static void Cheat_DrawESP( void )
 			&& ( Cheat_Visible( eye, head ) || Cheat_Visible( eye, e->origin )))
 		{ r = 40; g = 255; b = 90; }
 
-		// corner box
-		int lw = Q_max( w / 3, 3 ), lh = Q_max( h / 4, 3 );
-		CL_FillRGBABlend( x, ty, w, h, r, g, b, 28 );
-		Cheat_Rect( x, ty, lw, 2, r, g, b );           Cheat_Rect( x, ty, 2, lh, r, g, b );
-		Cheat_Rect( x + w - lw, ty, lw, 2, r, g, b );  Cheat_Rect( x + w - 2, ty, 2, lh, r, g, b );
-		Cheat_Rect( x, by - 2, lw, 2, r, g, b );       Cheat_Rect( x, by - lh, 2, lh, r, g, b );
-		Cheat_Rect( x + w - lw, by - 2, lw, 2, r, g, b ); Cheat_Rect( x + w - 2, by - lh, 2, lh, r, g, b );
+		Cheat_Box( SX( x ), SY( ty ), SX( w ), SY( h ), 4.0f, 0, 0, 0 ); // outline
+		Cheat_Box( SX( x ), SY( ty ), SX( w ), SY( h ), 2.0f, r, g, b );
 
 		if( bot_esp_line.value )
-			Cheat_Line( clgame.scrInfo.iWidth / 2, clgame.scrInfo.iHeight - 2, tx, by, r, g, b );
+			Cheat_Line( refState.width * 0.5f, refState.height, SX( tx ), SY( by ), 2.0f, r, g, b, 220 );
 
 		if( bot_esp_name.value )
 			Cheat_Text( tx, ty - 14, cl.players[i - 1].name, 255, 255, 255 );
@@ -284,6 +465,15 @@ static void Cheat_DrawESP( void )
 				Cheat_Text( tx, below, "C4", 255, 160, 30 );
 		}
 	}
+}
+
+static void Cheat_DrawESP( void )
+{
+	Cheat_Register();
+	if( !SV_Active( )) return;
+	Cheat_DrawWorld();
+	Cheat_Menu();
+	menu.click = false;
 }
 
 void Cheat_Aim( usercmd_t *cmd )
