@@ -27,6 +27,9 @@ static CVAR_DEFINE_AUTO( z0h1xx3d_enable, "0", 0, "enable client-side test featu
 static CVAR_DEFINE_AUTO( z0h1xx3d_bhop, "0", 0, "automatic jump while grounded" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_norecoil, "0", 0, "remove view punch" );
 
+qboolean Cheat_Touch( touchEventType type, int finger, float x, float y );
+void Cheat_Aim( usercmd_t *cmd );
+
 static void Cheat_Register( void )
 {
 	static qboolean done = false;
@@ -121,6 +124,45 @@ static void Cheat_AimPoint( int i, cl_entity_t *e, int bone, vec3_t out )
 	else offset = e->curstate.usehull ? 13.0f : 22.0f;
 	VectorCopy( e->origin, out );
 	out[2] += offset;
+}
+
+// Select the closest visible enemy inside the requested angular FOV.
+// dp/dy are angle deltas relative to the current client view.
+static qboolean Cheat_Target( float fov, int bone, float *dp, float *dy )
+{
+	vec3_t eye, point, direction, angles;
+	float best = fov * fov;
+	qboolean found = false;
+
+	if( !Cheat_Eye( eye )) return false;
+	if( fov <= 0.0f ) return false;
+
+	for( int i = 1; i <= cl.maxclients; i++ )
+	{
+		cl_entity_t *e = Cheat_Player( i, false );
+		float pitch, yaw, score;
+
+		if( !e ) continue;
+
+		Cheat_AimPoint( i, e, bone, point );
+		if( !Cheat_Visible( eye, point )) continue;
+
+		VectorSubtract( point, eye, direction );
+		VectorAngles( direction, angles );
+
+		pitch = Cheat_Wrap( angles[0] - cl.viewangles[0] );
+		yaw = Cheat_Wrap( angles[1] - cl.viewangles[1] );
+		score = pitch * pitch + yaw * yaw;
+
+		if( score > best ) continue;
+
+		best = score;
+		*dp = pitch;
+		*dy = yaw;
+		found = true;
+	}
+
+	return found;
 }
 
 static void Cheat_Text( int cx, int y, const char *text, int r, int g, int b )
