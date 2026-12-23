@@ -497,9 +497,6 @@ ALIAS MODELS
 Alias models are position independent, so the cache manager can move them.
 ==============================================================================
 */
-#define MAXALIASVERTS	2048
-#define MAXALIASFRAMES	256
-#define MAXALIASTRIS	4096
 #define MAX_SKINS		32
 
 // This mirrors trivert_t in trilib.h, is present so Quake knows how to
@@ -539,12 +536,13 @@ typedef struct
 	float		size;
 
 	const trivertex_t **pposeverts; // only valid during loading, used to build GL mesh
-	intptr_t	reserved[7];		// VBO offsets
+	struct aliasarrays_s *arrays; // glDrawElements data, owned by the renderer
+	intptr_t	reserved[6];		// VBO offsets
 
 	int		numposes;
 	int		poseverts;
 	trivertex_t	*posedata;	// numposes * poseverts trivert_t
-	int		*commands;	// gl command list with embedded s/t
+	int		*commands;	// gl command list with embedded s/t and pose vertex index
 	unsigned short	gl_texturenum[MAX_SKINS][4];
 	unsigned short	fb_texturenum[MAX_SKINS][4];
 	unsigned short	gl_reserved0[MAX_SKINS][4];	// detail tex

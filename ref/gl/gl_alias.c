@@ -49,23 +49,6 @@ ALIAS MODEL DISPLAY LIST GENERATION
 */
 static qboolean	m_fDoRemap;
 static aliashdr_t	*m_pAliasHeader;
-static dtriangle_t	g_triangles[MAXALIASTRIS];
-static stvert_t	g_stverts[MAXALIASVERTS];
-static int	g_used[8192];
-
-// the command list holds counts and s/t values that are valid for
-// every frame
-static int	g_commands[8192];
-static int	g_numcommands;
-
-// all frames will have their vertexes rearranged and expanded
-// so they are in the order expected by the command list
-static int	g_vertexorder[8192];
-static int	g_numorder;
-
-static int	g_stripverts[128];
-static int	g_striptris[128];
-static int	g_stripcount;
 
 /*
 ====================
@@ -79,238 +62,466 @@ void R_AliasInit( void )
 	m_fDoRemap = false;
 }
 
+typedef struct aliasedge_s
+{
+	int v[2];
+	int facesfront;
+	int tri;
+	int opposite; // the third vertex of the triangle
+} aliasedge_t;
+
+typedef struct aliasmesh_s
+{
+	int numtris;
+	int stripcount;
+	size_t numedges;
+	stvert_t *stverts;
+	dtriangle_t *triangles;
+	int *stripverts;
+	int *bestverts;
+	int *striptris;
+	int *besttris;
+	int *commands;
+	int *backverts; // back side copy of every seam vertex, 0 if there is none
+	byte *used;
+	aliasedge_t edges[]; // every directed edge of every triangle, sorted for binary search
+} aliasmesh_t;
+
+typedef struct aliasarrays_s
+{
+	int numverts; // pose vertexes, then the back side copies of the seam vertexes
+	int numelems;
+	int *posevert; // pose vertex of every vertex
+	vec2_t *texcoords;
+	vec3_t *verts; // updated every frame
+	vec4_t *colors; // updated every frame
+	unsigned short *elems;
+} aliasarrays_t;
+
 /*
 ================
-StripLength
+R_AliasCompareEdges
+
+Edges that compare equal belong to the same triangle with all vertexes equal
 ================
 */
-static int StripLength( int starttri, int startv )
+static int R_AliasCompareEdges( const void *_a, const void *_b )
 {
-	g_used[starttri] = 2;
+	const aliasedge_t *a = _a, *b = _b;
 
-	dtriangle_t *last = &g_triangles[starttri];
+	if( a->v[0] != b->v[0] )
+		return a->v[0] < b->v[0] ? -1 : 1;
 
-	g_stripverts[0] = last->vertindex[(startv+0) % 3];
-	g_stripverts[1] = last->vertindex[(startv+1) % 3];
-	g_stripverts[2] = last->vertindex[(startv+2) % 3];
+	if( a->v[1] != b->v[1] )
+		return a->v[1] < b->v[1] ? -1 : 1;
 
-	g_striptris[0] = starttri;
-	g_stripcount = 1;
+	if( a->facesfront != b->facesfront )
+		return a->facesfront < b->facesfront ? -1 : 1;
 
-	int m1 = last->vertindex[(startv+2)%3];
-	int m2 = last->vertindex[(startv+1)%3];
-	int j;
-	dtriangle_t *check;
-nexttri:
-	// look for a matching triangle
-	for( j = starttri + 1, check = &g_triangles[starttri + 1]; j < m_pAliasHeader->numtris; j++, check++ )
-	{
-		if( check->facesfront != last->facesfront )
-			continue;
+	if( a->tri != b->tri )
+		return a->tri < b->tri ? -1 : 1;
 
-		for( int k = 0; k < 3; k++ )
-		{
-			if( check->vertindex[k] != m1 )
-				continue;
-			if( check->vertindex[(k+1) % 3] != m2 )
-				continue;
-
-			// this is the next part of the fan
-
-			// if we can't use this triangle, this tristrip is done
-			if( g_used[j] ) goto done;
-
-			// the new edge
-			if( g_stripcount & 1 )
-				m2 = check->vertindex[(k+2) % 3];
-			else m1 = check->vertindex[(k+2) % 3];
-
-			g_stripverts[g_stripcount+2] = check->vertindex[(k+2) % 3];
-			g_striptris[g_stripcount] = j;
-			g_stripcount++;
-
-			g_used[j] = 2;
-			goto nexttri;
-		}
-	}
-done:
-	// clear the temp used flags
-	for( j = starttri + 1; j < m_pAliasHeader->numtris; j++ )
-	{
-		if( g_used[j] == 2 )
-			g_used[j] = 0;
-	}
-
-	return g_stripcount;
-}
-
-/*
-===========
-FanLength
-===========
-*/
-static int FanLength( int starttri, int startv )
-{
-	g_used[starttri] = 2;
-
-	dtriangle_t *last = &g_triangles[starttri];
-
-	g_stripverts[0] = last->vertindex[(startv+0) % 3];
-	g_stripverts[1] = last->vertindex[(startv+1) % 3];
-	g_stripverts[2] = last->vertindex[(startv+2) % 3];
-
-	g_striptris[0] = starttri;
-	g_stripcount = 1;
-
-	int m1 = last->vertindex[(startv+0) % 3];
-	int m2 = last->vertindex[(startv+2) % 3];
-	int j;
-	dtriangle_t *check;
-
-nexttri:
-	// look for a matching triangle
-	for( j = starttri + 1, check = &g_triangles[starttri + 1]; j < m_pAliasHeader->numtris; j++, check++ )
-	{
-		if( check->facesfront != last->facesfront )
-			continue;
-
-		for( int k = 0; k < 3; k++ )
-		{
-			if( check->vertindex[k] != m1 )
-				continue;
-			if( check->vertindex[(k+1) % 3] != m2 )
-				continue;
-
-			// this is the next part of the fan
-			// if we can't use this triangle, this tristrip is done
-			if( g_used[j] ) goto done;
-
-			// the new edge
-			m2 = check->vertindex[(k+2) % 3];
-
-			g_stripverts[g_stripcount + 2] = m2;
-			g_striptris[g_stripcount] = j;
-			g_stripcount++;
-
-			g_used[j] = 2;
-			goto nexttri;
-		}
-	}
-done:
-	// clear the temp used flags
-	for( j = starttri + 1; j < m_pAliasHeader->numtris; j++ )
-	{
-		if( g_used[j] == 2 )
-			g_used[j] = 0;
-	}
-
-	return g_stripcount;
+	return 0;
 }
 
 /*
 ================
-BuildTris
+R_AliasFindEdge
 
-Generate a list of trifans or strips
-for the model, which holds for all frames
+Finds the first triangle after starttri that has the edge going from v0 to v1
 ================
 */
-static void BuildTris( void )
+static const aliasedge_t *R_AliasFindEdge( const aliasmesh_t *mesh, int v0, int v1, int facesfront, int starttri )
 {
-	int bestverts[1024];
-	int besttris[1024];
+	const aliasedge_t key = { .v = { v0, v1 }, .facesfront = facesfront, .tri = starttri + 1 };
+	size_t lo = 0, hi = mesh->numedges;
 
-	//
-	// build tristrips
-	//
-	memset( g_used, 0, sizeof( g_used ));
-	g_numcommands = 0;
-	g_numorder = 0;
+	while( lo < hi )
+	{
+		size_t mid = lo + ( hi - lo ) / 2;
 
-	for( int i = 0; i < m_pAliasHeader->numtris; i++ )
+		if( R_AliasCompareEdges( &mesh->edges[mid], &key ) < 0 )
+			lo = mid + 1;
+		else hi = mid;
+	}
+
+	if( lo == mesh->numedges )
+		return NULL;
+
+	const aliasedge_t *edge = &mesh->edges[lo];
+
+	if( edge->v[0] != v0 || edge->v[1] != v1 || edge->facesfront != facesfront )
+		return NULL;
+
+	return edge;
+}
+
+/*
+================
+R_AliasStripLength
+
+================
+*/
+static int R_AliasStripLength( aliasmesh_t *mesh, int starttri, int startv, qboolean fan )
+{
+	const dtriangle_t *last = &mesh->triangles[starttri];
+
+	mesh->used[starttri] = 2;
+
+	mesh->stripverts[0] = last->vertindex[( startv + 0 ) % 3];
+	mesh->stripverts[1] = last->vertindex[( startv + 1 ) % 3];
+	mesh->stripverts[2] = last->vertindex[( startv + 2 ) % 3];
+
+	mesh->striptris[0] = starttri;
+	mesh->stripcount = 1;
+
+	int m1, m2;
+
+	if( fan )
+	{
+		m1 = last->vertindex[( startv + 0 ) % 3];
+		m2 = last->vertindex[( startv + 2 ) % 3];
+	}
+	else
+	{
+		m1 = last->vertindex[( startv + 2 ) % 3];
+		m2 = last->vertindex[( startv + 1 ) % 3];
+	}
+
+	const aliasedge_t *edge;
+
+	// look for a matching triangle
+	while(( edge = R_AliasFindEdge( mesh, m1, m2, last->facesfront, starttri )) != NULL )
+	{
+		// if we can't use this triangle, this tristrip is done
+		if( mesh->used[edge->tri] )
+			break;
+
+		// the new edge
+		if( fan || FBitSet( mesh->stripcount, 1 ))
+			m2 = edge->opposite;
+		else m1 = edge->opposite;
+
+		mesh->stripverts[mesh->stripcount + 2] = edge->opposite;
+		mesh->striptris[mesh->stripcount] = edge->tri;
+		mesh->stripcount++;
+
+		mesh->used[edge->tri] = 2;
+	}
+
+	// clear the temp used flags
+	for( int i = 1; i < mesh->stripcount; i++ )
+		mesh->used[mesh->striptris[i]] = 0;
+
+	return mesh->stripcount;
+}
+
+/*
+================
+R_AliasBuildCommands
+
+Generate a list of trifans or strips for the model, which holds for all frames.
+Each vertex has s/t and its index in the pose.
+================
+*/
+static int R_AliasBuildCommands( aliasmesh_t *mesh, const aliashdr_t *hdr )
+{
+	int numcommands = 0;
+
+	for( int i = 0; i < mesh->numtris; i++ )
 	{
 		// pick an unused triangle and start the trifan
-		if( g_used[i] ) continue;
+		if( mesh->used[i] )
+			continue;
 
 		int bestlen = 0;
-		int besttype = 0;
+		qboolean bestfan = false;
+
 		for( int type = 0; type < 2; type++ )
 		{
 			for( int startv = 0; startv < 3; startv++ )
 			{
-				int len;
-				if( type == 1 ) len = StripLength( i, startv );
-				else len = FanLength( i, startv );
+				int len = R_AliasStripLength( mesh, i, startv, type == 0 );
 
 				if( len > bestlen )
 				{
-					besttype = type;
+					bestfan = type == 0;
 					bestlen = len;
 
-					for( int j = 0; j < bestlen + 2; j++ )
-						bestverts[j] = g_stripverts[j];
-
-					for( int j = 0; j < bestlen; j++ )
-						besttris[j] = g_striptris[j];
+					memcpy( mesh->bestverts, mesh->stripverts, ( bestlen + 2 ) * sizeof( *mesh->bestverts ));
+					memcpy( mesh->besttris, mesh->striptris, bestlen * sizeof( *mesh->besttris ));
 				}
 			}
 		}
 
 		// mark the tris on the best strip as used
 		for( int j = 0; j < bestlen; j++ )
-			g_used[besttris[j]] = 1;
+			mesh->used[mesh->besttris[j]] = 1;
 
-		if( besttype == 1 )
-			g_commands[g_numcommands++] = (bestlen + 2);
-		else g_commands[g_numcommands++] = -(bestlen + 2);
+		mesh->commands[numcommands++] = bestfan ? -( bestlen + 2 ) : ( bestlen + 2 );
 
 		for( int j = 0; j < bestlen + 2; j++ )
 		{
-			// emit a vertex into the reorder buffer
-			int k = bestverts[j];
-			g_vertexorder[g_numorder++] = k;
+			int k = mesh->bestverts[j];
+			float s = mesh->stverts[k].s;
+			float t = mesh->stverts[k].t;
 
-			// emit s/t coords into the commands stream
-			float s = g_stverts[k].s;
-			float t = g_stverts[k].t;
+			if( !mesh->triangles[mesh->besttris[0]].facesfront && mesh->stverts[k].onseam )
+				s += hdr->skinwidth / 2; // on back side
 
-			if( !g_triangles[besttris[0]].facesfront && g_stverts[k].onseam )
-				s += m_pAliasHeader->skinwidth / 2;	// on back side
-			s = (s + 0.5f) / m_pAliasHeader->skinwidth;
-			t = (t + 0.5f) / m_pAliasHeader->skinheight;
+			s = ( s + 0.5f ) / hdr->skinwidth;
+			t = ( t + 0.5f ) / hdr->skinheight;
 
 			// Carmack use floats and Valve use shorts here...
-			g_commands[g_numcommands++] = FloatAsInt( s );
-			g_commands[g_numcommands++] = FloatAsInt( t );
+			mesh->commands[numcommands++] = FloatAsInt( s );
+			mesh->commands[numcommands++] = FloatAsInt( t );
+			mesh->commands[numcommands++] = k;
 		}
 	}
 
-	g_commands[g_numcommands++] = 0; // end of list marker
+	mesh->commands[numcommands++] = 0; // end of list marker
+
+	return numcommands;
+}
+
+/*
+================
+R_AliasMeshReserve
+
+overflow is never cleared, so check it once after the last reservation
+================
+*/
+static size_t R_AliasMeshReserve( size_t *size, qboolean *overflow, size_t count, size_t elemsize )
+{
+	// the alignment of a type divides its size, so the lowest set bit of the size is aligned enough
+	const size_t align = elemsize & ( ~elemsize + 1 );
+	const size_t pad = ( align - *size % align ) % align;
+
+	if( pad > SIZE_MAX - *size || count > ( SIZE_MAX - *size - pad ) / elemsize )
+	{
+		*overflow = true;
+		return 0;
+	}
+
+	const size_t offset = *size + pad;
+
+	*size = offset + count * elemsize;
+
+	return offset;
+}
+
+/*
+================
+R_AliasMeshArray
+
+================
+*/
+static void *R_AliasMeshArray( void *mesh, size_t offset )
+{
+	byte *base = mesh;
+
+	return base + offset;
+}
+
+/*
+================
+R_AliasAllocMesh
+
+================
+*/
+static aliasmesh_t *R_AliasAllocMesh( const char *name, size_t numverts, size_t numtris )
+{
+	size_t size = sizeof( aliasmesh_t );
+	qboolean overflow = false;
+
+	R_AliasMeshReserve( &size, &overflow, numtris * 3, sizeof( aliasedge_t ));
+	const size_t stverts = R_AliasMeshReserve( &size, &overflow, numverts, sizeof( stvert_t ));
+	const size_t triangles = R_AliasMeshReserve( &size, &overflow, numtris, sizeof( dtriangle_t ));
+	const size_t stripverts = R_AliasMeshReserve( &size, &overflow, numtris + 2, sizeof( int ));
+	const size_t bestverts = R_AliasMeshReserve( &size, &overflow, numtris + 2, sizeof( int ));
+	const size_t striptris = R_AliasMeshReserve( &size, &overflow, numtris, sizeof( int ));
+	const size_t besttris = R_AliasMeshReserve( &size, &overflow, numtris, sizeof( int ));
+	const size_t backverts = R_AliasMeshReserve( &size, &overflow, numverts, sizeof( int ));
+
+	// worst case is a strip per triangle and the end of list marker
+	const size_t commands = R_AliasMeshReserve( &size, &overflow, numtris * 10 + 1, sizeof( int ));
+	const size_t used = R_AliasMeshReserve( &size, &overflow, numtris, sizeof( byte ));
+
+	if( overflow )
+	{
+		gEngfuncs.Con_Printf( S_ERROR "%s: %s is corrupted or too big\n", __func__, name );
+		return NULL;
+	}
+
+	aliasmesh_t *mesh = Mem_Malloc( r_temppool, size );
+
+	mesh->numtris = numtris;
+	mesh->stripcount = 0;
+	mesh->numedges = numtris * 3;
+	mesh->stverts = R_AliasMeshArray( mesh, stverts );
+	mesh->triangles = R_AliasMeshArray( mesh, triangles );
+	mesh->stripverts = R_AliasMeshArray( mesh, stripverts );
+	mesh->bestverts = R_AliasMeshArray( mesh, bestverts );
+	mesh->striptris = R_AliasMeshArray( mesh, striptris );
+	mesh->besttris = R_AliasMeshArray( mesh, besttris );
+	mesh->backverts = R_AliasMeshArray( mesh, backverts );
+	mesh->commands = R_AliasMeshArray( mesh, commands );
+	mesh->used = R_AliasMeshArray( mesh, used );
+
+	memset( mesh->backverts, 0, numverts * sizeof( *mesh->backverts ));
+	memset( mesh->used, 0, numtris );
+
+	return mesh;
+}
+
+/*
+================
+R_AliasBuildArrays
+
+================
+*/
+static void R_AliasBuildArrays( model_t *m, aliashdr_t *hdr, aliasmesh_t *mesh )
+{
+	int numverts = hdr->numverts;
+
+	// the back side of the seam has other texture coordinates, so it needs a copy of the vertex
+	for( int i = 0; i < hdr->numtris && numverts <= USHRT_MAX + 1; i++ )
+	{
+		if( mesh->triangles[i].facesfront )
+			continue;
+
+		for( int k = 0; k < 3; k++ )
+		{
+			int v = mesh->triangles[i].vertindex[k];
+
+			if( mesh->stverts[v].onseam && !mesh->backverts[v] )
+				mesh->backverts[v] = numverts++;
+		}
+	}
+
+	if( numverts > USHRT_MAX + 1 || hdr->numtris > INT_MAX / 3 )
+	{
+		gEngfuncs.Con_DPrintf( S_WARN "%s: %s is too big for glDrawElements\n", __func__, m->name );
+		return;
+	}
+
+	size_t size = sizeof( aliasarrays_t );
+	qboolean overflow = false;
+
+	const size_t posevert = R_AliasMeshReserve( &size, &overflow, numverts, sizeof( int ));
+	const size_t texcoords = R_AliasMeshReserve( &size, &overflow, numverts, sizeof( vec2_t ));
+	const size_t verts = R_AliasMeshReserve( &size, &overflow, numverts, sizeof( vec3_t ));
+	const size_t colors = R_AliasMeshReserve( &size, &overflow, numverts, sizeof( vec4_t ));
+	const size_t elems = R_AliasMeshReserve( &size, &overflow, (size_t)hdr->numtris * 3, sizeof( unsigned short ));
+
+	if( overflow )
+	{
+		gEngfuncs.Con_Printf( S_ERROR "%s: %s is corrupted or too big\n", __func__, m->name );
+		return;
+	}
+
+	aliasarrays_t *arrays = Mem_Malloc( m->mempool, size );
+
+	arrays->numverts = numverts;
+	arrays->numelems = hdr->numtris * 3;
+	arrays->posevert = R_AliasMeshArray( arrays, posevert );
+	arrays->texcoords = R_AliasMeshArray( arrays, texcoords );
+	arrays->verts = R_AliasMeshArray( arrays, verts );
+	arrays->colors = R_AliasMeshArray( arrays, colors );
+	arrays->elems = R_AliasMeshArray( arrays, elems );
+
+	for( int v = 0; v < hdr->numverts; v++ )
+	{
+		arrays->posevert[v] = v;
+		arrays->texcoords[v][0] = ( mesh->stverts[v].s + 0.5f ) / hdr->skinwidth;
+		arrays->texcoords[v][1] = ( mesh->stverts[v].t + 0.5f ) / hdr->skinheight;
+
+		int back = mesh->backverts[v];
+
+		if( !back )
+			continue;
+
+		arrays->posevert[back] = v;
+		arrays->texcoords[back][0] = ( mesh->stverts[v].s + hdr->skinwidth / 2 + 0.5f ) / hdr->skinwidth;
+		arrays->texcoords[back][1] = arrays->texcoords[v][1];
+	}
+
+	for( int i = 0; i < hdr->numtris; i++ )
+	{
+		for( int k = 0; k < 3; k++ )
+		{
+			int v = mesh->triangles[i].vertindex[k];
+
+			if( !mesh->triangles[i].facesfront && mesh->backverts[v] )
+				v = mesh->backverts[v];
+
+			arrays->elems[(size_t)i * 3 + k] = v;
+		}
+	}
+
+	hdr->arrays = arrays;
 }
 
 /*
 ================
 GL_MakeAliasModelDisplayLists
+
 ================
 */
-static void GL_MakeAliasModelDisplayLists( model_t *m )
+static qboolean GL_MakeAliasModelDisplayLists( model_t *m, aliashdr_t *hdr, const stvert_t *pinstverts )
 {
-	BuildTris( );
+	aliasmesh_t *mesh = R_AliasAllocMesh( m->name, hdr->numverts, hdr->numtris );
 
-	// save the data out
-	m_pAliasHeader->poseverts = g_numorder;
+	if( !mesh )
+		return false;
 
-	m_pAliasHeader->commands = Mem_Malloc( m->mempool, g_numcommands * 4 );
-	memcpy( m_pAliasHeader->commands, g_commands, g_numcommands * 4 );
+	// the engine checked the mesh, but it doesn't keep it
+	memcpy( mesh->stverts, pinstverts, hdr->numverts * sizeof( *mesh->stverts ));
+	memcpy( mesh->triangles, &pinstverts[hdr->numverts], hdr->numtris * sizeof( *mesh->triangles ));
 
-	m_pAliasHeader->posedata = Mem_Malloc( m->mempool, m_pAliasHeader->numposes * m_pAliasHeader->poseverts * sizeof( trivertex_t ));
-	trivertex_t *verts = m_pAliasHeader->posedata;
-
-	for( int i = 0; i < m_pAliasHeader->numposes; i++ )
+	for( int i = 0; i < hdr->numtris; i++ )
 	{
-		for( int j = 0; j < g_numorder; j++ )
-			*verts++ = m_pAliasHeader->pposeverts[i][g_vertexorder[j]];
+		for( int k = 0; k < 3; k++ )
+		{
+			aliasedge_t *edge = &mesh->edges[(size_t)i * 3 + k];
+
+			edge->v[0] = mesh->triangles[i].vertindex[k];
+			edge->v[1] = mesh->triangles[i].vertindex[( k + 1 ) % 3];
+			edge->facesfront = mesh->triangles[i].facesfront;
+			edge->tri = i;
+			edge->opposite = mesh->triangles[i].vertindex[( k + 2 ) % 3];
+		}
 	}
+
+	qsort( mesh->edges, mesh->numedges, sizeof( *mesh->edges ), R_AliasCompareEdges );
+
+	int numcommands = R_AliasBuildCommands( mesh, hdr );
+
+	hdr->commands = Mem_Malloc( m->mempool, numcommands * sizeof( *hdr->commands ));
+	memcpy( hdr->commands, mesh->commands, numcommands * sizeof( *hdr->commands ));
+
+	R_AliasBuildArrays( m, hdr, mesh );
+
+	Mem_Free( mesh );
+
+	// poses are stored as is, the command list picks vertexes from them
+	hdr->poseverts = hdr->numverts;
+	hdr->posedata = Mem_Malloc( m->mempool, (size_t)hdr->numposes * hdr->poseverts * sizeof( *hdr->posedata ));
+
+	for( int i = 0; i < hdr->numposes; i++ )
+	{
+		trivertex_t *verts = &hdr->posedata[(size_t)i * hdr->poseverts];
+
+		memcpy( verts, hdr->pposeverts[i], hdr->poseverts * sizeof( *verts ));
+
+		for( int j = 0; j < hdr->poseverts; j++ )
+		{
+			if( verts[j].lightnormalindex >= NUMVERTEXNORMALS )
+				verts[j].lightnormalindex = 0;
+		}
+	}
+
+	return true;
 }
 
 /*
@@ -329,7 +540,7 @@ Mod_CreateSkinData
 */
 static rgbdata_t *Mod_CreateSkinData( model_t *mod, const byte *data, int width, int height )
 {
-	static rgbdata_t skin;
+	rgbdata_t skin = { 0 };
 
 	skin.width = width;
 	skin.height = height;
@@ -490,24 +701,15 @@ void Mod_LoadAliasModel( model_t *mod, const void *buffer, qboolean *loaded )
 
 	// load the skins
 	const daliasskintype_t *pskintype = (const daliasskintype_t *)&pinmodel[1];
-	pskintype = Mod_LoadAllSkins( mod, m_pAliasHeader->numskins, pskintype );
+	const stvert_t *pinstverts = Mod_LoadAllSkins( mod, m_pAliasHeader->numskins, pskintype );
 
-	// load base s and t vertices
-	const stvert_t *pinstverts = (const stvert_t *)pskintype;
-	memset( g_stverts, 0, sizeof( g_stverts ));
-	memcpy( g_stverts, pinstverts, sizeof( g_stverts[0] ) * m_pAliasHeader->numverts );
-
-	// load triangle lists
-	const dtriangle_t *pintriangles = (const dtriangle_t *)&pinstverts[m_pAliasHeader->numverts];
-	memset( g_triangles, 0, sizeof( g_triangles ));
-	memcpy( g_triangles, pintriangles, sizeof( g_triangles[0] ) * m_pAliasHeader->numtris );
-
-	// build the draw lists
-	GL_MakeAliasModelDisplayLists( mod );
+	// build the draw lists from base s and t vertices and triangles
+	const qboolean success = GL_MakeAliasModelDisplayLists( mod, m_pAliasHeader, pinstverts );
 
 	m_pAliasHeader = NULL;
 
-	if( loaded ) *loaded = true;	// done
+	if( loaded )
+		*loaded = success;
 }
 
 void Mod_AliasUnloadTextures( void *data )
@@ -613,10 +815,8 @@ GL_DrawAliasFrame
 */
 static void GL_DrawAliasFrame( aliashdr_t *paliashdr )
 {
-	trivertex_t *verts0 = paliashdr->posedata;
-	trivertex_t *verts1 = paliashdr->posedata;
-	verts0 += g_alias.oldpose * paliashdr->poseverts;
-	verts1 += g_alias.newpose * paliashdr->poseverts;
+	const trivertex_t *pose0 = &paliashdr->posedata[(size_t)g_alias.oldpose * paliashdr->poseverts];
+	const trivertex_t *pose1 = &paliashdr->posedata[(size_t)g_alias.newpose * paliashdr->poseverts];
 	int *order = paliashdr->commands;
 
 	while( 1 )
@@ -647,7 +847,11 @@ static void GL_DrawAliasFrame( aliashdr_t *paliashdr )
 			{
 				pglTexCoord2f( ((float *)order)[0], ((float *)order)[1] );
 			}
-			order += 2;
+
+			// normals and vertexes come from the frame list
+			const trivertex_t *verts0 = &pose0[order[2]];
+			const trivertex_t *verts1 = &pose1[order[2]];
+			order += 3;
 
 			vec3_t norm;
 			VectorLerp( m_bytenormals[verts0->lightnormalindex], g_alias.lerpfrac, m_bytenormals[verts1->lightnormalindex], norm );
@@ -658,11 +862,71 @@ static void GL_DrawAliasFrame( aliashdr_t *paliashdr )
 			vec3_t vert;
 			VectorLerp( verts0->v, g_alias.lerpfrac, verts1->v, vert );
 			pglVertex3fv( vert );
-			verts0++, verts1++;
 		} while( --count );
 
 		pglEnd();
 	}
+}
+
+/*
+=============
+GL_DrawAliasArrays
+
+=============
+*/
+static void GL_DrawAliasArrays( aliashdr_t *paliashdr )
+{
+	const trivertex_t *pose0 = &paliashdr->posedata[(size_t)g_alias.oldpose * paliashdr->poseverts];
+	const trivertex_t *pose1 = &paliashdr->posedata[(size_t)g_alias.newpose * paliashdr->poseverts];
+	aliasarrays_t *arrays = paliashdr->arrays;
+
+	for( int i = 0; i < arrays->numverts; i++ )
+	{
+		const trivertex_t *verts0 = &pose0[arrays->posevert[i]];
+		const trivertex_t *verts1 = &pose1[arrays->posevert[i]];
+
+		vec3_t norm;
+		VectorLerp( m_bytenormals[verts0->lightnormalindex], g_alias.lerpfrac, m_bytenormals[verts1->lightnormalindex], norm );
+		VectorNormalize( norm );
+
+		float lv;
+		R_AliasLighting( &lv, norm );
+
+		Vector4Set( arrays->colors[i], g_alias.lightcolor[0] * lv, g_alias.lightcolor[1] * lv, g_alias.lightcolor[2] * lv, tr.blend );
+		VectorLerp( verts0->v, g_alias.lerpfrac, verts1->v, arrays->verts[i] );
+	}
+
+	pglEnableClientState( GL_VERTEX_ARRAY );
+	pglVertexPointer( 3, GL_FLOAT, 0, arrays->verts );
+
+	pglEnableClientState( GL_COLOR_ARRAY );
+	pglColorPointer( 4, GL_FLOAT, 0, arrays->colors );
+
+	const qboolean luma = GL_Support( GL_ARB_MULTITEXTURE ) && glState.activeTMU > 0;
+
+	if( luma )
+	{
+		GL_SelectTexture( XASH_TEXTURE1 );
+		pglEnableClientState( GL_TEXTURE_COORD_ARRAY );
+		pglTexCoordPointer( 2, GL_FLOAT, 0, arrays->texcoords );
+		GL_SelectTexture( XASH_TEXTURE0 );
+	}
+
+	pglEnableClientState( GL_TEXTURE_COORD_ARRAY );
+	pglTexCoordPointer( 2, GL_FLOAT, 0, arrays->texcoords );
+
+	GL_DrawRangeElements( GL_TRIANGLES, 0, arrays->numverts - 1, arrays->numelems, GL_UNSIGNED_SHORT, arrays->elems );
+
+	pglDisableClientState( GL_TEXTURE_COORD_ARRAY );
+
+	if( luma )
+	{
+		GL_SelectTexture( XASH_TEXTURE1 );
+		pglDisableClientState( GL_TEXTURE_COORD_ARRAY );
+	}
+
+	pglDisableClientState( GL_COLOR_ARRAY );
+	pglDisableClientState( GL_VERTEX_ARRAY );
 }
 
 /*
@@ -683,10 +947,8 @@ static void GL_DrawAliasShadow( aliashdr_t *paliashdr )
 
 	r_stats.c_alias_polys += paliashdr->numtris;
 
-	trivertex_t *verts0 = paliashdr->posedata;
-	trivertex_t *verts1 = paliashdr->posedata;
-	verts0 += g_alias.oldpose * paliashdr->poseverts;
-	verts1 += g_alias.newpose * paliashdr->poseverts;
+	const trivertex_t *pose0 = &paliashdr->posedata[(size_t)g_alias.oldpose * paliashdr->poseverts];
+	const trivertex_t *pose1 = &paliashdr->posedata[(size_t)g_alias.newpose * paliashdr->poseverts];
 	int *order = paliashdr->commands;
 
 	while( 1 )
@@ -709,9 +971,12 @@ static void GL_DrawAliasShadow( aliashdr_t *paliashdr )
 		{
 			// texture coordinates come from the draw list
 			// (skipped for shadows) pglTexCoord2fv ((float *)order);
-			order += 2;
 
 			// normals and vertexes come from the frame list
+			const trivertex_t *verts0 = &pose0[order[2]];
+			const trivertex_t *verts1 = &pose1[order[2]];
+			order += 3;
+
 			vec3_t av, point;
 			VectorLerp( verts0->v, g_alias.lerpfrac, verts1->v, av );
 			point[0] = av[0] * paliashdr->scale[0] + paliashdr->scale_origin[0];
@@ -724,8 +989,6 @@ static void GL_DrawAliasShadow( aliashdr_t *paliashdr )
 			point[2] = g_alias.lightspot[2] + 1.0f;
 
 			pglVertex3fv( point );
-			verts0++, verts1++;
-
 		} while( --count );
 
 		pglEnd();
@@ -810,11 +1073,15 @@ static void R_SetupAliasFrame( cl_entity_t *e, aliashdr_t *paliashdr )
 	{
 		oldpose = newpose = paliashdr->frames[newframe].firstpose;
 		float interval = 1.0f / paliashdr->frames[newframe].interval;
-		int cycle = (int)(g_alias.time * interval);
-		oldpose += (cycle + 0) % numposes; // lerpframe from
-		newpose += (cycle + 1) % numposes; // lerpframe to
-		g_alias.lerpfrac = ( g_alias.time * interval );
-		g_alias.lerpfrac -= (int)g_alias.lerpfrac;
+		double cycle = fmod( g_alias.time * interval, numposes );
+
+		if( !( cycle >= 0.0 ))
+			cycle = 0.0;
+
+		int pose = (int)cycle;
+		oldpose += pose; // lerpframe from
+		newpose += ( pose + 1 ) % numposes; // lerpframe to
+		g_alias.lerpfrac = cycle - pose;
 	}
 	else
 	{
@@ -825,7 +1092,9 @@ static void R_SetupAliasFrame( cl_entity_t *e, aliashdr_t *paliashdr )
 	g_alias.oldpose = oldpose;
 	g_alias.newpose = newpose;
 
-	GL_DrawAliasFrame( paliashdr );
+	if( r_studio_drawelements.value && paliashdr->arrays )
+		GL_DrawAliasArrays( paliashdr );
+	else GL_DrawAliasFrame( paliashdr );
 }
 
 /*
