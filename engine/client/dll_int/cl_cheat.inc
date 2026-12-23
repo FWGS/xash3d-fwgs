@@ -33,6 +33,8 @@ static CVAR_DEFINE_AUTO( z0h1xx3d_aim_target, "0", 0, "0 enemies, 1 teammates, 2
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_headz, "22", 0, "head offset from player origin" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_bhop, "0", 0, "automatic jump while grounded" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_norecoil, "0", 0, "remove view punch" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_btn_x, "0.20", FCVAR_ARCHIVE, "open button horizontal position (0-1)" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_btn_y, "0.01", FCVAR_ARCHIVE, "open button vertical position (0-1)" );
 
 static void Cheat_Register( void )
 {
@@ -61,6 +63,8 @@ static void Cheat_Register( void )
 	Cvar_RegisterVariable( &z0h1xx3d_aim_headz );
 	Cvar_RegisterVariable( &z0h1xx3d_bhop );
 	Cvar_RegisterVariable( &z0h1xx3d_norecoil );
+	Cvar_RegisterVariable( &z0h1xx3d_btn_x );
+	Cvar_RegisterVariable( &z0h1xx3d_btn_y );
 	done = true;
 }
 
@@ -269,12 +273,21 @@ static void Cheat_Circle( float fov, int bone, qboolean silent )
 #define MENU_SLIDER_ROW_H 65.0f
 #define MENU_ARC_SEGS     12
 #define MENU_CIR_SEGS     32
+#define MENU_BTN_W        240.0f
+#define MENU_BTN_H        50.0f
+#define MENU_BTN_HOLD_SEC 3.0
+#define MENU_BTN_SLOP     18.0f
 
 static struct
 {
 	qboolean open, down, click;
+	qboolean btn_down, btn_dragging, btn_canceled;
 	int finger, tab, active_slider;
 	float x, y, scale, ox, oy;
+	double btn_down_time;
+	float btn_down_x, btn_down_y;
+	float btn_grab_ox, btn_grab_oy;
+	float btn_fx, btn_fy;
 } menu = { .finger = -1, .active_slider = -1, .scale = 1.0f };
 
 #define MENU_ATLAS_W 512
@@ -1803,6 +1816,240 @@ static void Menu_ComboRow( float cx, float y, const char *label, convar_t *var,
 	Menu_ChevronPair( px + pw - 13.0f, py + ph * 0.5f, 118, 114, 106, 255 );
 }
 
+static void Menu_GearIcon( float cx, float cy, float r_root, float r_tip, float r_hole, float thick, int r, int g, int b, int a )
+{
+	enum { GEAR_SEGS = 96 };
+	float px[GEAR_SEGS], py[GEAR_SEGS], nx[GEAR_SEGS], ny[GEAR_SEGS];
+	float s = menu.scale;
+	float pcx = menu.ox + cx * s, pcy = menu.oy + cy * s;
+	float ht = Q_max( thick * s, 1.0f ) * 0.5f;
+	float aa = 0.75f;
+	if( a <= 0 ) return;
+
+	for( int i = 0; i < GEAR_SEGS; i++ )
+	{
+		float ang = ( (float)M_PI * 2.0f * i ) / GEAR_SEGS;
+		float wave = cosf( ang * 8.0f );
+		float t = bound( 0.0f, ( wave + 0.22f ) / 0.50f, 1.0f );
+		float rad;
+		t = t * t * ( 3.0f - 2.0f * t );
+		rad = ( r_root + ( r_tip - r_root ) * t ) * s;
+		px[i] = pcx + cosf( ang ) * rad;
+		py[i] = pcy + sinf( ang ) * rad;
+	}
+
+	for( int i = 0; i < GEAR_SEGS; i++ )
+	{
+		int prev = ( i + GEAR_SEGS - 1 ) % GEAR_SEGS;
+		int next = ( i + 1 ) % GEAR_SEGS;
+		float dx = px[next] - px[prev];
+		float dy = py[next] - py[prev];
+		float len = sqrtf( dx * dx + dy * dy );
+		if( len > 0.0001f ) { nx[i] = dy / len; ny[i] = -dx / len; }
+		else { nx[i] = 1.0f; ny[i] = 0.0f; }
+	}
+
+	Menu_BeginSolid();
+	ref.dllFuncs.Begin( TRI_TRIANGLE_STRIP );
+	ref.dllFuncs.Color4ub( r, g, b, a );
+	for( int i = 0; i <= GEAR_SEGS; i++ )
+	{
+		int k = i == GEAR_SEGS ? 0 : i;
+		ref.dllFuncs.Vertex3f( px[k] - nx[k] * ht, py[k] - ny[k] * ht, 0 );
+		ref.dllFuncs.Vertex3f( px[k] + nx[k] * ht, py[k] + ny[k] * ht, 0 );
+	}
+	ref.dllFuncs.End();
+
+	ref.dllFuncs.Begin( TRI_TRIANGLE_STRIP );
+	for( int i = 0; i <= GEAR_SEGS; i++ )
+	{
+		int k = i == GEAR_SEGS ? 0 : i;
+		ref.dllFuncs.Color4ub( r, g, b, a );
+		ref.dllFuncs.Vertex3f( px[k] + nx[k] * ht, py[k] + ny[k] * ht, 0 );
+		ref.dllFuncs.Color4ub( r, g, b, 0 );
+		ref.dllFuncs.Vertex3f( px[k] + nx[k] * ( ht + aa ), py[k] + ny[k] * ( ht + aa ), 0 );
+	}
+	ref.dllFuncs.End();
+
+	ref.dllFuncs.Begin( TRI_TRIANGLE_STRIP );
+	for( int i = 0; i <= GEAR_SEGS; i++ )
+	{
+		int k = i == GEAR_SEGS ? 0 : i;
+		ref.dllFuncs.Color4ub( r, g, b, 0 );
+		ref.dllFuncs.Vertex3f( px[k] - nx[k] * ( ht + aa ), py[k] - ny[k] * ( ht + aa ), 0 );
+		ref.dllFuncs.Color4ub( r, g, b, a );
+		ref.dllFuncs.Vertex3f( px[k] - nx[k] * ht, py[k] - ny[k] * ht, 0 );
+	}
+	ref.dllFuncs.End();
+	Menu_EndDraw();
+
+	Menu_CircleBorder( cx, cy, r_hole, thick, r, g, b, a );
+}
+
+static void Menu_ListIcon( float x, float cy, int r, int g, int b, int a )
+{
+	static const float dy[3] = { -2.7f, 0.0f, 2.7f };
+	for( int i = 0; i < 3; i++ )
+	{
+		float ly = cy + dy[i];
+		Menu_Circle( x + 0.7f, ly, 0.65f, r, g, b, a );
+		Menu_Fill( x + 2.4f, ly - 0.5f, 5.4f, 1.0f, r, g, b, a );
+	}
+}
+
+static void Menu_RightChevron( float cx, float cy, float hw, float hh, float thick, int r, int g, int b, int a )
+{
+	float s = menu.scale;
+	float px0 = menu.ox + ( cx - hw ) * s;
+	float px1 = menu.ox + ( cx + hw ) * s;
+	float py0 = menu.oy + ( cy - hh ) * s;
+	float pym = menu.oy + cy * s;
+	float py1 = menu.oy + ( cy + hh ) * s;
+	float lw = Q_max( thick * s, 1.0f );
+	float cap = ( lw * 0.5f ) / s;
+
+	Cheat_Line( px0, py0, px1, pym, lw, r, g, b, a );
+	Cheat_Line( px1, pym, px0, py1, lw, r, g, b, a );
+	Menu_Circle( cx - hw, cy - hh, cap, r, g, b, a );
+	Menu_Circle( cx + hw, cy, cap, r, g, b, a );
+	Menu_Circle( cx - hw, cy + hh, cap, r, g, b, a );
+}
+
+static void Menu_GetButtonRect( float *bx, float *by, float *bw, float *bh, float *out_scale )
+{
+	float W = refState.width, H = refState.height;
+	float s = Q_min( W / MENU_W, H / MENU_H ) * 0.90f;
+	float w = MENU_BTN_W * s;
+	float h = MENU_BTN_H * s;
+	float max_x = Q_max( 0.0f, W - w );
+	float max_y = Q_max( 0.0f, H - h );
+	float fx = menu.btn_dragging ? menu.btn_fx : bound( 0.0f, z0h1xx3d_btn_x.value, 1.0f );
+	float fy = menu.btn_dragging ? menu.btn_fy : bound( 0.0f, z0h1xx3d_btn_y.value, 1.0f );
+
+	if( out_scale ) *out_scale = s;
+	if( bw ) *bw = w;
+	if( bh ) *bh = h;
+	if( bx ) *bx = fx * max_x;
+	if( by ) *by = fy * max_y;
+}
+
+static void Menu_UpdateButtonHold( double now )
+{
+	float bx, by, bw, bh, s;
+	float max_x, max_y;
+	if( !menu.btn_down || menu.open ) return;
+
+	Menu_GetButtonRect( &bx, &by, &bw, &bh, &s );
+	max_x = Q_max( 0.0f, refState.width - bw );
+	max_y = Q_max( 0.0f, refState.height - bh );
+
+	if( !menu.btn_dragging && !menu.btn_canceled )
+	{
+		float dx = menu.x - menu.btn_down_x;
+		float dy = menu.y - menu.btn_down_y;
+		float slop = MENU_BTN_SLOP * s;
+		if( dx * dx + dy * dy > slop * slop )
+		{
+			menu.btn_canceled = true;
+		}
+		else if(( now - menu.btn_down_time ) >= MENU_BTN_HOLD_SEC )
+		{
+			menu.btn_dragging = true;
+			menu.btn_grab_ox = menu.x - bx;
+			menu.btn_grab_oy = menu.y - by;
+			menu.btn_fx = max_x > 0.0f ? bound( 0.0f, bx / max_x, 1.0f ) : 0.0f;
+			menu.btn_fy = max_y > 0.0f ? bound( 0.0f, by / max_y, 1.0f ) : 0.0f;
+		}
+	}
+
+	if( menu.btn_dragging )
+	{
+		float nx = bound( 0.0f, menu.x - menu.btn_grab_ox, max_x );
+		float ny = bound( 0.0f, menu.y - menu.btn_grab_oy, max_y );
+		menu.btn_fx = max_x > 0.0f ? nx / max_x : 0.0f;
+		menu.btn_fy = max_y > 0.0f ? ny / max_y : 0.0f;
+	}
+}
+
+static void Menu_DrawOpenButton( void )
+{
+	float bx, by, bw, bh, s;
+	float old_ox = menu.ox, old_oy = menu.oy, old_s = menu.scale;
+	float w = MENU_BTN_W, h = MENU_BTN_H;
+	double now = Sys_DoubleTime();
+	float prog = 0.0f;
+	qboolean show_prog = false;
+
+	Menu_UpdateButtonHold( now );
+	Menu_GetButtonRect( &bx, &by, &bw, &bh, &s );
+
+	if( menu.btn_dragging )
+		by -= 1.5f * s;
+	else if( menu.btn_down && !menu.btn_canceled )
+	{
+		double elapsed = now - menu.btn_down_time;
+		if( elapsed > 0.12 )
+		{
+			prog = bound( 0.0f, (float)(( elapsed - 0.12 ) / ( MENU_BTN_HOLD_SEC - 0.12 )), 1.0f );
+			show_prog = true;
+		}
+	}
+
+	menu.ox = bx;
+	menu.oy = by;
+	menu.scale = s;
+
+	// Soft layered bottom drop shadow
+	Menu_RoundRect( -1.5f, menu.btn_dragging ? 5.0f : 3.5f, w + 3.0f, h + 1.5f, h * 0.5f + 2.0f, 0, 0, 0, menu.btn_dragging ? 20 : 14 );
+	Menu_RoundRect( -0.5f, menu.btn_dragging ? 3.8f : 2.5f, w + 1.0f, h + 1.0f, h * 0.5f + 1.0f, 0, 0, 0, menu.btn_dragging ? 24 : 18 );
+	Menu_RoundRect( 0.5f, menu.btn_dragging ? 2.4f : 1.5f, w - 1.0f, h, h * 0.5f, 0, 0, 0, menu.btn_dragging ? 28 : 22 );
+
+	// Outer translucent bezel pill
+	Menu_RoundRect( 0.0f, 0.0f, w, h, h * 0.5f, 246, 242, 232, 230 );
+	Menu_RoundBorder( 0.0f, 0.0f, w, h, h * 0.5f, 0.9f, 212, 206, 192, 215 );
+
+	// Inner cream pill body with subtle highlight rim
+	Menu_RoundRect( 3.5f, 3.5f, w - 7.0f, h - 7.0f, ( h - 7.0f ) * 0.5f, 251, 244, 225, 255 );
+	Menu_RoundBorder( 4.2f, 4.2f, w - 8.4f, h - 8.4f, ( h - 8.4f ) * 0.5f, 0.7f, 255, 252, 244, 180 );
+	Menu_RoundBorder( 3.5f, 3.5f, w - 7.0f, h - 7.0f, ( h - 7.0f ) * 0.5f, 0.8f, 228, 221, 204, 220 );
+
+	// Left blue 8-tooth gear icon
+	Menu_GearIcon( 27.0f, 25.0f, 8.1f, 10.6f, 4.0f, 1.65f, 24, 118, 218, 255 );
+
+	// Title and subtitle row
+	Menu_TextEx( 47.0f, 20.0f, "z0h1xx3D", true, 15.5f, 0, 38, 36, 32, 255 );
+	if( menu.btn_dragging )
+	{
+		Menu_ListIcon( 47.0f, 33.5f, 24, 118, 218, 255 );
+		Menu_TextEx( 58.2f, 33.5f, "MOVING...", false, 8.2f, 0, 24, 118, 218, 255 );
+	}
+	else
+	{
+		Menu_ListIcon( 47.0f, 33.5f, 110, 105, 96, 255 );
+		Menu_TextEx( 58.2f, 33.5f, "OPEN MENU", false, 8.2f, 0, 110, 105, 96, 255 );
+	}
+
+	// Right blue chevron
+	Menu_RightChevron( 218.0f, 25.0f, 3.0f, 4.8f, 1.75f, 24, 118, 218, 255 );
+
+	// Hold-to-move progress indicator / active drag border
+	if( menu.btn_dragging )
+	{
+		Menu_RoundBorder( 0.0f, 0.0f, w, h, h * 0.5f, 1.5f, 24, 118, 218, 235 );
+	}
+	else if( show_prog )
+	{
+		float track_x = 24.0f, track_y = h - 7.5f, track_w = w - 48.0f, track_h = 2.6f;
+		Menu_RoundBorder( 0.0f, 0.0f, w, h, h * 0.5f, 1.2f, 24, 118, 218, (int)( prog * 170.0f ));
+		Menu_RoundRect( track_x, track_y, track_w, track_h, track_h * 0.5f, 212, 206, 192, 180 );
+		Menu_RoundRect( track_x, track_y, Q_max( track_h, track_w * prog ), track_h, track_h * 0.5f, 24, 118, 218, 240 );
+	}
+
+	menu.ox = old_ox;
+	menu.oy = old_oy;
+	menu.scale = old_s;
+}
+
 static void Cheat_Menu( void )
 {
 	static const char *tabs[] = { "AIMBOT", "SILENT", "ESP", "MISC" };
@@ -1819,12 +2066,7 @@ static void Cheat_Menu( void )
 
 	if( !menu.open )
 	{
-		float bx = W * 0.2f, by = 6, bw = 90, bh = 40;
-		Cheat_Line( bx, by + bh / 2, bx + bw, by + bh / 2, bh, 35, 125, 225, 220 );
-		{
-			rgba_t white = { 255, 255, 255, 255 };
-			Con_DrawString( bx + 20, by + 12, "MENU", white );
-		}
+		Menu_DrawOpenButton();
 		return;
 	}
 
@@ -1954,35 +2196,89 @@ static void Cheat_Menu( void )
 	Menu_RoundBorder( 0.0f, 0.0f, MENU_W, MENU_H, MENU_RADIUS, 1.0f, 198, 193, 182, 255 );
 }
 
+qboolean Cheat_IsMenuOpen( void )
+{
+	return menu.open && cls.key_dest == key_game && cls.state == ca_active;
+}
+
 // called from IN_TouchEvent; returns true when the menu used the touch
 qboolean Cheat_Touch( touchEventType type, int finger, float x, float y )
 {
+	float px, py;
+
+	Cheat_Register();
 	if( cls.key_dest != key_game || cls.state != ca_active )
 	{
 		menu.down = false;
+		menu.btn_down = false;
+		menu.btn_dragging = false;
+		menu.btn_canceled = false;
 		menu.finger = -1;
 		return false;
 	}
 
-	float px = x * refState.width, py = y * refState.height;
+	px = x * refState.width;
+	py = y * refState.height;
 
 	if( type == event_down )
 	{
-		float bx = refState.width * 0.2f;
-		qboolean button = !menu.open && px >= bx && px <= bx + 90 && py <= 50;
-		if( !menu.open && !button ) return false;
+		float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
+		qboolean button = false;
+		if( !menu.open )
+		{
+			Menu_GetButtonRect( &bx, &by, &bw, &bh, NULL );
+			button = px >= bx && px <= bx + bw && py >= by && py <= by + bh;
+			if( !button ) return false;
+		}
 		if( menu.finger != -1 ) return true;
 		menu.finger = finger;
 		menu.x = px;
 		menu.y = py;
-		if( button ) menu.open = true;
-		else menu.down = menu.click = true;
+		if( button )
+		{
+			menu.btn_down = true;
+			menu.btn_dragging = false;
+			menu.btn_canceled = false;
+			menu.btn_down_time = Sys_DoubleTime();
+			menu.btn_down_x = px;
+			menu.btn_down_y = py;
+			menu.btn_grab_ox = px - bx;
+			menu.btn_grab_oy = py - by;
+		}
+		else
+		{
+			menu.down = menu.click = true;
+		}
 		return true;
 	}
 
 	if( finger != menu.finger ) return false; // let held sticks release
 	menu.x = px;
 	menu.y = py;
+
+	if( menu.btn_down )
+	{
+		double now = Sys_DoubleTime();
+		Menu_UpdateButtonHold( now );
+		if( type == event_up )
+		{
+			if( menu.btn_dragging )
+			{
+				Cvar_SetValue( "z0h1xx3d_btn_x", menu.btn_fx );
+				Cvar_SetValue( "z0h1xx3d_btn_y", menu.btn_fy );
+			}
+			else if( !menu.btn_canceled && ( now - menu.btn_down_time ) < MENU_BTN_HOLD_SEC )
+			{
+				menu.open = true;
+			}
+			menu.btn_down = false;
+			menu.btn_dragging = false;
+			menu.btn_canceled = false;
+			menu.finger = -1;
+		}
+		return true;
+	}
+
 	if( type == event_up )
 	{
 		menu.down = false;
