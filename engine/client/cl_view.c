@@ -152,7 +152,7 @@ static void V_SetRefParams( ref_params_t *fd )
 
 	VectorCopy( cl.punchangle, fd->punchangle );
 	// Remove punch from rendered view parameters without altering network state.
-	if( Cvar_VariableValue( "z0h1xx3d_enable" ) != 0.0f && Cvar_VariableValue( "z0h1xx3d_norecoil" ) != 0.0f )
+	if( Cvar_VariableValue( "z0h1xx3d_norecoil" ) != 0.0f )
 		VectorClear( fd->punchangle );
 	fd->maxclients = cl.maxclients;
 	fd->viewentity = cl.viewentity;
