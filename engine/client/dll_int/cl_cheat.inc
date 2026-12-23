@@ -269,10 +269,13 @@ static void Menu_Fill( float x, float y, float w, float h, int r, int g, int b, 
 static void Menu_Text( float x, float y, const char *text )
 {
 	rgba_t ink = { 42, 41, 37, 255 };
+	cl_font_t *pixelFont = Con_GetFont( 0 );
 	int w = 0, h = 0;
-	Con_DrawStringLen( text, &w, &h );
-	// y is the middle of the row
-	Con_DrawString( menu.ox + x * menu.scale, menu.oy + y * menu.scale - h / 2, text, ink );
+	// Use the engine's smallest bitmap font for the deliberately pixelated UI.
+	CL_DrawStringLen( pixelFont, text, &w, &h, FONT_DRAW_UTF8 );
+	// y is the middle of the row; preserve crisp bitmap glyphs (no font scaling).
+	CL_DrawString( menu.ox + x * menu.scale, menu.oy + y * menu.scale - h / 2,
+		text, ink, pixelFont, FONT_DRAW_UTF8 );
 }
 
 static qboolean Menu_Inside( float x, float y, float w, float h )
@@ -361,7 +364,14 @@ static void Cheat_Menu( void )
 		}
 		return;
 	}
-	/* Cream macOS-like panel, title bar, four tabs and two inset columns. */
+	/* Cream panel, title bar, four tabs and two inset columns. */
+	if( menu.click && Menu_Inside( 850, 8, 40, 40 ))
+	{
+		menu.open = false;
+		menu.click = false;
+		menu.down = false;
+		return;
+	}
 	Menu_Fill( 0, 0, 900, 560, 248, 245, 232, 255 );
 	Menu_Fill( 0, 0, 900, 58, 255, 253, 246, 255 );
 	Menu_Fill( 0, 57, 900, 1, 218, 213, 199, 255 );
@@ -369,6 +379,9 @@ static void Cheat_Menu( void )
 	Menu_Fill( 44, 20, 14, 14, 245, 184, 66, 255 );
 	Menu_Fill( 68, 20, 14, 14, 70, 185, 105, 255 );
 	Menu_Text( 112, 27, "z0h1xx3D" );
+	// Explicit close control; touch handling routes its tap through menu.click.
+	Menu_Fill( 850, 8, 40, 40, 239, 235, 222, 255 );
+	Menu_Text( 863, 28, "X" );
 	for( int i = 0; i < 4; i++ )
 	{
 		float tx = i * 225.0f;
