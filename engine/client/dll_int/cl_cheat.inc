@@ -2287,10 +2287,75 @@ qboolean Cheat_Touch( touchEventType type, int finger, float x, float y )
 	return true;
 }
 
+static void Cheat_DrawCornerBox( float x, float y, float w, float h, float ui_s, int r, int g, int b )
+{
+	float cl = bound( 4.0f * ui_s, Q_min( w, h ) * 0.24f, 18.0f * ui_s );
+	float thick_out = Q_max( 3.4f * ui_s, 2.5f );
+	float thick_in = Q_max( 1.7f * ui_s, 1.3f );
+	float x1 = x + w, y1 = y + h;
+
+	// Subtle interior tint and thin full perimeter frame
+	Menu_Fill( x, y, w, h, r, g, b, 20 );
+	Cheat_Box( x, y, w, h, Q_max( 2.2f * ui_s, 2.0f ), 0, 0, 0 );
+	Menu_RoundBorder( x, y, w, h, 2.0f, Q_max( 1.0f * ui_s, 1.0f ), r, g, b, 105 );
+
+	// Outer dark corner bracket backing
+	Cheat_Line( x, y, x + cl, y, thick_out, 0, 0, 0, 210 );
+	Cheat_Line( x, y, x, y + cl, thick_out, 0, 0, 0, 210 );
+	Cheat_Line( x1, y, x1 - cl, y, thick_out, 0, 0, 0, 210 );
+	Cheat_Line( x1, y, x1, y + cl, thick_out, 0, 0, 0, 210 );
+	Cheat_Line( x, y1, x + cl, y1, thick_out, 0, 0, 0, 210 );
+	Cheat_Line( x, y1, x, y1 - cl, thick_out, 0, 0, 0, 210 );
+	Cheat_Line( x1, y1, x1 - cl, y1, thick_out, 0, 0, 0, 210 );
+	Cheat_Line( x1, y1, x1, y1 - cl, thick_out, 0, 0, 0, 210 );
+
+	// Crisp colored inner corner brackets
+	Cheat_Line( x, y, x + cl, y, thick_in, r, g, b, 255 );
+	Cheat_Line( x, y, x, y + cl, thick_in, r, g, b, 255 );
+	Cheat_Line( x1, y, x1 - cl, y, thick_in, r, g, b, 255 );
+	Cheat_Line( x1, y, x1, y + cl, thick_in, r, g, b, 255 );
+	Cheat_Line( x, y1, x + cl, y1, thick_in, r, g, b, 255 );
+	Cheat_Line( x, y1, x, y1 - cl, thick_in, r, g, b, 255 );
+	Cheat_Line( x1, y1, x1 - cl, y1, thick_in, r, g, b, 255 );
+	Cheat_Line( x1, y1, x1, y1 - cl, thick_in, r, g, b, 255 );
+}
+
+// align: 0 = left edge at x, 1 = centered at x, 2 = right edge at x; cy = vertical center
+static void Cheat_DrawBadge( float x, float cy, const char *text, qboolean bold, float size, float ui_s,
+	int align, int bg_r, int bg_g, int bg_b, int bg_a,
+	int bd_r, int bd_g, int bd_b, int bd_a,
+	int tx_r, int tx_g, int tx_b, int bar_r, int bar_g, int bar_b, int bar_a )
+{
+	float tw, pad_x, bh, bw, bx, by, rad;
+	if( !text || !text[0] ) return;
+
+	tw = Menu_TextWidth( text, bold, size );
+	pad_x = 6.5f * ui_s;
+	bw = tw + pad_x * 2.0f;
+	bh = size + 7.5f * ui_s;
+	rad = Q_min( 4.5f * ui_s, bh * 0.42f );
+
+	if( align == 1 ) bx = x - bw * 0.5f;
+	else if( align == 2 ) bx = x - bw;
+	else bx = x;
+	by = cy - bh * 0.5f;
+
+	Menu_RoundRect( bx, by + 1.4f * ui_s, bw, bh, rad, 0, 0, 0, 95 );
+	Menu_RoundRect( bx, by, bw, bh, rad, bg_r, bg_g, bg_b, bg_a );
+	if( bar_a > 0 )
+	{
+		float bar_h = Q_max( 1.8f * ui_s, 1.5f );
+		Menu_Fill( bx + rad * 0.7f, by + bh - bar_h - 0.6f, bw - rad * 1.4f, bar_h, bar_r, bar_g, bar_b, bar_a );
+	}
+	Menu_RoundBorder( bx, by, bw, bh, rad, 1.0f, bd_r, bd_g, bd_b, bd_a );
+	Menu_TextEx( bx + bw * 0.5f, cy, text, bold, size, 1, tx_r, tx_g, tx_b, 255 );
+}
+
 static void Cheat_DrawWorld( void )
 {
 	vec3_t eye, top, bot, head;
 	int tx, ty, bx, by;
+	float old_ox, old_oy, old_s, ui_s;
 
 	Cheat_Register();
 	if( !Cheat_Eye( eye )) return;
@@ -2304,9 +2369,18 @@ static void Cheat_DrawWorld( void )
 	}
 	if( !z0h1xx3d_esp.value ) return;
 
+	old_ox = menu.ox;
+	old_oy = menu.oy;
+	old_s = menu.scale;
+	menu.ox = 0.0f;
+	menu.oy = 0.0f;
+	menu.scale = 1.0f;
+	ui_s = bound( 0.85f, refState.height / 720.0f, 1.85f );
+
 	for( int i = 1; i <= cl.maxclients; i++ )
 	{
 		cl_entity_t *e = Cheat_Player( i, z0h1xx3d_esp_teammates.value != 0.0f );
+		float px, py, pw, ph, pcx, pcy, gap_v, gap_h;
 		if( !e ) continue;
 
 		float half = e->curstate.usehull ? 18.0f : 36.0f; // ducking
@@ -2321,47 +2395,84 @@ static void Cheat_DrawWorld( void )
 
 		// CT blue, T red, visible enemy green
 		int team = Cheat_Team( i );
-		int r = 255, g = 220, b = 60;
-		if( team == 1 ) { r = 60; g = 140; b = 255; }
-		if( team == 2 ) { r = 255; g = 60; b = 60; }
+		int r = 255, g = 212, b = 64;
+		if( team == 1 ) { r = 64; g = 156; b = 255; }
+		if( team == 2 ) { r = 255; g = 76; b = 76; }
 		Cheat_AimPoint( i, e, 0, head );
 		if(( !team || team != Cheat_Team( cl.playernum + 1 ))
 			&& ( Cheat_Visible( eye, head ) || Cheat_Visible( eye, e->origin )))
-		{ r = 40; g = 255; b = 90; }
+		{ r = 52; g = 235; b = 120; }
 
-		Cheat_Box( SX( x ), SY( ty ), SX( w ), SY( h ), 4.0f, 0, 0, 0 ); // outline
-		Cheat_Box( SX( x ), SY( ty ), SX( w ), SY( h ), 2.0f, r, g, b );
+		px = SX( x );
+		py = SY( ty );
+		pw = SX( w );
+		ph = SY( h );
+		pcx = px + pw * 0.5f;
+		pcy = py + ph * 0.5f;
+		gap_v = 13.0f * ui_s;
+		gap_h = 7.0f * ui_s;
 
 		if( z0h1xx3d_esp_lines.value )
-			Cheat_Line( refState.width * 0.5f, refState.height, SX( tx ), SY( by ), 2.0f, r, g, b, 220 );
-
-		if( z0h1xx3d_esp_names.value )
-			Cheat_Text( tx, ty - 14, cl.players[i - 1].name, 255, 255, 255 );
-
-		int below = by + 2;
-		if( z0h1xx3d_esp_distance.value )
 		{
-			vec3_t d;
-			VectorSubtract( e->origin, eye, d );
-			Cheat_Text( tx, below, va( "%dm", (int)( VectorLength( d ) * 0.0254f )), 210, 230, 255 );
-			below += 12;
+			Cheat_Line( refState.width * 0.5f, refState.height, pcx, py + ph, Q_max( 2.8f * ui_s, 2.5f ), 0, 0, 0, 110 );
+			Cheat_Line( refState.width * 0.5f, refState.height, pcx, py + ph, Q_max( 1.35f * ui_s, 1.2f ), r, g, b, 195 );
 		}
+
+		Cheat_DrawCornerBox( px, py, pw, ph, ui_s, r, g, b );
+
+		// Weapon badge above the box
 		if( z0h1xx3d_esp_tags.value )
 		{
 			model_t *wm = CL_ModelHandle( e->curstate.weaponmodel );
 			if( wm )
 			{
 				char gun[64];
+				char *label;
 				COM_FileBase( wm->name, gun, sizeof( gun ));
-				Cheat_Text( tx, below, !Q_strncmp( gun, "p_", 2 ) ? gun + 2 : gun, 255, 255, 255 );
-				below += 12;
+				label = !Q_strncmp( gun, "p_", 2 ) ? gun + 2 : gun;
+				for( char *c = label; *c; c++ )
+					if( *c >= 'a' && *c <= 'z' ) *c -= 32;
+				Cheat_DrawBadge( pcx, py - gap_v, label, true, 10.5f * ui_s, ui_s, 1,
+					18, 20, 26, 205, r, g, b, 185, 255, 255, 255, 0, 0, 0, 0 );
 			}
+		}
+
+		// Name badge below the box
+		if( z0h1xx3d_esp_names.value )
+		{
+			Cheat_DrawBadge( pcx, py + ph + gap_v + 2.0f * ui_s, cl.players[i - 1].name, false, 11.2f * ui_s, ui_s, 1,
+				18, 20, 26, 205, 255, 255, 255, 55, 255, 255, 255, r, g, b, 235 );
+		}
+
+		// Distance badge on the left
+		if( z0h1xx3d_esp_distance.value )
+		{
+			vec3_t d;
+			VectorSubtract( e->origin, eye, d );
+			Cheat_DrawBadge( px - gap_h, pcy, va( "%dm", (int)( VectorLength( d ) * 0.0254f )),
+				true, 10.0f * ui_s, ui_s, 2,
+				18, 22, 30, 195, 165, 210, 255, 140, 205, 232, 255, 0, 0, 0, 0 );
+		}
+
+		// C4 or VIP badge on the right
+		if( z0h1xx3d_esp_tags.value )
+		{
 			if( !Q_stricmp( cl.players[i - 1].model, "vip" ))
-				Cheat_Text( tx, below, "VIP", 255, 230, 60 );
+			{
+				Cheat_DrawBadge( px + pw + gap_h, pcy, "VIP", true, 10.0f * ui_s, ui_s, 0,
+					46, 36, 10, 220, 255, 216, 64, 240, 255, 232, 92, 0, 0, 0, 0 );
+			}
 			else if( team == 2 && e->curstate.body == 1 ) // bomb backpack
-				Cheat_Text( tx, below, "C4", 255, 160, 30 );
+			{
+				Cheat_DrawBadge( px + pw + gap_h, pcy, "C4", true, 10.0f * ui_s, ui_s, 0,
+					52, 22, 10, 220, 255, 148, 36, 240, 255, 178, 68, 0, 0, 0, 0 );
+			}
 		}
 	}
+
+	menu.ox = old_ox;
+	menu.oy = old_oy;
+	menu.scale = old_s;
 }
 
 static void Cheat_DrawESP( void )
