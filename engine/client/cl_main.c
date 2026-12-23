@@ -365,6 +365,8 @@ static void CL_CheckClientState( void )
 
 			Cbuf_AddTextf( "record %s_%s\n", Q_timestamp( TIME_FILENAME ), clgame.mapname );
 		}
+
+		CL_RecordConvertedDemo();
 	}
 }
 
@@ -3125,7 +3127,7 @@ static void CL_ParseNetMessage( sizebuf_t *msg, void (*parsefn)( sizebuf_t * ))
 
 	// we don't know if it is ok to save a demo message until
 	// after we have parsed the frame
-	if( !cls.demoplayback )
+	if( !cls.demoplayback || CL_IsConvertingDemo( ))
 	{
 		if( cls.state != ca_active )
 			CL_WriteDemoMessage( true, cls.starting_count, msg );
@@ -3947,6 +3949,7 @@ static void CL_InitLocal( void )
 	Cmd_AddRestrictedCommand( "record", CL_Record_f, "record a demo" );
 	Cmd_AddCommand ("playdemo", CL_PlayDemo_f, "play a demo" );
 	Cmd_AddCommand ("timedemo", CL_TimeDemo_f, "demo benchmark" );
+	Cmd_AddRestrictedCommand( "convertdemo", CL_ConvertDemo_f, "convert a demo to another format" );
 	Cmd_AddRestrictedCommand( "killdemo", CL_DeleteDemo_f, "delete a specified demo file" );
 	Cmd_AddCommand ("startdemos", CL_StartDemos_f, "start playing back the selected demos sequentially" );
 	Cmd_AddCommand ("demos", CL_Demos_f, "restart looping demos defined by the last startdemos command" );

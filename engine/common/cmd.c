@@ -958,10 +958,10 @@ static void Cmd_ExecuteStringWithPrivilegeCheck( const char *text, qboolean isPr
 			cmd->function();
 			cmd_currentCommandIsPrivileged = true;
 #if !XASH_DEDICATED
-			if( cls.demorecording && !cls.spectator && FBitSet( cmd->flags, CMD_CLIENTDLL ))
+			// demo content comes through the unprivileged buffer, a converted demo records only that
+			if( cls.demorecording && !cls.spectator && FBitSet( cmd->flags, CMD_CLIENTDLL ) && ( !isPrivileged || !CL_IsConvertingDemo( )))
 				CL_WriteDemoStringCmd( cmd->name );
 
-			// demo content comes through the unprivileged buffer
 			if( cls.demoplayback && !isPrivileged )
 				CL_DemoTrackButton( cmd->name );
 #endif // !XASH_DEDICATED

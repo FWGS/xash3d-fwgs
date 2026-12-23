@@ -125,10 +125,18 @@ const demo_handler_t *DEM_FindRecordHandler( const char *name )
 	return NULL;
 }
 
-void DEM_PrintRecordUsage( void )
+/*
+====================
+DEM_GetRecordFormats
+
+lists the formats that can be recorded separated by |, returns their number
+====================
+*/
+int DEM_GetRecordFormats( char *formats, size_t size )
 {
-	string formats = "";
 	int count = 0;
+
+	formats[0] = '\0';
 
 	for( size_t i = 0; i < ARRAYSIZE( demo_handlers ); i++ )
 	{
@@ -136,12 +144,19 @@ void DEM_PrintRecordUsage( void )
 			continue;
 
 		if( count++ )
-			Q_strncat( formats, "|", sizeof( formats ));
+			Q_strncat( formats, "|", size );
 
-		Q_strncat( formats, demo_handlers[i]->name, sizeof( formats ));
+		Q_strncat( formats, demo_handlers[i]->name, size );
 	}
 
-	if( count > 1 )
+	return count;
+}
+
+void DEM_PrintRecordUsage( void )
+{
+	string formats;
+
+	if( DEM_GetRecordFormats( formats, sizeof( formats )) > 1 )
 		Con_Printf( S_USAGE "record <demoname> [%s], %s by default\n", formats, DEM_FindRecordHandler( NULL )->name );
 	else
 		Con_Printf( S_USAGE "record <demoname>\n" );
@@ -160,6 +175,38 @@ static const demo_handler_t *DEM_FindPlaybackHandler( file_t *file )
 	}
 
 	return NULL;
+}
+
+/*
+====================
+DEM_CanConvert
+
+a format can't be converted to itself, as its reader and writer share the state
+====================
+*/
+qboolean DEM_CanConvert( file_t *file, const char *filename, const demo_handler_t *handler )
+{
+	const demo_handler_t *source = DEM_FindPlaybackHandler( file );
+
+	if( !source )
+	{
+		Con_Printf( S_ERROR "%s is not a demo file or in unsupported format\n", filename );
+		return false;
+	}
+
+	if( source == &demo_handler_quake )
+	{
+		Con_Printf( S_ERROR "%s is a Quake demo, these can't be converted\n", filename );
+		return false;
+	}
+
+	if( source == handler )
+	{
+		Con_Printf( S_ERROR "%s is already a %s demo\n", filename, handler->name );
+		return false;
+	}
+
+	return true;
 }
 
 qboolean DEM_StartRecord( const demo_handler_t *handler, file_t *file )

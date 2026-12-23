@@ -19,6 +19,43 @@ GNU General Public License for more details.
 
 static qboolean CL_NextDemo( void );
 
+typedef enum
+{
+	CONVERT_NONE = 0,
+	CONVERT_PLAY, // at the speed it was recorded
+	CONVERT_FAST, // as fast as frames are drawn
+	CONVERT_NORENDER, // as CONVERT_FAST, without drawing the world
+} convert_mode_t;
+
+static const char *const convert_mode_names[] =
+{
+	[CONVERT_PLAY] = "play",
+	[CONVERT_FAST] = "fast",
+	[CONVERT_NORENDER] = "norender",
+};
+
+// a demo is converted by playing it back and recording it at the same time
+static struct
+{
+	convert_mode_t mode;
+	const demo_handler_t *handler;
+	string name;
+	qboolean recorded;
+	qboolean finished;
+	float norefresh;
+} demo_convert;
+
+/*
+====================
+CL_IsConvertingDemo
+
+====================
+*/
+qboolean CL_IsConvertingDemo( void )
+{
+	return demo_convert.mode != CONVERT_NONE;
+}
+
 /*
 ====================
 CL_GetDemoRecordClock
@@ -28,6 +65,10 @@ write time while demo is recording
 */
 float CL_GetDemoRecordClock( void )
 {
+	// the playback clock already went over the time jumps of the source demo
+	if( CL_IsConvertingDemo( ))
+		return host.realtime;
+
 	return cl.mtime[0];
 }
 
@@ -52,29 +93,40 @@ overwrite host.frametime
 */
 double CL_GetDemoFramerate( void )
 {
-	if( cls.timedemo )
+	if( cls.timedemo || demo_convert.mode == CONVERT_FAST || demo_convert.mode == CONVERT_NORENDER )
 		return 0.0;
 	return bound( MIN_FPS, DEM_GetHostFPS(), MAX_FPS_HARD );
 }
 
 /*
-=================
-CL_DemoAborted
-=================
+====================
+CL_GetDemoConvertFrametime
+
+the clock steps by the demo frametime while converting, so the converted
+demo comes out the same however fast this machine plays it back
+====================
 */
-void CL_DemoAborted( void )
+double CL_GetDemoConvertFrametime( void )
 {
-	DEM_StopPlayback();
+	if( !CL_IsConvertingDemo( ))
+		return 0.0;
 
-	if( cls.demoplayfile )
-		FS_Close( cls.demoplayfile );
-	cls.demoplayback = false;
-	cls.changedemo = false;
-	cls.timedemo = false;
-	cls.demoplayfile = NULL;
-	cls.demonum = -1;
+	return 1.0 / bound( MIN_FPS, DEM_GetHostFPS(), MAX_FPS_HARD );
+}
 
-	Cvar_DirectSet( &v_dark, "0" );
+/*
+====================
+CL_DemoPaused
+
+the converted demo would keep a pause, so the menu and console don't pause it
+====================
+*/
+qboolean CL_DemoPaused( void )
+{
+	if( CL_IsConvertingDemo( ))
+		return false;
+
+	return ( !cl.background && cls.key_dest != key_game ) || cls.key_dest == key_console;
 }
 
 /*
@@ -84,7 +136,7 @@ CL_WriteDemoHeader
 Write demo header
 ====================
 */
-static void CL_WriteDemoHeader( const char *name, const demo_handler_t *handler )
+static qboolean CL_WriteDemoHeader( const char *name, const demo_handler_t *handler )
 {
 	Con_Printf( "recording to %s.\n", name );
 	cls.demorecfile = FS_Open( name, "wb", false );
@@ -93,7 +145,7 @@ static void CL_WriteDemoHeader( const char *name, const demo_handler_t *handler 
 	if( !cls.demorecfile )
 	{
 		Con_Printf( S_ERROR "couldn't open %s.\n", name );
-		return;
+		return false;
 	}
 
 	if( !DEM_StartRecord( handler, cls.demorecfile ))
@@ -101,20 +153,14 @@ static void CL_WriteDemoHeader( const char *name, const demo_handler_t *handler 
 		FS_Close( cls.demorecfile );
 		FS_Delete( name );
 		cls.demorecfile = NULL;
-		cls.demoname[0] = '\0';
-		gameui.globals->demoname[0] = '\0';
-		return;
+		return false;
 	}
 
 	cls.demorecording = true;
-	cls.demowaiting = true;	// don't start saving messages until a non-delta compressed message is received
 	cls.td_startframe = host.framecount;
 	cls.td_lastframe = -1;			// get a new message this frame
 
-	if( clgame.hInstance ) clgame.dllFuncs.pfnReset();
-
-	Cbuf_InsertText( "fullupdate\n" );
-	Cbuf_Execute();
+	return true;
 }
 
 /*
@@ -135,13 +181,87 @@ static void CL_StopRecord( void )
 	FS_Close( cls.demorecfile );
 	cls.demorecfile = NULL;
 	cls.demorecording = false;
-	cls.demoname[0] = '\0';
+	cls.demorecname[0] = '\0';
 	cls.td_lastframe = host.framecount;
 	gameui.globals->demoname[0] = '\0';
 
 	int frames = cls.td_lastframe - cls.td_startframe;
 	Con_Printf( "Completed demo\nRecording time: %02d:%02d, frames %i\n", (int)(cls.demotime / 60.0f), (int)fmod(cls.demotime, 60.0f), frames );
 	cls.demotime = 0.0;
+}
+
+/*
+=================
+CL_RecordConvertedDemo
+
+recording starts as soon as the client is active, the spooled startup
+messages have everything before it, so no full update is needed
+=================
+*/
+void CL_RecordConvertedDemo( void )
+{
+	string path;
+
+	if( !CL_IsConvertingDemo() || cls.demorecording )
+		return;
+
+	Q_snprintf( path, sizeof( path ), "%s.dem", demo_convert.name );
+
+	if( !CL_WriteDemoHeader( path, demo_convert.handler ))
+	{
+		CL_DemoCompleted();
+		return;
+	}
+
+	Q_strncpy( cls.demorecname, demo_convert.name, sizeof( cls.demorecname ));
+	cls.demowaiting = false;
+	demo_convert.recorded = true;
+}
+
+/*
+=================
+CL_StopDemoConvert
+
+=================
+*/
+static void CL_StopDemoConvert( void )
+{
+	CL_StopRecord();
+
+	if( !demo_convert.recorded )
+		Con_Printf( S_ERROR "nothing was converted from %s.dem\n", cls.demoname );
+	else if( !demo_convert.finished )
+		Con_Printf( S_WARN "%s.dem is incomplete, the conversion stopped before the end of %s.dem\n", demo_convert.name, cls.demoname );
+	else
+		Con_Printf( "Converted demo is saved to %s.dem\n", demo_convert.name );
+
+	if( demo_convert.mode == CONVERT_NORENDER )
+		Cvar_SetValue( "r_norefresh", demo_convert.norefresh );
+
+	memset( &demo_convert, 0, sizeof( demo_convert ));
+}
+
+/*
+=================
+CL_DemoAborted
+=================
+*/
+void CL_DemoAborted( void )
+{
+	if( CL_IsConvertingDemo( ))
+		CL_StopDemoConvert();
+
+	DEM_StopPlayback();
+
+	if( cls.demoplayfile )
+		FS_Close( cls.demoplayfile );
+	cls.demoplayback = false;
+	cls.changedemo = false;
+	cls.timedemo = false;
+	cls.demoplayfile = NULL;
+	cls.demonum = -1;
+
+	Cvar_DirectSet( &v_dark, "0" );
 }
 
 /*
@@ -159,7 +279,7 @@ void CL_DrawDemoRecording( void )
 		return;
 
 	int pos = FS_Tell( cls.demorecfile );
-	Q_snprintf( string, sizeof( string ), "^1RECORDING:^7 %s: %s time: %02d:%02d", cls.demoname,
+	Q_snprintf( string, sizeof( string ), "^1RECORDING:^7 %s: %s time: %02d:%02d", cls.demorecname,
 		Q_memprint( pos ), (int)(cls.demotime / 60.0f ), (int)fmod( cls.demotime, 60.0f ));
 
 	Con_DrawStringLen( string, &len, NULL );
@@ -225,6 +345,21 @@ void CL_DemoCompleted( void )
 }
 
 /*
+=================
+CL_DemoFinished
+
+the readers call it when they reach the end of the demo, on read errors they call CL_DemoCompleted
+=================
+*/
+void CL_DemoFinished( void )
+{
+	if( CL_IsConvertingDemo( ))
+		demo_convert.finished = true;
+
+	CL_DemoCompleted();
+}
+
+/*
 ==============
 CL_FinishTimeDemo
 
@@ -265,6 +400,9 @@ Called when a demo file runs out, or the user starts a game
 void CL_StopPlayback( void )
 {
 	if( !cls.demoplayback ) return;
+
+	if( CL_IsConvertingDemo( ))
+		CL_StopDemoConvert();
 
 	DEM_StopPlayback();
 
@@ -488,10 +626,93 @@ void CL_Record_f( void )
 	if( FS_FileExists( demopath, false ))
 		FS_Delete( demopath );
 
-	Q_strncpy( cls.demoname, demoname, sizeof( cls.demoname ));
+	if( !CL_WriteDemoHeader( demopath, handler ))
+		return;
+
+	Q_strncpy( cls.demorecname, demoname, sizeof( cls.demorecname ));
 	Q_strncpy( gameui.globals->demoname, demoname, sizeof( gameui.globals->demoname ));
 
-	CL_WriteDemoHeader( demopath, handler );
+	cls.demowaiting = true; // don't start saving messages until a non-delta compressed message is received
+
+	if( clgame.hInstance )
+		clgame.dllFuncs.pfnReset();
+
+	Cbuf_InsertText( "fullupdate\n" );
+	Cbuf_Execute();
+}
+
+/*
+====================
+CL_PlayDemo
+
+demoname is without extension
+====================
+*/
+static qboolean CL_PlayDemo( const char *demoname )
+{
+	char filename[MAX_QPATH];
+
+	Q_snprintf( filename, sizeof( filename ), "%s.dem", demoname );
+	cls.demoplayfile = FS_Open( filename, "rb", true );
+
+	if( !cls.demoplayfile )
+	{
+		Con_Printf( S_ERROR "couldn't open %s\n", filename );
+		CL_DemoAborted();
+		return false;
+	}
+
+	Q_strncpy( cls.demoname, demoname, sizeof( cls.demoname ));
+	Q_strncpy( gameui.globals->demoname, demoname, sizeof( gameui.globals->demoname ));
+	cls.forcetrack = 0;
+
+	if( !DEM_StartPlayback( cls.demoplayfile ))
+	{
+		CL_DemoAborted();
+		return false;
+	}
+
+	return true;
+}
+
+/*
+====================
+CL_PlayDemoCmd
+
+returns false if the demo given to playdemo or timedemo didn't start
+====================
+*/
+static qboolean CL_PlayDemoCmd( void )
+{
+	char	demoname[MAX_QPATH];
+
+	if( Cmd_Argc() < 2 )
+	{
+		Con_Printf( S_USAGE "%s <demoname>\n", Cmd_Argv( 0 ));
+		return false;
+	}
+
+	if( cls.demoplayback )
+		CL_StopPlayback();
+
+	if( cls.demorecording )
+	{
+		Con_Printf( "Can't playback during demo record.\n");
+		return false;
+	}
+
+	Q_strncpy( demoname, Cmd_Argv( 1 ), sizeof( demoname ));
+	COM_StripExtension( demoname );
+
+	// hidden parameter
+	if( Cmd_Argc() > 2 )
+		cls.set_lastdemo = Q_atoi( Cmd_Argv( 2 ));
+
+	// member last demo
+	if( cls.set_lastdemo )
+		Cvar_Set( "lastdemo", demoname );
+
+	return CL_PlayDemo( demoname );
 }
 
 /*
@@ -503,52 +724,7 @@ playdemo <demoname>
 */
 void CL_PlayDemo_f( void )
 {
-	char	filename[MAX_QPATH];
-	char	demoname[MAX_QPATH];
-
-	if( Cmd_Argc() < 2 )
-	{
-		Con_Printf( S_USAGE "%s <demoname>\n", Cmd_Argv( 0 ));
-		return;
-	}
-
-	if( cls.demoplayback )
-		CL_StopPlayback();
-
-	if( cls.demorecording )
-	{
-		Con_Printf( "Can't playback during demo record.\n");
-		return;
-	}
-
-	Q_strncpy( demoname, Cmd_Argv( 1 ), sizeof( demoname ));
-	COM_StripExtension( demoname );
-	Q_snprintf( filename, sizeof( filename ), "%s.dem", demoname );
-
-	// hidden parameter
-	if( Cmd_Argc() > 2 )
-		cls.set_lastdemo = Q_atoi( Cmd_Argv( 2 ));
-
-	// member last demo
-	if( cls.set_lastdemo )
-		Cvar_Set( "lastdemo", demoname );
-
-	cls.demoplayfile = FS_Open( filename, "rb", true );
-
-	if( !cls.demoplayfile )
-	{
-		Con_Printf( S_ERROR "couldn't open %s\n", filename );
-		CL_DemoAborted();
-		return;
-	}
-
-	Q_strncpy( cls.demoname, demoname, sizeof( cls.demoname ));
-	Q_strncpy( gameui.globals->demoname, demoname, sizeof( gameui.globals->demoname ));
-	cls.forcetrack = 0;
-
-	// begin a playback demo
-	if( !DEM_StartPlayback( cls.demoplayfile ))
-		CL_DemoAborted();
+	CL_PlayDemoCmd();
 }
 
 /*
@@ -560,7 +736,8 @@ timedemo <demoname>
 */
 void CL_TimeDemo_f( void )
 {
-	CL_PlayDemo_f ();
+	if( !CL_PlayDemoCmd( ))
+		return;
 
 	// cls.td_starttime will be grabbed at the second frame of the demo, so
 	// all the loading time doesn't get counted
@@ -568,6 +745,130 @@ void CL_TimeDemo_f( void )
 	cls.td_starttime = host.realtime;
 	cls.td_startframe = host.framecount;
 	cls.td_lastframe = -1;		// get a new message this frame
+}
+
+/*
+====================
+CL_FindConvertMode
+
+====================
+*/
+static convert_mode_t CL_FindConvertMode( const char *name )
+{
+	for( size_t i = CONVERT_PLAY; i < ARRAYSIZE( convert_mode_names ); i++ )
+	{
+		if( !Q_stricmp( convert_mode_names[i], name ))
+			return i;
+	}
+
+	return CONVERT_NONE;
+}
+
+/*
+====================
+CL_PrintConvertUsage
+
+====================
+*/
+static void CL_PrintConvertUsage( void )
+{
+	string formats;
+
+	if( DEM_GetRecordFormats( formats, sizeof( formats )) > 1 )
+		Con_Printf( S_USAGE "convertdemo <demoname> [%s] [play|fast|norender], %s and fast by default\n", formats, DEM_FindRecordHandler( NULL )->name );
+	else
+		Con_Printf( S_USAGE "convertdemo <demoname> [play|fast|norender], fast by default\n" );
+}
+
+/*
+====================
+CL_ConvertDemo_f
+
+convertdemo <demoname> [format] [mode]
+Plays back a demo and records it into <demoname>_converted.dem
+====================
+*/
+void CL_ConvertDemo_f( void )
+{
+	const demo_handler_t *handler = NULL;
+	convert_mode_t mode = CONVERT_NONE;
+	char filename[MAX_QPATH];
+	char demoname[MAX_QPATH];
+
+	if( Cmd_Argc() < 2 || Cmd_Argc() > 4 )
+	{
+		CL_PrintConvertUsage();
+		return;
+	}
+
+	for( int i = 2; i < Cmd_Argc(); i++ )
+	{
+		const demo_handler_t *format = DEM_FindRecordHandler( Cmd_Argv( i ));
+		convert_mode_t m = CL_FindConvertMode( Cmd_Argv( i ));
+
+		if( format && !handler )
+			handler = format;
+		else if( m != CONVERT_NONE && mode == CONVERT_NONE )
+			mode = m;
+		else
+		{
+			if( format || m != CONVERT_NONE )
+				Con_Printf( S_ERROR "only one demo format and one conversion mode can be given\n" );
+			else
+				Con_Printf( S_ERROR "unknown demo format or conversion mode %s\n", Cmd_Argv( i ));
+			CL_PrintConvertUsage();
+			return;
+		}
+	}
+
+	if( !handler )
+		handler = DEM_FindRecordHandler( NULL );
+
+	if( mode == CONVERT_NONE )
+		mode = CONVERT_FAST;
+
+	if( cls.demoplayback )
+		CL_StopPlayback();
+
+	if( cls.demorecording )
+	{
+		Con_Printf( "Can't convert during demo record.\n" );
+		return;
+	}
+
+	Q_strncpy( demoname, Cmd_Argv( 1 ), sizeof( demoname ));
+	COM_StripExtension( demoname );
+	Q_snprintf( filename, sizeof( filename ), "%s.dem", demoname );
+
+	// check before playback disconnects from the game
+	file_t *file = FS_Open( filename, "rb", true );
+
+	if( !file )
+	{
+		Con_Printf( S_ERROR "couldn't open %s\n", filename );
+		return;
+	}
+
+	qboolean convertible = DEM_CanConvert( file, filename, handler );
+	FS_Close( file );
+
+	if( !convertible || !CL_PlayDemo( demoname ))
+		return;
+
+	demo_convert.mode = mode;
+	demo_convert.handler = handler;
+	Q_snprintf( demo_convert.name, sizeof( demo_convert.name ), "%s_converted", demoname );
+
+	if( mode == CONVERT_NORENDER )
+	{
+		demo_convert.norefresh = Cvar_VariableValue( "r_norefresh" );
+		Cvar_SetValue( "r_norefresh", 1.0f );
+	}
+
+	// the startup messages make the header of the converted demo, as when connecting to a server
+	DEM_StartupHeaders();
+
+	Con_Printf( "converting %s to %s.dem (%s)\n", filename, demo_convert.name, handler->name );
 }
 
 /*

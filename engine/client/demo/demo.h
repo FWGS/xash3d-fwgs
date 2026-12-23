@@ -66,7 +66,9 @@ extern const demo_handler_t demo_handler_quake;
 // demo.c
 //
 const demo_handler_t *DEM_FindRecordHandler( const char *name );
+int DEM_GetRecordFormats( char *formats, size_t size );
 void DEM_PrintRecordUsage( void );
+qboolean DEM_CanConvert( file_t *file, const char *filename, const demo_handler_t *handler );
 qboolean DEM_StartRecord( const demo_handler_t *handler, file_t *file );
 void DEM_StopRecord( file_t *file );
 qboolean DEM_StartPlayback( file_t *file );
@@ -80,7 +82,9 @@ double DEM_GetHostFPS( void );
 //
 float CL_GetDemoRecordClock( void );
 float CL_GetDemoPlaybackClock( void );
+qboolean CL_DemoPaused( void );
 void CL_DemoStartPlayback( int mode );
 void CL_DemoAborted( void );
+void CL_DemoFinished( void );
 
 #endif // DEMO_H

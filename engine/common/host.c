@@ -637,6 +637,18 @@ static qboolean Host_FilterTime( double time )
 	if( !Host_Autosleep( dt, scale ))
 		return false;
 
+#if !XASH_DEDICATED
+	double step = CL_GetDemoConvertFrametime();
+
+	if( step > 0.0 )
+	{
+		host.realtime = oldtime + step;
+		host.frametime = host.realframetime = step;
+		oldtime = host.realtime;
+		return true;
+	}
+#endif // !XASH_DEDICATED
+
 	host.frametime = host.realtime - oldtime;
 	host.realframetime = bound( MIN_FRAMETIME, host.frametime, MAX_FRAMETIME );
 	oldtime = host.realtime;

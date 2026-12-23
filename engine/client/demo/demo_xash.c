@@ -246,7 +246,11 @@ static qboolean DEM_Xash_StartRecord( file_t *file, file_t *header )
 	demo.header.id = IDEMOHEADER;
 	demo.header.dem_protocol = DEMO_PROTOCOL;
 	demo.header.net_protocol = cls.net_protocol == PROTO_GOLDSRC ? PROTOCOL_GOLDSRC_VERSION_DEMO : PROTOCOL_VERSION;
-	demo.header.host_fps = host_maxfps.value ? bound( MIN_FPS, host_maxfps.value, maxfps ) : maxfps;
+	// converted demos keep the framerate of the source demo
+	if( CL_IsConvertingDemo( ))
+		demo.header.host_fps = DEM_GetHostFPS();
+	else
+		demo.header.host_fps = host_maxfps.value ? bound( MIN_FPS, host_maxfps.value, maxfps ) : maxfps;
 	Q_strncpy( demo.header.mapname, clgame.mapname, sizeof( demo.header.mapname ));
 	Q_strncpy( demo.header.comment, clgame.maptitle, sizeof( demo.header.comment ));
 	Q_strncpy( demo.header.gamedir, FS_Gamedir(), sizeof( demo.header.gamedir ));
@@ -497,7 +501,7 @@ static qboolean CL_DemoMoveToNextSection( void )
 	if( ++demo.entryIndex >= demo.directory.numentries )
 	{
 		// done
-		CL_DemoCompleted();
+		CL_DemoFinished();
 		return false;
 	}
 
@@ -688,7 +692,7 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 		return false;
 	}
 
-	if(( !cl.background && cls.key_dest != key_game ) || cls.key_dest == key_console )
+	if( CL_DemoPaused( ))
 	{
 		demo.starttime += host.frametime;
 		return false; // paused

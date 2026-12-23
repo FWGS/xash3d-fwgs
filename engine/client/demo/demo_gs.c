@@ -300,7 +300,8 @@ static qboolean DEM_GS_StartRecord( file_t *file, file_t *header )
 	Q_snprintf( mapfile, sizeof( mapfile ), "maps/%s.bsp", clgame.mapname );
 	if( !CRC32_MapFile( &demo.header.mapcrc, mapfile, true ))
 		demo.header.mapcrc = 0;
-	demo.fps = DEM_GS_DefaultFPS();
+	// converted demos keep the framerate of the source demo
+	demo.fps = CL_IsConvertingDemo() ? DEM_GetHostFPS() : DEM_GS_DefaultFPS();
 	Q_strncpy( demo.ext_comment, clgame.maptitle, sizeof( demo.ext_comment ));
 
 	// directory offset is written when recording is finished
@@ -592,7 +593,7 @@ static qboolean DEM_GS_ReadDemoCmdHeader( byte *cmd, float *dt )
 	if( FS_Read( cls.demoplayfile, cmd, sizeof( *cmd )) != sizeof( *cmd ))
 	{
 		// unfinalized demo without directory ends here
-		CL_DemoCompleted();
+		CL_DemoFinished();
 		return false;
 	}
 
@@ -609,7 +610,7 @@ static void DEM_GS_MoveToNextSection( void )
 		if( ++demo.entryIndex >= demo.numentries )
 		{
 			// done
-			CL_DemoCompleted();
+			CL_DemoFinished();
 			return;
 		}
 
@@ -885,7 +886,7 @@ static qboolean DEM_GS_ReadMessage( byte *buffer, size_t *length )
 		return false;
 	}
 
-	if(( !cl.background && cls.key_dest != key_game ) || cls.key_dest == key_console )
+	if( CL_DemoPaused( ))
 	{
 		demo.starttime += host.frametime;
 		return false; // paused

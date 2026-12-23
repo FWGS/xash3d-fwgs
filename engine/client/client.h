@@ -657,6 +657,7 @@ typedef struct
 
 	file_t *demoplayfile;
 	file_t *demorecfile;
+	string demorecname;
 	qboolean internetservers_wait;    // internetservers is waiting for dns request
 	qboolean internetservers_pending; // if true, clean master server pings
 	qboolean internetservers_nat;
@@ -829,6 +830,9 @@ void CL_DemoCompleted( void );
 void CL_CheckStartupDemos( void );
 void CL_PlayDemo_f( void );
 void CL_TimeDemo_f( void );
+void CL_ConvertDemo_f( void );
+qboolean CL_IsConvertingDemo( void );
+void CL_RecordConvertedDemo( void );
 void CL_StartDemos_f( void );
 void CL_Demos_f( void );
 void CL_DeleteDemo_f( void );

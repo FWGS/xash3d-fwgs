@@ -431,7 +431,7 @@ void CL_DeleteDemo_f( void )
 		return;
 	}
 
-	if( cls.demorecording && !Q_stricmp( cls.demoname, Cmd_Argv( 1 )))
+	if( cls.demorecording && !Q_stricmp( cls.demorecname, Cmd_Argv( 1 )))
 	{
 		Con_Printf( "Can't delete %s - recording\n", Cmd_Argv( 1 ));
 		return;

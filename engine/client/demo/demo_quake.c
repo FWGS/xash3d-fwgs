@@ -116,7 +116,7 @@ static qboolean DEM_Quake_ReadMessage( byte *buffer, size_t *length )
 		return false;
 	}
 
-	if(( !cl.background && cls.key_dest != key_game ) || cls.key_dest == key_console )
+	if( CL_DemoPaused( ))
 		return false; // paused
 
 	// decide if it is time to grab the next message
