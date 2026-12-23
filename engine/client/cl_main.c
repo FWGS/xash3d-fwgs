@@ -748,6 +748,8 @@ static void CL_UpdateClientData( void )
 	}
 }
 
+void Cheat_Aim( usercmd_t *cmd ); // cl_cheat.inc
+
 /*
 =================
 CL_CreateCmd
@@ -811,6 +813,7 @@ static void CL_CreateCmd( void )
 	Platform_PreCreateMove();
 	clgame.dllFuncs.CL_CreateMove( host.frametime, cmd, active );
 	IN_EngineAppendMove( host.frametime, cmd, active );
+	if( active ) Cheat_Aim( cmd );
 
 	CL_PopPMStates();
 
