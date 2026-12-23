@@ -290,7 +290,7 @@ static int CL_ParsePacketEntitiesGS( sizebuf_t *msg, qboolean delta )
 	int playerbytes = 0;
 
 	// save first uncompressed packet as timestamp
-	if( cls.changelevel && !delta && cls.demorecording )
+	if( cls.signon == ( SIGNONS - 1 ) && !delta && cls.demorecording )
 		CL_WriteDemoJumpTime();
 
 	int count = MSG_ReadWord( msg );
