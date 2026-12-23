@@ -1628,6 +1628,8 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
 
 }
 
+qboolean Cheat_IsMenuOpen( void ); // cl_cheat.inc
+
 void Touch_Draw( qboolean in_menu )
 {
 	if( !touch.initialized || ( !touch_enable.value && !touch.clientonly ))
@@ -1638,7 +1640,7 @@ void Touch_Draw( qboolean in_menu )
 		if( cls.key_dest == key_game || !touch_in_menu.value )
 			return;
 	}
-	else if( cls.key_dest != key_game )
+	else if( cls.key_dest != key_game || Cheat_IsMenuOpen( ))
 	{
 		return;
 	}
@@ -2396,8 +2398,17 @@ int IN_TouchEvent( touchEventType type, int fingerID, float x, float y, float dx
 
 void Touch_GetMove( float *forward, float *side, float *pitch, float *yaw )
 {
-	if( cls.key_dest != key_game || touch.state != state_none || ( !touch_enable.value && !touch.clientonly ))
+	qboolean menu_open = Cheat_IsMenuOpen( );
+	if( cls.key_dest != key_game || touch.state != state_none || menu_open || ( !touch_enable.value && !touch.clientonly ))
+	{
 		Touch_ResetSticks();
+		if( menu_open )
+		{
+			touch.move_finger = touch.resize_finger = touch.look_finger = touch.wheel_finger = -1;
+			touch.yaw = touch.pitch = 0;
+			return;
+		}
+	}
 	if( cls.key_dest == key_game && touch.state == state_none &&
 		( touch_enable.value || touch.clientonly ) && ( !touch.move_stick || touch.move_finger != -1 ))
 	{
