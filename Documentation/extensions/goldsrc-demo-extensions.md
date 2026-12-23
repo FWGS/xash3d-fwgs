@@ -53,3 +53,7 @@ Written for every command the client creates while recording, so demos can be pl
 | 16 | | cmd | `usercmd_t` delta-encoded against a zeroed one with `MSG_WriteDeltaUsercmd`, using the `usercmd_t` delta description from the startup section |
 
 Playback enables prediction for a section once it reads a usercmd in it. Sections added by `appenddemo` in GoldSrc have no usercmds and play without prediction.
+
+The client predicts a usercmd from the last network message it read, so playback reads a usercmd together with the network message before it.
+Prediction then plays the local weapon events, weapon animations and movement sounds again, and playback skips the recorded ones (commands `6`, `7` and `8`) for what it predicts.
+Movement is predicted only if the recording client predicted it, with `cl_nopred` set to `0` in its userinfo: otherwise the server sent the movement sounds in the network messages.

@@ -58,13 +58,18 @@ void GAME_EXPORT CL_PopPMStates( void )
 CL_IsPredicted
 ===============
 */
-static qboolean CL_IsPredicted( void )
+qboolean CL_IsPredicted( void )
 {
 	if( cl_nopred.value || cl.intermission )
 		return false;
 
 	if( cls.demoplayback && !CL_DemoHasUserCmds( ))
 		return false;
+
+	// the server sent the movement sounds to a client that didn't predict them, so they're in the demo
+	if( cls.demoplayback && Q_atoi( Info_ValueForKey( cl.players[cl.playernum].userinfo, "cl_nopred" )))
+		return false;
+
 	return true;
 }
 

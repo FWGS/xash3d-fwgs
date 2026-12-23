@@ -123,6 +123,8 @@ static struct
 	float ext_fps;
 	char ext_comment[MAX_STRING];
 	qboolean usercmds; // seen in the current section
+	qboolean readahead; // a network message was read, read on to the usercmd that was created after it
+	qboolean cmdread; // a usercmd was read, it's predicted before the next network message is read
 } demo;
 
 static double DEM_GS_DefaultFPS( void )
@@ -507,6 +509,8 @@ static void DEM_GS_StopPlayback( void )
 	demo.ext_fps = 0.0f;
 	demo.ext_comment[0] = '\0';
 	demo.usercmds = false;
+	demo.readahead = false;
+	demo.cmdread = false;
 }
 
 static qboolean DEM_GS_StartPlayback( file_t *file )
@@ -564,6 +568,8 @@ static qboolean DEM_GS_StartPlayback( file_t *file )
 	demo.starttime = CL_GetDemoPlaybackClock();
 	demo.framecount = 0;
 	demo.usercmds = false;
+	demo.readahead = false;
+	demo.cmdread = false;
 	// a per message frametime overrides this, HLTV and converted demos record neither
 	demo.fps = demo.hasext && demo.ext_fps > 0.0f ? demo.ext_fps : DEM_GS_DefaultFPS();
 
@@ -626,6 +632,8 @@ static void DEM_GS_MoveToNextSection( void )
 	demo.starttime = CL_GetDemoPlaybackClock();
 	demo.framecount = 0;
 	demo.usercmds = false;
+	demo.readahead = false;
+	demo.cmdread = false;
 }
 
 static qboolean DEM_GS_ReadNetPacket( byte *buffer, size_t *length )
@@ -699,6 +707,10 @@ static qboolean DEM_GS_ReadAnim( void )
 	if( !DEM_GS_Read( &anim, sizeof( anim )) || !DEM_GS_Read( &body, sizeof( body )))
 		return false;
 
+	// client.dll plays it again when it predicts the weapons from the usercmds
+	if( demo.usercmds && cl_lw.value )
+		return true;
+
 	CL_WeaponAnim( anim, body );
 	return true;
 }
@@ -718,6 +730,10 @@ static qboolean DEM_GS_ReadEvent( void )
 		Con_Reportf( S_ERROR "%s: invalid event index %i\n", __func__, idx );
 		return true;
 	}
+
+	// client.dll plays it again when it predicts the weapons from the usercmds
+	if( demo.usercmds && cl_lw.value )
+		return true;
 
 	CL_QueueEvent( flags, idx, delay, &args );
 	return true;
@@ -747,6 +763,10 @@ static qboolean DEM_GS_ReadSound( void )
 	if( !DEM_GS_Read( &attn, sizeof( attn )) || !DEM_GS_Read( &vol, sizeof( vol ))
 		|| !DEM_GS_Read( &flags, sizeof( flags )) || !DEM_GS_Read( &pitch, sizeof( pitch )))
 		return false;
+
+	// prediction plays the movement sounds again
+	if( CL_IsPredicted( ))
+		return true;
 
 	S_StartSound( NULL, cl.playernum + 1, channel, S_RegisterSound( sample ), vol, attn, pitch, flags );
 	return true;
@@ -790,8 +810,7 @@ static void DEM_GS_ReadUserCmd( sizebuf_t *msg )
 		return;
 	}
 
-	// same index as the Xash3D demo reader uses
-	runcmd_t *pcmd = &cl.commands[( cmdnumber + 1 ) & CL_UPDATE_MASK];
+	runcmd_t *pcmd = &cl.commands[cmdnumber & CL_UPDATE_MASK];
 	pcmd->processedfuncs = false;
 	pcmd->senttime = 0.0f;
 	pcmd->receivedtime = 0.1f;
@@ -803,6 +822,7 @@ static void DEM_GS_ReadUserCmd( sizebuf_t *msg )
 	cls.netchan.outgoing_sequence = outgoing_sequence;
 	cl.cmd = cmd;
 	demo.usercmds = true;
+	demo.cmdread = true;
 
 	CL_WriteDemoUserCmd( outgoing_sequence, &cmd );
 }
@@ -901,6 +921,11 @@ static qboolean DEM_GS_ReadMessage( byte *buffer, size_t *length )
 
 		float fElapsedTime = CL_GetDemoPlaybackClock() - demo.starttime;
 		qboolean bSkipMessage = !cls.timedemo && demo.timestamp > fElapsedTime;
+		qboolean netmsg = cmd == GS_CMD_NETMSG_STARTUP || cmd == GS_CMD_NETMSG || cmd > GS_CMD_DEMO_BUFFER;
+
+		// these come before the usercmd that's predicted from the last network message
+		if( demo.readahead && !netmsg )
+			bSkipMessage = false;
 
 		// changelevel issues
 		if( demo.framecount <= 2 && ( fElapsedTime - demo.timestamp ) > host.frametime )
@@ -949,6 +974,14 @@ static qboolean DEM_GS_ReadMessage( byte *buffer, size_t *length )
 
 		if( !success )
 			return false;
+
+		// predict the usercmd before reading the next network message, as the client did
+		if( demo.cmdread )
+		{
+			demo.cmdread = false;
+			demo.readahead = false;
+			return false;
+		}
 	}
 	while( swallowmessages );
 
@@ -975,6 +1008,9 @@ static qboolean DEM_GS_ReadMessage( byte *buffer, size_t *length )
 	}
 
 	demo.framecount++;
+
+	// the client predicted its next usercmd from this message, so read on up to it
+	demo.readahead = demo.usercmds;
 
 	return DEM_GS_ReadNetPacket( buffer, length );
 }

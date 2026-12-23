@@ -76,6 +76,7 @@ static struct
 	float timestamp;
 	float lasttime;
 	int entryIndex;
+	qboolean readahead; // a network message was read, read on to the usercmd that was created after it
 
 	// interpolation stuff
 	demoangle_t cmds[ANGLE_BACKUP];
@@ -412,9 +413,6 @@ static void CL_ReadDemoUserCmd( qboolean discard )
 
 		MSG_Init( &buf, "UserCmd", data, sizeof( data ));
 
-		// a1ba: I have no proper explanation why
-		cmdnumber++;
-
 		runcmd_t *pcmd = &cl.commands[cmdnumber & CL_UPDATE_MASK];
 		pcmd->processedfuncs = false;
 		pcmd->senttime = 0.0f;
@@ -514,6 +512,7 @@ static qboolean CL_DemoMoveToNextSection( void )
 	// time is now relative to this chunk's clock.
 	demo.starttime = CL_GetDemoPlaybackClock();
 	demo.framecount = 0;
+	demo.readahead = false;
 
 	return true;
 }
@@ -624,6 +623,7 @@ static void DEM_Xash_StopPlayback( void )
 	demo.header.host_fps = 0.0;
 	demo.entry = NULL;
 	demo.framecount = 0;
+	demo.readahead = false;
 }
 
 static qboolean DEM_Xash_StartPlayback( file_t *file )
@@ -660,6 +660,7 @@ static qboolean DEM_Xash_StartPlayback( file_t *file )
 	memset( demo.cmds, 0, sizeof( demo.cmds ));
 	demo.angle_position = 1;
 	demo.framecount = 0;
+	demo.readahead = false;
 
 	// must be after DemoStartPlayback, as CL_Disconnect_f resets the protocol
 	cls.net_protocol = demo.header.net_protocol == PROTOCOL_GOLDSRC_VERSION_DEMO ? PROTO_GOLDSRC : PROTO_CURRENT;
@@ -679,7 +680,7 @@ reads demo data and write it to client
 */
 static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 {
-	size_t curpos = 0, lastpos = 0;
+	size_t curpos = 0;
 	qboolean swallowmessages = true;
 	static int tdlastdemoframe = 0;
 	byte *userbuf;
@@ -712,6 +713,11 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 		float fElapsedTime = CL_GetDemoPlaybackClock() - demo.starttime;
 		if( !cls.timedemo )
 			bSkipMessage = (( demo.timestamp - cl_serverframetime()) >= fElapsedTime ) ? true : false;
+
+		// these come before the usercmd that's predicted from the last network message
+		if( demo.readahead && cmd != dem_norewind && cmd != dem_read )
+			bSkipMessage = false;
+
 		if( cls.changelevel )
 			demo.framecount = 1;
 
@@ -728,14 +734,6 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 				FS_Seek( cls.demoplayfile, curpos, SEEK_SET );
 				return false; // not time yet.
 			}
-		}
-
-		// we already have the usercmd_t for this frame
-		// don't read next usercmd_t so predicting will work properly
-		if( cmd == dem_usercmd && lastpos != 0 && demo.framecount != 0 )
-		{
-			FS_Seek( cls.demoplayfile, lastpos, SEEK_SET );
-			return false; // not time yet.
 		}
 
 		// COMMAND HANDLERS
@@ -766,8 +764,10 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 			break;
 		case dem_usercmd:
 			CL_ReadDemoUserCmd( false );
-			lastpos = FS_Tell( cls.demoplayfile );
-			break;
+
+			// predict it before reading the next network message, as the client did
+			demo.readahead = false;
+			return false;
 		default:
 			swallowmessages = false;
 			break;
@@ -802,6 +802,9 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 
 	demo.framecount++;
 	CL_ReadDemoSequence( false );
+
+	// the client predicted its next usercmd from this message, so read on up to it
+	demo.readahead = true;
 
 	return CL_ReadRawNetworkData( buffer, length );
 }
