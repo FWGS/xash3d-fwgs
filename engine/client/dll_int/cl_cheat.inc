@@ -290,44 +290,6 @@ static void Menu_Check( float x, float y, const char *label, convar_t *var )
 	Menu_Text( x + 34, y + 20, label );
 }
 
-static void Menu_Slider( float x, float y, const char *label, convar_t *var, float lo, float hi )
-{
-	if( menu.down && Menu_Inside( x - 10, y + 18, 340, 30 ))
-	{
-		float mx = ( menu.x - menu.ox ) / menu.scale;
-		float frac = bound( 0.0f, ( mx - x ) / 320.0f, 1.0f );
-		Cvar_SetValue( var->name, (int)( lo + ( hi - lo ) * frac + 0.5f ));
-	}
-	Menu_Text( x, y + 10, va( "%s {%.0f}", label, var->value ));
-	Menu_Fill( x, y + 28, 320, 12, 45, 45, 45, 255 );
-	Menu_Fill( x, y + 28, 320 * bound( 0.0f, ( var->value - lo ) / ( hi - lo ), 1.0f ), 12, 0, 150, 220, 255 );
-}
-
-static void Menu_Combo( float x, float y, const char *label, convar_t *var )
-{
-	if( menu.click && Menu_Inside( x, y + 18, 320, 30 ))
-		Cvar_SetValue( var->name, var->value >= 1.0f ? 0.0f : 1.0f );
-	Menu_Text( x, y + 8, label );
-	Menu_Fill( x, y + 20, 320, 28, 50, 50, 50, 255 );
-	Menu_Text( x + 10, y + 34, var->value ? "Body" : "Head" );
-	Menu_Text( x + 300, y + 34, "v" );
-}
-
-static void Menu_TargetMode( float x, float y )
-{
-	static const char *names[] = { "Enemies", "Teammates", "Everyone / FFA" };
-	int mode = (int)z0h1xx3d_aim_target.value;
-	if( mode < 0 || mode > 2 ) mode = 0;
-	if( menu.click && Menu_Inside( x, y + 18, 320, 30 ))
-		mode = ( mode + 1 ) % 3;
-	if( menu.click && Menu_Inside( x, y + 18, 320, 30 ))
-		Cvar_SetValue( z0h1xx3d_aim_target.name, (float)mode );
-	Menu_Text( x, y + 8, "Target mode" );
-	Menu_Fill( x, y + 20, 320, 28, 50, 50, 50, 255 );
-	Menu_Text( x + 10, y + 34, names[mode] );
-	Menu_Text( x + 300, y + 34, "v" );
-}
-
 static void Menu_Switch( float x, float y, const char *label, convar_t *var )
 {
 	if( menu.click && Menu_Inside( x, y, 510, 34 ))
