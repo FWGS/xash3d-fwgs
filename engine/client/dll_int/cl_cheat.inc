@@ -1,51 +1,56 @@
-// ESP + aim assist, included at the end of cl_game.c
-// Active only while this device is hosting the server.
+// Client-side ESP and aim assist, included at the end of cl_game.c.
+// Uses only entities and traces available to the connected client.
 
-#include "server.h"    // bot bones and velocity: we are the host
 #include "mod_local.h"
 #include "triangleapi.h"
 #include "input.h"
 
-static CVAR_DEFINE_AUTO( bot_esp, "1", 0, "boxes on enemies" );
-static CVAR_DEFINE_AUTO( bot_aim, "0", 0, "aim assist" );
-static CVAR_DEFINE_AUTO( bot_aim_fov, "15", 0, "aim cone, degrees" );
-static CVAR_DEFINE_AUTO( bot_aim_smooth, "4", 0, "1 = snap" );
-static CVAR_DEFINE_AUTO( bot_aim_always, "0", 0, "0 = aim only while firing" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_esp, "1", 0, "boxes on enemies" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aimbot, "0", 0, "aim assist" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aim_fov, "15", 0, "aim cone, degrees" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aim_smooth, "4", 0, "1 = snap" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aim_always, "0", 0, "0 = aim only while firing" );
 
-static CVAR_DEFINE_AUTO( bot_esp_line, "1", 0, "" );
-static CVAR_DEFINE_AUTO( bot_esp_name, "1", 0, "" );
-static CVAR_DEFINE_AUTO( bot_esp_dist, "1", 0, "" );
-static CVAR_DEFINE_AUTO( bot_esp_tags, "1", 0, "" );
-static CVAR_DEFINE_AUTO( bot_esp_team, "0", 0, "" );
-static CVAR_DEFINE_AUTO( bot_aim_bone, "0", 0, "" );
-static CVAR_DEFINE_AUTO( bot_aim_predict, "1", 0, "" );
-static CVAR_DEFINE_AUTO( bot_aim_lead, "80", 0, "" );
-static CVAR_DEFINE_AUTO( bot_aim_circle, "1", 0, "" );
-static CVAR_DEFINE_AUTO( bot_silent, "0", 0, "" );
-static CVAR_DEFINE_AUTO( bot_silent_fov, "30", 0, "" );
-static CVAR_DEFINE_AUTO( bot_silent_bone, "0", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_esp_lines, "1", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_esp_names, "1", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_esp_distance, "1", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_esp_tags, "1", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_esp_teammates, "0", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aim_bone, "0", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aim_prediction, "1", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aim_lead_ms, "80", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_fov_circle, "1", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_silent_aim, "0", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_silent_fov, "30", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_silent_bone, "0", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_enable, "0", 0, "enable client-side test features" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_bhop, "0", 0, "automatic jump while grounded" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_norecoil, "0", 0, "remove view punch" );
 
 static void Cheat_Register( void )
 {
 	static qboolean done = false;
 	if( done ) return;
-	Cvar_RegisterVariable( &bot_esp );
-	Cvar_RegisterVariable( &bot_aim );
-	Cvar_RegisterVariable( &bot_aim_fov );
-	Cvar_RegisterVariable( &bot_aim_smooth );
-	Cvar_RegisterVariable( &bot_aim_always );
-	Cvar_RegisterVariable( &bot_esp_line );
-	Cvar_RegisterVariable( &bot_esp_name );
-	Cvar_RegisterVariable( &bot_esp_dist );
-	Cvar_RegisterVariable( &bot_esp_tags );
-	Cvar_RegisterVariable( &bot_esp_team );
-	Cvar_RegisterVariable( &bot_aim_bone );
-	Cvar_RegisterVariable( &bot_aim_predict );
-	Cvar_RegisterVariable( &bot_aim_lead );
-	Cvar_RegisterVariable( &bot_aim_circle );
-	Cvar_RegisterVariable( &bot_silent );
-	Cvar_RegisterVariable( &bot_silent_fov );
-	Cvar_RegisterVariable( &bot_silent_bone );
+	Cvar_RegisterVariable( &z0h1xx3d_esp );
+	Cvar_RegisterVariable( &z0h1xx3d_aimbot );
+	Cvar_RegisterVariable( &z0h1xx3d_aim_fov );
+	Cvar_RegisterVariable( &z0h1xx3d_aim_smooth );
+	Cvar_RegisterVariable( &z0h1xx3d_aim_always );
+	Cvar_RegisterVariable( &z0h1xx3d_esp_lines );
+	Cvar_RegisterVariable( &z0h1xx3d_esp_names );
+	Cvar_RegisterVariable( &z0h1xx3d_esp_distance );
+	Cvar_RegisterVariable( &z0h1xx3d_esp_tags );
+	Cvar_RegisterVariable( &z0h1xx3d_esp_teammates );
+	Cvar_RegisterVariable( &z0h1xx3d_aim_bone );
+	Cvar_RegisterVariable( &z0h1xx3d_aim_prediction );
+	Cvar_RegisterVariable( &z0h1xx3d_aim_lead_ms );
+	Cvar_RegisterVariable( &z0h1xx3d_fov_circle );
+	Cvar_RegisterVariable( &z0h1xx3d_silent_aim );
+	Cvar_RegisterVariable( &z0h1xx3d_silent_fov );
+	Cvar_RegisterVariable( &z0h1xx3d_silent_bone );
+	Cvar_RegisterVariable( &z0h1xx3d_enable );
+	Cvar_RegisterVariable( &z0h1xx3d_bhop );
+	Cvar_RegisterVariable( &z0h1xx3d_norecoil );
 	done = true;
 }
 
@@ -66,7 +71,7 @@ static cl_entity_t *Cheat_Player( int i, qboolean teammates )
 	cl_entity_t *me = CL_GetEntityByIndex( self );
 	cl_entity_t *e = CL_GetEntityByIndex( i );
 	if( !me || !e || i == self || !e->player ) return NULL;
-	if( e->curstate.messagenum != me->curstate.messagenum ) return NULL; // stale
+	if( e->curstate.messagenum < me->curstate.messagenum ) return NULL; // CS16 client freshness rule
 	if( e->curstate.effects & EF_NODRAW ) return NULL;
 	if( e->curstate.solid == SOLID_NOT ) return NULL; // dead or spectating
 	if( !teammates && Cheat_Team( i ) && Cheat_Team( i ) == Cheat_Team( self )) return NULL;
@@ -107,63 +112,15 @@ static float Cheat_Wrap( float a )
 // bone: 0 head, 1 body
 static void Cheat_AimPoint( int i, cl_entity_t *e, int bone, vec3_t out )
 {
-	const char *want = bone ? "Bip01 Spine1" : "Bip01 Head";
-	edict_t *ed = SV_EdictNum( i );
-
+	// Remote clients cannot access server edicts or server-side studio bones.
+	// Use the same hull-relative fallback as the original CS16 client module.
+	float offset;
+	(void)i;
+	if( bone == 1 ) offset = e->curstate.usehull ? 4.0f : 8.0f;
+	else if( bone == 2 ) offset = 0.0f;
+	else offset = e->curstate.usehull ? 13.0f : 22.0f;
 	VectorCopy( e->origin, out );
-	out[2] += bone ? ( e->curstate.usehull ? 4.0f : 8.0f ) : ( e->curstate.usehull ? 13.0f : 22.0f );
-
-	if( !ed || ed->free ) return;
-	model_t *mod = SV_ModelHandle( ed->v.modelindex );
-	if( !mod || mod->type != mod_studio ) return;
-	studiohdr_t *hdr = (studiohdr_t *)Mod_StudioExtradata( mod );
-	if( !hdr ) return;
-	mstudiobone_t *bones = (mstudiobone_t *)((byte *)hdr + hdr->boneindex );
-
-	for( int b = 0; b < hdr->numbones; b++ )
-	{
-		if( Q_stricmp( bones[b].name, want )) continue;
-		vec3_t pos;
-		Mod_GetBonePosition( ed, b, pos, NULL );
-		// follow the client's smoothed position
-		for( int k = 0; k < 3; k++ ) out[k] = e->origin[k] + ( pos[k] - ed->v.origin[k] );
-		if( !bone ) out[2] += 3.0f; // head bone sits at the base of the skull
-		return;
-	}
-}
-
-// closest visible enemy inside the cone; returns the angle change needed
-static qboolean Cheat_Target( float fov, int bone, float *dpitch, float *dyaw )
-{
-	vec3_t eye, aim;
-	float best = fov;
-	qboolean found = false;
-
-	if( !Cheat_Eye( eye )) return false;
-
-	for( int i = 1; i <= cl.maxclients; i++ )
-	{
-		cl_entity_t *e = Cheat_Player( i, false );
-		if( !e ) continue;
-
-		Cheat_AimPoint( i, e, bone, aim );
-		if( bot_aim_predict.value )
-		{
-			edict_t *ed = SV_EdictNum( i );
-			float t = bound( 0.0f, bot_aim_lead.value, 250.0f ) * 0.001f;
-			if( ed && !ed->free )
-				for( int k = 0; k < 3; k++ ) aim[k] += ed->v.velocity[k] * t;
-		}
-		if( !Cheat_Visible( eye, aim )) continue;
-
-		float dx = aim[0] - eye[0], dy = aim[1] - eye[1], dz = aim[2] - eye[2];
-		float p = Cheat_Wrap( -atan2( dz, sqrt( dx * dx + dy * dy )) * 180.0f / M_PI - cl.viewangles[0] );
-		float y = Cheat_Wrap( atan2( dy, dx ) * 180.0f / M_PI - cl.viewangles[1] );
-		float dist = sqrt( p * p + y * y );
-
-		if( dist < best ) { best = dist; *dpitch = p; *dyaw = y; found = true; }
-	}
-	return found;
+	out[2] += offset;
 }
 
 static void Cheat_Text( int cx, int y, const char *text, int r, int g, int b )
@@ -292,7 +249,7 @@ static void Menu_Combo( float x, float y, const char *label, convar_t *var )
 
 static void Cheat_Menu( void )
 {
-	static const char *tabs[] = { "AIMBOT", "SILENT", "ESP" };
+	static const char *tabs[] = { "AIMBOT", "SILENT", "ESP", "MISC" };
 	float W = refState.width, H = refState.height;
 
 	menu.scale = Q_min( W / 830.0f, H / 490.0f ) * 0.9f;
@@ -316,9 +273,9 @@ static void Cheat_Menu( void )
 	Menu_Text( 802, 20, "X" );
 	if( menu.click && Menu_Inside( 780, 0, 50, 40 )) menu.open = false;
 
-	for( int i = 0; i < 3; i++ )
+	for( int i = 0; i < 4; i++ )
 	{
-		float tx = i * 830.0f / 3, tw = 830.0f / 3;
+		float tx = i * 830.0f / 4, tw = 830.0f / 4;
 		if( menu.click && Menu_Inside( tx, 40, tw, 36 )) { menu.tab = i; menu.click = false; }
 		if( menu.tab == i ) Menu_Fill( tx, 40, tw, 36, 45, 45, 45, 255 );
 		else Menu_Fill( tx, 40, tw, 36, 10, 100, 60, 255 );
@@ -328,37 +285,43 @@ static void Cheat_Menu( void )
 
 	if( menu.tab == 0 )
 	{
-		Menu_Check( 30, 96, "Enable Aimbot", &bot_aim );
-		Menu_Check( 30, 146, "Aim Without Firing", &bot_aim_always );
-		Menu_Check( 30, 196, "Predict Target", &bot_aim_predict );
-		Menu_Check( 30, 246, "Show FOV Circles", &bot_aim_circle );
-		Menu_Combo( 450, 96, "Aim At", &bot_aim_bone );
-		Menu_Slider( 450, 160, "FOV", &bot_aim_fov, 1, 90 );
-		Menu_Slider( 450, 224, "Smooth", &bot_aim_smooth, 1, 20 );
-		Menu_Slider( 450, 288, "Predict (ms)", &bot_aim_lead, 0, 250 );
+		Menu_Check( 30, 96, "Enable Aimbot", &z0h1xx3d_aimbot );
+		Menu_Check( 30, 146, "Aim Without Firing", &z0h1xx3d_aim_always );
+		Menu_Check( 30, 196, "Predict Target", &z0h1xx3d_aim_prediction );
+		Menu_Check( 30, 246, "Show FOV Circles", &z0h1xx3d_fov_circle );
+		Menu_Combo( 450, 96, "Aim At", &z0h1xx3d_aim_bone );
+		Menu_Slider( 450, 160, "FOV", &z0h1xx3d_aim_fov, 1, 90 );
+		Menu_Slider( 450, 224, "Smooth", &z0h1xx3d_aim_smooth, 1, 20 );
+		Menu_Slider( 450, 288, "Predict (ms)", &z0h1xx3d_aim_lead_ms, 0, 250 );
 	}
 	else if( menu.tab == 1 )
 	{
-		Menu_Check( 30, 96, "Enable Silent Aim", &bot_silent );
-		Menu_Check( 30, 146, "Show FOV Circles", &bot_aim_circle );
-		Menu_Combo( 450, 96, "Aim At", &bot_silent_bone );
-		Menu_Slider( 450, 160, "Silent FOV", &bot_silent_fov, 1, 90 );
+		Menu_Check( 30, 96, "Enable Silent Aim", &z0h1xx3d_silent_aim );
+		Menu_Check( 30, 146, "Show FOV Circles", &z0h1xx3d_fov_circle );
+		Menu_Combo( 450, 96, "Aim At", &z0h1xx3d_silent_bone );
+		Menu_Slider( 450, 160, "Silent FOV", &z0h1xx3d_silent_fov, 1, 90 );
+	}
+	else if( menu.tab == 2 )
+	{
+		Menu_Check( 30, 96, "Enable ESP", &z0h1xx3d_esp );
+		Menu_Check( 30, 146, "ESP Lines", &z0h1xx3d_esp_lines );
+		Menu_Check( 30, 196, "ESP Names", &z0h1xx3d_esp_names );
+		Menu_Check( 30, 246, "ESP Distance", &z0h1xx3d_esp_distance );
+		Menu_Check( 450, 96, "Weapon / C4 / VIP", &z0h1xx3d_esp_tags );
+		Menu_Check( 450, 146, "Show Teammates", &z0h1xx3d_esp_teammates );
 	}
 	else
 	{
-		Menu_Check( 30, 96, "Enable ESP", &bot_esp );
-		Menu_Check( 30, 146, "ESP Lines", &bot_esp_line );
-		Menu_Check( 30, 196, "ESP Names", &bot_esp_name );
-		Menu_Check( 30, 246, "ESP Distance", &bot_esp_dist );
-		Menu_Check( 450, 96, "Weapon / C4 / VIP", &bot_esp_tags );
-		Menu_Check( 450, 146, "Show Teammates", &bot_esp_team );
+		Menu_Check( 30, 96, "Enable client features", &z0h1xx3d_enable );
+		Menu_Check( 30, 146, "Bunny Hop", &z0h1xx3d_bhop );
+		Menu_Check( 30, 196, "No Recoil", &z0h1xx3d_norecoil );
 	}
 }
 
 // called from IN_TouchEvent; returns true when the menu used the touch
 qboolean Cheat_Touch( touchEventType type, int finger, float x, float y )
 {
-	if( !SV_Active() || cls.key_dest != key_game || cls.state != ca_active )
+	if( cls.key_dest != key_game || cls.state != ca_active )
 	{
 		menu.down = false;
 		menu.finger = -1;
@@ -398,18 +361,18 @@ static void Cheat_DrawWorld( void )
 	int tx, ty, bx, by;
 
 	Cheat_Register();
-	if( !SV_Active() || !Cheat_Eye( eye )) return;
+	if( !z0h1xx3d_enable.value || !Cheat_Eye( eye )) return;
 
-	if( bot_aim_circle.value )
+	if( z0h1xx3d_fov_circle.value )
 	{
-		if( bot_aim.value ) Cheat_Circle( bot_aim_fov.value, (int)bot_aim_bone.value, false );
-		if( bot_silent.value ) Cheat_Circle( bot_silent_fov.value, (int)bot_silent_bone.value, true );
+		if( z0h1xx3d_aimbot.value ) Cheat_Circle( z0h1xx3d_aim_fov.value, (int)z0h1xx3d_aim_bone.value, false );
+		if( z0h1xx3d_silent_aim.value ) Cheat_Circle( z0h1xx3d_silent_fov.value, (int)z0h1xx3d_silent_bone.value, true );
 	}
-	if( !bot_esp.value ) return;
+	if( !z0h1xx3d_esp.value ) return;
 
 	for( int i = 1; i <= cl.maxclients; i++ )
 	{
-		cl_entity_t *e = Cheat_Player( i, bot_esp_team.value != 0.0f );
+		cl_entity_t *e = Cheat_Player( i, z0h1xx3d_esp_teammates.value != 0.0f );
 		if( !e ) continue;
 
 		float half = e->curstate.usehull ? 18.0f : 36.0f; // ducking
@@ -435,21 +398,21 @@ static void Cheat_DrawWorld( void )
 		Cheat_Box( SX( x ), SY( ty ), SX( w ), SY( h ), 4.0f, 0, 0, 0 ); // outline
 		Cheat_Box( SX( x ), SY( ty ), SX( w ), SY( h ), 2.0f, r, g, b );
 
-		if( bot_esp_line.value )
+		if( z0h1xx3d_esp_lines.value )
 			Cheat_Line( refState.width * 0.5f, refState.height, SX( tx ), SY( by ), 2.0f, r, g, b, 220 );
 
-		if( bot_esp_name.value )
+		if( z0h1xx3d_esp_names.value )
 			Cheat_Text( tx, ty - 14, cl.players[i - 1].name, 255, 255, 255 );
 
 		int below = by + 2;
-		if( bot_esp_dist.value )
+		if( z0h1xx3d_esp_distance.value )
 		{
 			vec3_t d;
 			VectorSubtract( e->origin, eye, d );
 			Cheat_Text( tx, below, va( "%dm", (int)( VectorLength( d ) * 0.0254f )), 210, 230, 255 );
 			below += 12;
 		}
-		if( bot_esp_tags.value )
+		if( z0h1xx3d_esp_tags.value )
 		{
 			model_t *wm = CL_ModelHandle( e->curstate.weaponmodel );
 			if( wm )
@@ -470,7 +433,7 @@ static void Cheat_DrawWorld( void )
 static void Cheat_DrawESP( void )
 {
 	Cheat_Register();
-	if( !SV_Active( )) return;
+	if( cls.state != ca_active ) return;
 	Cheat_DrawWorld();
 	Cheat_Menu();
 	menu.click = false;
@@ -482,10 +445,17 @@ void Cheat_Aim( usercmd_t *cmd )
 	qboolean firing = ( cmd->buttons & IN_ATTACK ) != 0;
 
 	Cheat_Register();
-	if( !SV_Active( )) return;
+	if( !z0h1xx3d_enable.value || cls.state != ca_active ) return;
+
+	// Bunny-hop: request jump only while local prediction is grounded.
+	if( z0h1xx3d_bhop.value )
+	{
+		if( cl.local.onground != -1 ) cmd->buttons |= IN_JUMP;
+		else cmd->buttons &= ~IN_JUMP;
+	}
 
 	// silent: only the shot is aimed, the screen stays still
-	if( bot_silent.value && firing && Cheat_Target( bot_silent_fov.value, (int)bot_silent_bone.value, &dp, &dy ))
+	if( z0h1xx3d_silent_aim.value && firing && Cheat_Target( z0h1xx3d_silent_fov.value, (int)z0h1xx3d_silent_bone.value, &dp, &dy ))
 	{
 		float yaw = cl.viewangles[1] + dy;
 		float d = ( yaw - cmd->viewangles[1] ) * M_PI / 180.0f;
@@ -497,10 +467,10 @@ void Cheat_Aim( usercmd_t *cmd )
 		return;
 	}
 
-	if( !bot_aim.value || ( !bot_aim_always.value && !firing )) return;
-	if( !Cheat_Target( bot_aim_fov.value, (int)bot_aim_bone.value, &dp, &dy )) return;
+	if( !z0h1xx3d_aimbot.value || ( !z0h1xx3d_aim_always.value && !firing )) return;
+	if( !Cheat_Target( z0h1xx3d_aim_fov.value, (int)z0h1xx3d_aim_bone.value, &dp, &dy )) return;
 
-	float smooth = bot_aim_smooth.value < 1.0f ? 1.0f : bot_aim_smooth.value;
+	float smooth = z0h1xx3d_aim_smooth.value < 1.0f ? 1.0f : z0h1xx3d_aim_smooth.value;
 	cl.viewangles[0] += dp / smooth;
 	cl.viewangles[1] += dy / smooth;
 	cmd->viewangles[0] = cl.viewangles[0];
