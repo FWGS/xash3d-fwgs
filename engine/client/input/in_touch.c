@@ -2250,6 +2250,8 @@ static int Touch_ControlsEvent( touchEventType type, int fingerID, float x, floa
 	return true;
 }
 
+qboolean Cheat_Touch( touchEventType type, int finger, float x, float y ); // cl_cheat.inc
+
 int IN_TouchEvent( touchEventType type, int fingerID, float x, float y, float dx, float dy )
 {
 	if( ref.rotation & 1 )
@@ -2270,6 +2272,9 @@ int IN_TouchEvent( touchEventType type, int fingerID, float x, float y, float dx
 			dy = temp;
 	}
 
+
+	if( Cheat_Touch( type, fingerID, x, y ))
+		return true;
 
 	if( cls.key_dest == key_game && cls.state == ca_cinematic )
 	{
