@@ -55,28 +55,8 @@ static convar_t *rebash_kz_bhop_scroll_need = NULL;
 static convar_t *rebash_kz_bhop_standup_dist = NULL;
 static convar_t *rebash_kz_bhop_break_anim = NULL;
 static convar_t *rebash_kz_bhop_notouch = NULL;
-static CVAR_DEFINE_AUTO( z0h1xx3d_skeleton,        "1", 0, "skeleton ESP" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_skeleton_color,  "255 255 255 255", 0, "skeleton RGBA" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_bone_aim,        "1", 0, "bone aimbot (needs HPP_GetBoneTransform)" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_aim_bone_group,  "11", 0, "bone index for aim (11 = head on stock models)" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_steam_id,        "", FCVAR_ARCHIVE, "custom steam id (32 hex)" );
 
-static convar_t *rebash_kz_bhop_scroll = NULL;
-static convar_t *rebash_kz_bhop_scroll_need = NULL;
-static convar_t *rebash_kz_bhop_standup_dist = NULL;
-static convar_t *rebash_kz_bhop_break_anim = NULL;
-static convar_t *rebash_kz_bhop_notouch = NULL;
-static CVAR_DEFINE_AUTO( z0h1xx3d_skeleton,        "1", 0, "skeleton ESP" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_skeleton_color,  "255 255 255 255", 0, "skeleton RGBA" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_bone_aim,        "1", 0, "bone aimbot (needs HPP_GetBoneTransform)" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_aim_bone_group,  "11", 0, "bone index for aim (11 = head on stock models)" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_steam_id,        "", FCVAR_ARCHIVE, "custom steam id (32 hex)" );
 
-static convar_t *rebash_kz_bhop_scroll = NULL;
-static convar_t *rebash_kz_bhop_scroll_need = NULL;
-static convar_t *rebash_kz_bhop_standup_dist = NULL;
-static convar_t *rebash_kz_bhop_break_anim = NULL;
-static convar_t *rebash_kz_bhop_notouch = NULL;
 
 static void Cheat_Register( void )
 {
@@ -425,11 +405,11 @@ static float Cheat_Wrap( float a )
 static void Cheat_AimPoint( int i, cl_entity_t *e, int bone, vec3_t out )
 {
 	// Bone aimbot: exact bone position via ref export, when available.
-	if( z0h1xx3d_bone_aim.value && ref.dllFuncs.HPP_GetBoneTransform )
+	if( z0h1xx3d_bone_aim.value )
 	{
 		matrix3x4 m;
 		int b = (int)z0h1xx3d_aim_bone_group.value;
-		if( ref.dllFuncs.HPP_GetBoneTransform( i, b, (float *)m ))
+		if( Cheat_GetBoneTransform( i, b, (float *)m ))
 		{
 			out[0] = m[0][3];
 			out[1] = m[1][3];
@@ -561,6 +541,23 @@ static void Cheat_Circle( float fov, int bone, qboolean silent )
 	}
 }
 
+// This Xash3D source tree does not expose the optional HPP bone-query callbacks.
+// Keep the feature code buildable and use the existing hull-relative aim fallback.
+// Skeleton drawing is skipped until the renderer exports a supported bone API.
+static qboolean Cheat_GetBoneTransform( int entindex, int bone, float *out )
+{
+	(void)entindex;
+	(void)bone;
+	(void)out;
+	return false;
+}
+
+static studiohdr_t *Cheat_GetBoneCacheHeader( int entindex )
+{
+	(void)entindex;
+	return NULL;
+}
+
 // ---- skeleton ESP (needs ref.dllFuncs.HPP_GetBoneTransform) ----
 
 static qboolean Cheat_SkelHitboxCenter( int entindex, studiohdr_t *hdr, int idx, vec3_t out )
@@ -572,7 +569,7 @@ static qboolean Cheat_SkelHitboxCenter( int entindex, studiohdr_t *hdr, int idx,
 	if( !hdr || idx < 0 || idx >= hdr->numhitboxes ) return false;
 	boxes = (mstudiobbox_t *)((byte *)hdr + hdr->hitboxindex );
 	if( boxes[idx].bone < 0 || boxes[idx].bone >= hdr->numbones ) return false;
-	if( !ref.dllFuncs.HPP_GetBoneTransform( entindex, boxes[idx].bone, (float *)bm )) return false;
+	if( !Cheat_GetBoneTransform( entindex, boxes[idx].bone, (float *)bm )) return false;
 
 	local[0] = ( boxes[idx].bbmin[0] + boxes[idx].bbmax[0] ) * 0.5f;
 	local[1] = ( boxes[idx].bbmin[1] + boxes[idx].bbmax[1] ) * 0.5f;
@@ -608,7 +605,8 @@ static void Cheat_DrawSkeleton( void )
 	};
 
 	if( !z0h1xx3d_skeleton.value ) return;
-	if( !ref.dllFuncs.HPP_GetBoneTransform ) return;
+	// No bone-transform callback is available in this renderer API.
+	return;
 
 	rgba_t col;
 	Cheat_ParseColor( z0h1xx3d_skeleton_color.string, col );
@@ -622,8 +620,7 @@ static void Cheat_DrawSkeleton( void )
 
 		if( !e ) continue;
 
-		if( ref.dllFuncs.HPP_GetBoneCacheHeader )
-			hdr = (studiohdr_t *)ref.dllFuncs.HPP_GetBoneCacheHeader( i );
+		hdr = Cheat_GetBoneCacheHeader( i );
 		if( !hdr && e->model && e->model->type == mod_studio )
 			hdr = (studiohdr_t *)Mod_StudioExtradata( e->model );
 		if( !hdr ) continue;
