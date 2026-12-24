@@ -9,6 +9,15 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+// ---- online entity capture (replaces heuristic filters with ground truth) ----
+#define CHEAT_MAX_CAPTURED 64
+static int cheat_captured[CHEAT_MAX_CAPTURED];
+static double cheat_captured_time[CHEAT_MAX_CAPTURED];
+static int cheat_captured_count = 0;
+
+static int (*orig_AddEntity)( int type, cl_entity_t *ent, const char *modelname );
+static int Cheat_AddEntity( int type, cl_entity_t *ent, const char *modelname );
+
 static CVAR_DEFINE_AUTO( z0h1xx3d_esp, "1", 0, "boxes on enemies" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aimbot, "0", 0, "aim assist" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_fov, "15", 0, "aim cone, degrees" );
@@ -35,6 +44,19 @@ static CVAR_DEFINE_AUTO( z0h1xx3d_bhop, "0", 0, "automatic jump while grounded" 
 static CVAR_DEFINE_AUTO( z0h1xx3d_norecoil, "0", 0, "remove view punch" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_btn_x, "0.20", FCVAR_ARCHIVE, "open button horizontal position (0-1)" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_btn_y, "0.01", FCVAR_ARCHIVE, "open button vertical position (0-1)" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_skeleton,        "1", 0, "skeleton ESP" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_skeleton_color,  "255 255 255 255", 0, "skeleton RGBA" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_bone_aim,        "1", 0, "bone aimbot (needs HPP_GetBoneTransform)" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aim_bone_group,  "11", 0, "bone index for aim (11 = head on stock models)" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_steam_id,        "", FCVAR_ARCHIVE, "custom steam id (32 hex)" );
+
+static convar_t *rebash_kz_bhop_scroll = NULL;
+static convar_t *rebash_kz_bhop_scroll_need = NULL;
+static convar_t *rebash_kz_bhop_standup_dist = NULL;
+static convar_t *rebash_kz_bhop_break_anim = NULL;
+static convar_t *rebash_kz_bhop_notouch = NULL;
+
+
 
 static void Cheat_Register( void )
 {
@@ -65,10 +87,51 @@ static void Cheat_Register( void )
 	Cvar_RegisterVariable( &z0h1xx3d_norecoil );
 	Cvar_RegisterVariable( &z0h1xx3d_btn_x );
 	Cvar_RegisterVariable( &z0h1xx3d_btn_y );
-	done = true;
+	Cvar_RegisterVariable( &z0h1xx3d_skeleton );
+Cvar_RegisterVariable( &z0h1xx3d_skeleton_color );
+Cvar_RegisterVariable( &z0h1xx3d_bone_aim );
+Cvar_RegisterVariable( &z0h1xx3d_aim_bone_group );
+Cvar_RegisterVariable( &z0h1xx3d_steam_id );
+
+// z.c bhop cvars — Cvar_Get returns existing if z.c already registered them
+rebash_kz_bhop_scroll = Cvar_Get( "rebash_kz_bhop_scroll", "0", FCVAR_ARCHIVE, "scroll bhop pattern" );
+rebash_kz_bhop_scroll_need = Cvar_Get( "rebash_kz_bhop_scroll_need", "0", 0, "frames on ground needed" );
+rebash_kz_bhop_standup_dist = Cvar_Get( "rebash_kz_bhop_standup_dist", "0", 0, "standup distance" );
+rebash_kz_bhop_break_anim = Cvar_Get( "rebash_kz_bhop_break_anim", "0", 0, "break animation" );
+rebash_kz_bhop_notouch = Cvar_Get( "rebash_kz_bhop_notouch", "0", 0, "notouch mode" );
+Cvar_Get( "rebash3d_get_id", "", FCVAR_ARCHIVE, "custom xash id (32 hex)" );
+
+// AddEntity hook — install once, after client DLL loaded
+if( clgame.dllFuncs.pfnAddEntity && clgame.dllFuncs.pfnAddEntity != Cheat_AddEntity )
+{
+	orig_AddEntity = clgame.dllFuncs.pfnAddEntity;
+	clgame.dllFuncs.pfnAddEntity = Cheat_AddEntity;
+}
+
+done = true;
 }
 
 // team from player model name: 1 = CT, 2 = T, 0 = unknown
+static void Cheat_RandomSteamId( void )
+{
+	char buf[64];
+	Q_snprintf( buf, sizeof( buf ), "%08x%08x%08x%08x",
+		COM_RandomLong( 0, 0x7FFFFFFF ),
+		COM_RandomLong( 0, 0x7FFFFFFF ),
+		COM_RandomLong( 0, 0x7FFFFFFF ),
+		COM_RandomLong( 0, 0x7FFFFFFF ));
+	convar_t *c = Cvar_FindVar( "rebash3d_get_id" );
+	if( c ) Cvar_DirectSet( c, buf );
+	Cvar_DirectSet( &z0h1xx3d_steam_id, buf );
+}
+
+static void Cheat_ClearSteamId( void )
+{
+	convar_t *c = Cvar_FindVar( "rebash3d_get_id" );
+	if( c ) Cvar_DirectSet( c, "" );
+	Cvar_DirectSet( &z0h1xx3d_steam_id, "" );
+}
+
 static int Cheat_Team( int index )
 {
 	const char *m;
@@ -82,16 +145,78 @@ static int Cheat_Team( int index )
 	return 0;
 }
 
+static int Cheat_AddEntity( int type, cl_entity_t *ent, const char *modelname )
+{
+	if( ent && ent->player && ent->index > 0 && ent->index <= MAX_CLIENTS )
+	{
+		qboolean found = false;
+		for( int i = 0; i < cheat_captured_count; i++ )
+		{
+			if( cheat_captured[i] == ent->index )
+			{
+				cheat_captured_time[i] = cl.time;
+				found = true;
+				break;
+			}
+		}
+		if( !found && cheat_captured_count < CHEAT_MAX_CAPTURED )
+		{
+			cheat_captured[cheat_captured_count] = ent->index;
+			cheat_captured_time[cheat_captured_count] = cl.time;
+			cheat_captured_count++;
+		}
+	}
+	if( orig_AddEntity )
+		return orig_AddEntity( type, ent, modelname );
+	return 0;
+}
+
+static qboolean Cheat_WasRendered( int index )
+{
+	for( int i = 0; i < cheat_captured_count; i++ )
+		if( cheat_captured[i] == index && cl.time - cheat_captured_time[i] < 0.5 )
+			return true;
+	return false;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 static cl_entity_t *Cheat_Player( int i, qboolean teammates )
 {
 	int self = cl.playernum + 1;
 	cl_entity_t *me = CL_GetEntityByIndex( self );
 	cl_entity_t *e = CL_GetEntityByIndex( i );
+
 	if( !me || !e || i == self || !e->player ) return NULL;
+	if( !teammates && Cheat_Team( i ) && Cheat_Team( i ) == Cheat_Team( self )) return NULL;
+
+	// If the engine actually rendered this entity last frame, trust that — skip the
+	// messagenum / SOLID_NOT / EF_NODRAW heuristics that misreject enemies on mod servers.
+	if( Cheat_WasRendered( i ))
+		return e;
+
+	// Not yet captured — fall back to legacy filters.
 	if( e->curstate.messagenum < me->curstate.messagenum ) return NULL;
 	if( e->curstate.effects & EF_NODRAW ) return NULL;
 	if( e->curstate.solid == SOLID_NOT ) return NULL;
-	if( !teammates && Cheat_Team( i ) && Cheat_Team( i ) == Cheat_Team( self )) return NULL;
 	return e;
 }
 
@@ -129,10 +254,22 @@ static float Cheat_Wrap( float a )
 // bone: 0 head, 1 body
 static void Cheat_AimPoint( int i, cl_entity_t *e, int bone, vec3_t out )
 {
-	// Remote clients cannot access server edicts or server-side studio bones.
-	// Use the same hull-relative fallback as the original CS16 client module.
+	// Bone aimbot: exact bone position via ref export, when available.
+	if( z0h1xx3d_bone_aim.value && ref.dllFuncs.HPP_GetBoneTransform )
+	{
+		matrix3x4 m;
+		int b = (int)z0h1xx3d_aim_bone_group.value;
+		if( ref.dllFuncs.HPP_GetBoneTransform( i, b, (float *)m ))
+		{
+			out[0] = m[0][3];
+			out[1] = m[1][3];
+			out[2] = m[2][3];
+			return;
+		}
+	}
+
+	// Hull-relative fallback — old behavior, unchanged.
 	float offset;
-	(void)i;
 	if( bone == 1 ) offset = e->curstate.usehull ? 4.0f : 8.0f;
 	else if( bone == 2 ) offset = 0.0f;
 	else offset = z0h1xx3d_aim_headz.value - ( e->curstate.usehull ? 9.0f : 0.0f );
@@ -251,6 +388,89 @@ static void Cheat_Circle( float fov, int bone, qboolean silent )
 		float a0 = i * ( M_PI * 2.0 / 96.0 ), a1 = ( i + 1 ) * ( M_PI * 2.0 / 96.0 );
 		Cheat_Line( cx + cos( a0 ) * radius, cy + sin( a0 ) * radius,
 			cx + cos( a1 ) * radius, cy + sin( a1 ) * radius, 2.0f, r, g, 40, 230 );
+	}
+}
+
+// ---- skeleton ESP (needs ref.dllFuncs.HPP_GetBoneTransform) ----
+
+static qboolean Cheat_SkelHitboxCenter( int entindex, studiohdr_t *hdr, int idx, vec3_t out )
+{
+	mstudiobbox_t *boxes;
+	matrix3x4 bm;
+	vec3_t local;
+
+	if( !hdr || idx < 0 || idx >= hdr->numhitboxes ) return false;
+	boxes = (mstudiobbox_t *)((byte *)hdr + hdr->hitboxindex );
+	if( boxes[idx].bone < 0 || boxes[idx].bone >= hdr->numbones ) return false;
+	if( !ref.dllFuncs.HPP_GetBoneTransform( entindex, boxes[idx].bone, (float *)bm )) return false;
+
+	local[0] = ( boxes[idx].bbmin[0] + boxes[idx].bbmax[0] ) * 0.5f;
+	local[1] = ( boxes[idx].bbmin[1] + boxes[idx].bbmax[1] ) * 0.5f;
+	local[2] = ( boxes[idx].bbmin[2] + boxes[idx].bbmax[2] ) * 0.5f;
+	Matrix3x4_VectorTransform( bm, local, out );
+	return true;
+}
+
+static qboolean Cheat_SkelScreen( vec3_t world, float *x, float *y )
+{
+	vec3_t s;
+	if( ref.dllFuncs.WorldToScreen( world, s )) return false;
+	*x = ( 1.0f + s[0] ) * refState.width * 0.5f;
+	*y = ( 1.0f - s[1] ) * refState.height * 0.5f;
+	return true;
+}
+
+static void Cheat_ParseColor( const char *str, rgba_t out )
+{
+	int r = 255, g = 255, b = 255, a = 255;
+	sscanf( str, "%d %d %d %d", &r, &g, &b, &a );
+	out[0] = (byte)r; out[1] = (byte)g; out[2] = (byte)b; out[3] = (byte)a;
+}
+
+static void Cheat_DrawSkeleton( void )
+{
+	static const int conn[][2] = {
+		{ 3, 4 }, { 4, 5 }, { 5, 1 },
+		{ 3, 6 }, { 6, 7 }, { 7, 8 },
+		{ 3, 9 }, { 9, 10 }, { 10, 11 },
+		{ 5, 12 }, { 12, 13 }, { 13, 14 },
+		{ 5, 15 }, { 15, 16 }, { 16, 17 },
+	};
+
+	if( !z0h1xx3d_skeleton.value ) return;
+	if( !ref.dllFuncs.HPP_GetBoneTransform ) return;
+
+	rgba_t col;
+	Cheat_ParseColor( z0h1xx3d_skeleton_color.string, col );
+
+	for( int i = 1; i <= cl.maxclients; i++ )
+	{
+		cl_entity_t *e = Cheat_Player( i, z0h1xx3d_esp_teammates.value != 0.0f );
+		studiohdr_t *hdr = NULL;
+		vec3_t hb[32];
+		qboolean ok[32];
+
+		if( !e ) continue;
+
+		if( ref.dllFuncs.HPP_GetBoneCacheHeader )
+			hdr = (studiohdr_t *)ref.dllFuncs.HPP_GetBoneCacheHeader( i );
+		if( !hdr && e->model && e->model->type == mod_studio )
+			hdr = (studiohdr_t *)Mod_StudioExtradata( e->model );
+		if( !hdr ) continue;
+
+		for( int k = 0; k < 32; k++ )
+			ok[k] = Cheat_SkelHitboxCenter( i, hdr, k, hb[k] );
+
+		for( int k = 0; k < (int)(sizeof( conn ) / sizeof( conn[0] )); k++ )
+		{
+			int a = conn[k][0], b = conn[k][1];
+			float x1, y1, x2, y2;
+
+			if( !ok[a] || !ok[b] ) continue;
+			if( !Cheat_SkelScreen( hb[a], &x1, &y1 )) continue;
+			if( !Cheat_SkelScreen( hb[b], &x2, &y2 )) continue;
+			Cheat_Line( x1, y1, x2, y2, 1.6f, col[0], col[1], col[2], col[3] );
+		}
 	}
 }
 
@@ -1816,6 +2036,31 @@ static void Menu_ComboRow( float cx, float y, const char *label, convar_t *var,
 	Menu_ChevronPair( px + pw - 13.0f, py + ph * 0.5f, 118, 114, 106, 255 );
 }
 
+static void Menu_ButtonRow( float cx, float y, const char *label, const char *btn_text,
+	void (*fn)(void), qboolean divider )
+{
+	float bw = Menu_TextWidth( btn_text, false, 14.0f ) + 26.0f;
+	float bh = 28.0f;
+	float bx = cx + MENU_CARD_W - MENU_PAD_X - bw;
+	float by = y + ( MENU_ROW_H - bh ) * 0.5f;
+
+	if( divider ) Menu_RowDivider( cx, y );
+
+	if( label && label[0] )
+		Menu_TextEx( cx + MENU_PAD_X, y + MENU_ROW_H * 0.5f, label, false, 16.5f, 0, 38, 36, 32, 255 );
+
+	Menu_RoundRect( bx, by + 1.0f, bw, bh, 6.0f, 0, 0, 0, 14 );
+	Menu_RoundRect( bx, by, bw, bh, 6.0f, 255, 255, 255, 255 );
+	Menu_RoundBorder( bx, by, bw, bh, 6.0f, 1.0f, 206, 200, 188, 255 );
+	Menu_TextEx( bx + bw * 0.5f, by + bh * 0.5f, btn_text, false, 14.0f, 1, 38, 36, 32, 255 );
+
+	if( menu.click && Menu_Inside( bx - 4.0f, y + 4.0f, bw + 8.0f, MENU_ROW_H - 8.0f ))
+	{
+		if( fn ) fn();
+		menu.click = false;
+	}
+}
+
 static void Menu_GearIcon( float cx, float cy, float r_root, float r_tip, float r_hole, float thick, int r, int g, int b, int a )
 {
 	enum { GEAR_SEGS = 96 };
@@ -2147,11 +2392,12 @@ static void Cheat_Menu( void )
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Show FOV Circles", &z0h1xx3d_fov_circle, true );
 
 		Menu_Card( MENU_RIGHT_X, ry, MENU_ROW_H * 2.0f + MENU_SLIDER_ROW_H * 4.0f, "Targeting & Settings" );
-		Menu_ComboRow( MENU_RIGHT_X, ry, "Aim At", &z0h1xx3d_aim_bone, bones, 3, false ); ry += MENU_ROW_H;
+		Menu_SwitchRow( MENU_RIGHT_X, ry, "Bone Aimbot", &z0h1xx3d_bone_aim, false ); ry += MENU_ROW_H;
+Menu_SliderRow( MENU_RIGHT_X, ry, "Bone Index", &z0h1xx3d_aim_bone_group, 0.0f, 30.0f, "", 3, true ); ry += MENU_SLIDER_ROW_H;
 		Menu_SliderRow( MENU_RIGHT_X, ry, "FOV", &z0h1xx3d_aim_fov, 1.0f, 90.0f, "", 0, true ); ry += MENU_SLIDER_ROW_H;
 		Menu_SliderRow( MENU_RIGHT_X, ry, "Smooth", &z0h1xx3d_aim_smooth, 1.0f, 20.0f, "", 1, true ); ry += MENU_SLIDER_ROW_H;
 		Menu_SliderRow( MENU_RIGHT_X, ry, "Predict", &z0h1xx3d_aim_lead_ms, 0.0f, 250.0f, " ms", 2, true ); ry += MENU_SLIDER_ROW_H;
-		Menu_SliderRow( MENU_RIGHT_X, ry, "Head Height", &z0h1xx3d_aim_headz, 0.0f, 40.0f, "", 3, true ); ry += MENU_SLIDER_ROW_H;
+		
 		Menu_ComboRow( MENU_RIGHT_X, ry, "Target Mode", &z0h1xx3d_aim_target, targets, 3, true );
 	}
 	else if( menu.tab == 1 )
@@ -2172,8 +2418,9 @@ static void Cheat_Menu( void )
 	else if( menu.tab == 2 )
 	{
 		float ly = MENU_CARD_TOP, ry = MENU_CARD_TOP;
-		Menu_Card( MENU_LEFT_X, ly, MENU_ROW_H * 4.0f, "ESP Configuration" );
+		Menu_Card( MENU_LEFT_X, ly, MENU_ROW_H * 5.0f, "ESP Configuration" );
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Enable ESP", &z0h1xx3d_esp, false ); ly += MENU_ROW_H;
+Menu_SwitchRow( MENU_LEFT_X, ly, "Skeleton ESP", &z0h1xx3d_skeleton, true ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "ESP Lines", &z0h1xx3d_esp_lines, true ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "ESP Names", &z0h1xx3d_esp_names, true ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "ESP Distance", &z0h1xx3d_esp_distance, true );
@@ -2185,11 +2432,17 @@ static void Cheat_Menu( void )
 	else
 	{
 		float ly = MENU_CARD_TOP;
-		Menu_Card( MENU_LEFT_X, ly, MENU_ROW_H * 2.0f, "Miscellaneous" );
+		Menu_Card( MENU_LEFT_X, ly, MENU_ROW_H * 5.0f, "Miscellaneous" );
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Bunny Hop", &z0h1xx3d_bhop, false ); ly += MENU_ROW_H;
-		Menu_SwitchRow( MENU_LEFT_X, ly, "No Recoil", &z0h1xx3d_norecoil, true );
+		Menu_SwitchRow( MENU_LEFT_X, ly, "Scroll Bhop Pattern", rebash_kz_bhop_scroll, true ); ly += MENU_ROW_H;
+Menu_SwitchRow( MENU_LEFT_X, ly, "No Recoil", &z0h1xx3d_norecoil, true ); ly += MENU_ROW_H;
+Menu_ButtonRow( MENU_LEFT_X, ly, "Steam ID", "RANDOM", Cheat_RandomSteamId, true ); ly += MENU_ROW_H;
+Menu_ButtonRow( MENU_LEFT_X, ly, "", "CLEAR", Cheat_ClearSteamId, true );
 
-		Menu_Card( MENU_RIGHT_X, MENU_CARD_TOP, MENU_ROW_H * 2.0f, "Movement & View" );
+		Menu_Card( MENU_RIGHT_X, MENU_CARD_TOP, MENU_ROW_H + MENU_SLIDER_ROW_H * 2.0f, "Bhop Tuning" );
+float ry_misc = MENU_CARD_TOP;
+Menu_SliderRow( MENU_RIGHT_X, ry_misc, "Scroll Need Frames", rebash_kz_bhop_scroll_need, 0.0f, 5.0f, "", 20, false ); ry_misc += MENU_SLIDER_ROW_H;
+Menu_SliderRow( MENU_RIGHT_X, ry_misc, "Standup Distance", rebash_kz_bhop_standup_dist, 0.0f, 32.0f, "", 21, true );
 	}
 
 	// Crisp outer window border over top of title bar / tab strip edges
@@ -2480,6 +2733,7 @@ static void Cheat_DrawESP( void )
 	Cheat_Register();
 	if( cls.state != ca_active ) return;
 	Cheat_DrawWorld();
+    Cheat_DrawSkeleton();
 	Cheat_Menu();
 	menu.click = false;
 }
@@ -2499,12 +2753,79 @@ void Cheat_Aim( usercmd_t *cmd )
 	rage = z0h1xx3d_silent_rage.value != 0.0f;
 	silent = z0h1xx3d_silent_aim.value != 0.0f;
 
-	// Bunny-hop: hold jump only while the local player is grounded.
-	if( z0h1xx3d_bhop.value )
+	
+	// Bunny-hop — z.c scroll-pattern state machine, reading current-frame onground
+// from clgame.pmove (fresh after clgame.dllFuncs.CL_CreateMove ran this frame).
+if( z0h1xx3d_bhop.value )
+{
+	static int kz_frames_on_ground = 0;
+	static qboolean kz_bhop_jump_state = false;
+	static int kz_bhop_scroll_pattern_frames = 0;
+
+	playermove_t *pmove = clgame.pmove;
+	qboolean on_ground = pmove && pmove->onground != -1;
+	qboolean use_scroll = rebash_kz_bhop_scroll && rebash_kz_bhop_scroll->value != 0.0f;
+
+	if( on_ground ) kz_frames_on_ground++;
+	else kz_frames_on_ground = 0;
+
+	if( use_scroll )
 	{
-		if( cl.local.onground != -1 ) cmd->buttons |= IN_JUMP;
+		if( kz_bhop_scroll_pattern_frames > 0 )
+		{
+			kz_bhop_scroll_pattern_frames--;
+		}
+		else
+		{
+			if( kz_frames_on_ground == 0 )
+			{
+				kz_bhop_scroll_pattern_frames = 1;
+				kz_bhop_jump_state = true;
+			}
+			if( kz_bhop_scroll_pattern_frames == 0 &&
+			    kz_frames_on_ground == (int)(rebash_kz_bhop_scroll_need ? rebash_kz_bhop_scroll_need->value : 0.0f) )
+			{
+				cmd->buttons |= IN_JUMP;
+			}
+		}
+
+		if( kz_bhop_jump_state )
+		{
+			cmd->buttons |= IN_JUMP;
+			kz_bhop_jump_state = false;
+			kz_bhop_scroll_pattern_frames = 1;
+		}
+		else
+		{
+			cmd->buttons &= ~IN_JUMP;
+		}
+	}
+	else
+	{
+		if( on_ground ) cmd->buttons |= IN_JUMP;
 		else cmd->buttons &= ~IN_JUMP;
 	}
+
+	float standup_dist = rebash_kz_bhop_standup_dist ? rebash_kz_bhop_standup_dist->value : 0.0f;
+	if( standup_dist > 0.0f && pmove && pmove->usehull == 0 )
+		cmd->buttons |= IN_DUCK;
+
+	if( rebash_kz_bhop_break_anim && rebash_kz_bhop_break_anim->value != 0.0f )
+	{
+		if( kz_frames_on_ground > 0 && !(cmd->buttons & IN_DUCK) && (cmd->buttons & IN_JUMP) )
+			cmd->buttons |= IN_DUCK;
+
+		if( rebash_kz_bhop_notouch && rebash_kz_bhop_notouch->value != 0.0f )
+		{
+			static int nFramesInDuck = 0;
+			if( kz_frames_on_ground == 0 )
+			{
+				if( nFramesInDuck ) { nFramesInDuck--; cmd->buttons |= IN_DUCK; }
+			}
+			else nFramesInDuck = 2;
+		}
+	}
+}
 
 	// Silent aim modifies only the outgoing command; camera view remains unchanged.
 	if( silent && ( firing || rage ) && Cheat_Target(
