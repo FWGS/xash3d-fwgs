@@ -2027,13 +2027,6 @@ static void Menu_IconSliders( float cx, float cy, float sz, int r, int g, int b,
 	}
 }
 
-static void Menu_IconSearch( float cx, float cy, float rad, int r, int g, int b, int a )
-{
-	float lw = Q_max( rad * 0.24f, 1.25f );
-	Menu_CircleBorder( cx - rad * 0.18f, cy - rad * 0.18f, rad * 0.85f, lw, r, g, b, a );
-	Menu_LineCap( cx + rad * 0.42f, cy + rad * 0.42f, cx + rad * 1.15f, cy + rad * 1.15f, lw, r, g, b, a );
-}
-
 static void Menu_IconArrowRight( float cx, float cy, float hw, float hh, int r, int g, int b, int a )
 {
 	float lw = 1.2f;
@@ -2651,15 +2644,6 @@ static void Cheat_Menu( void )
 	// Sidebar navigation items
 	for( int i = 0; i < 4; i++ )
 		Menu_NavItem( i, nav_labels[i], MENU_NAV_Y0 + i * ( MENU_NAV_H + MENU_NAV_GAP ));
-
-	// Top bar search element input (visual match)
-	sx = MENU_CONTENT_X;
-	sy = 17.0f;
-	cw = 396.0f;
-	Menu_RoundRect( sx, sy, cw, 40.0f, 8.0f, MC_BG_INPUT, 255 );
-	Menu_RoundBorder( sx, sy, cw, 40.0f, 8.0f, 1.0f, MC_BORDER_INPUT, 255 );
-	Menu_IconSearch( sx + 22.0f, sy + 20.0f, 6.8f, MC_TEXT_MUTED, 255 );
-	Menu_TextEx( sx + 40.0f, sy + 20.0f, "Search element", false, 14.0f, 0, MC_TEXT_MUTED, 255 );
 
 	// Top-right window controls (minimize, square, close)
 	Menu_LineCap( MENU_W - 92.0f, 37.0f, MENU_W - 80.0f, 37.0f, 1.5f, MC_TEXT_SEC, 255 );
