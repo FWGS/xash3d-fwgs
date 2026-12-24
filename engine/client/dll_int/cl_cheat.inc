@@ -41,6 +41,7 @@ static CVAR_DEFINE_AUTO( z0h1xx3d_aim_visible, "1", 0, "require a clear line of 
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_target, "0", 0, "0 enemies, 1 teammates, 2 everyone" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_visible, "1", 0, "silent aim requires a clear line of sight" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_target, "0", 0, "silent aim target: 0 enemies, 1 teammates, 2 everyone" );
+
 static CVAR_DEFINE_AUTO( z0h1xx3d_bhop, "0", 0, "automatic jump while grounded" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_norecoil, "0", 0, "remove view punch" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_btn_x, "0.20", FCVAR_ARCHIVE, "open button horizontal position (0-1)" );
@@ -453,15 +454,13 @@ static float Cheat_Wrap( float a )
 	return a;
 }
 
-// Bone selection is the model's studio bone index (0-15). The renderer
-// snapshots world-space bone transforms during player studio rendering.
-static qboolean Cheat_AimPoint( int i, int bone, vec3_t out )
+// Bone selection is a studio bone index (0-15). A target is usable only
+// when the renderer has supplied that exact player's selected bone position.
+static qboolean Cheat_AimPoint( int playerIndex, int bone, vec3_t out )
 {
-	// Aim strictly at a captured studio bone. Never substitute an origin/height offset:
-	// if the renderer has not supplied this bone yet, the target is not aimable this frame.
 	if( bone < 0 ) bone = 0;
 	if( bone > 15 ) bone = 15;
-	return CL_GetStudioBonePosition( i, bone, out );
+	return CL_GetStudioBonePosition( playerIndex, bone, out );
 }
 
 // Pick the smallest angular error inside FOV. Returns pitch/yaw deltas from cl.viewangles.
@@ -2945,7 +2944,8 @@ static void Cheat_DrawWorld( void )
 		int r = 255, g = 212, b = 64;
 		if( team == 1 ) { r = 64; g = 156; b = 255; }
 		if( team == 2 ) { r = 255; g = 76; b = 76; }
-		VectorCopy( e->origin, head );
+		if( !Cheat_AimPoint( i, 11, head ))
+			VectorCopy( e->origin, head ); /* ESP color only; never used by aiming. */
 		if(( !team || team != Cheat_Team( cl.playernum + 1 ))
 			&& ( Cheat_Visible( eye, head ) || Cheat_Visible( eye, e->origin )))
 		{ r = 52; g = 235; b = 120; }

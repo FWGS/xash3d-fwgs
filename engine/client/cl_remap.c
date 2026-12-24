@@ -21,11 +21,11 @@ GNU General Public License for more details.
 static vec3_t cl_studio_bone_positions[MAX_CLIENTS + 1][MAXSTUDIOBONES];
 static qboolean cl_studio_bone_valid[MAX_CLIENTS + 1][MAXSTUDIOBONES];
 
-void CL_StoreStudioBones( cl_entity_t *e, const float (*bones)[3][4], int count )
+void CL_StoreStudioBones( int playerIndex, const float (*bones)[3][4], int count )
 {
-	int index;
-	if( !e || !bones ) return;
-	index = e->curstate.number;
+	int index = playerIndex;
+	if( !bones ) return;
+	/* Renderer passes the player slot explicitly (1-based), matching cl_entity lookup. */
 	if( index < 1 || index > MAX_CLIENTS ) return;
 	count = bound( 0, count, MAXSTUDIOBONES );
 	for( int i = 0; i < count; i++ )

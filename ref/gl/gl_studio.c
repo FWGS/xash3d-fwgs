@@ -3048,7 +3048,7 @@ static int R_StudioDrawPlayer( int flags, entity_state_t *pplayer )
 	R_StudioSetupBones( RI.currententity );
 	R_StudioSaveBones( );
 	if( gEngfuncs.CL_StoreStudioBones && RI.currententity && m_pStudioHeader )
-		gEngfuncs.CL_StoreStudioBones( RI.currententity, (const float (*)[3][4])g_studio.bonestransform, m_pStudioHeader->numbones );
+		gEngfuncs.CL_StoreStudioBones( m_nPlayerIndex + 1, (const float (*)[3][4])g_studio.bonestransform, m_pStudioHeader->numbones );
 
 	m_pPlayerInfo->renderframe = tr.realframecount;
 	m_pPlayerInfo = NULL;
