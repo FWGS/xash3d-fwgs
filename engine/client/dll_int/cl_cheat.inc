@@ -2545,10 +2545,6 @@ Menu_SwitchRow( MENU_LEFT_X, ly, "No Recoil", &z0h1xx3d_norecoil, true ); ly += 
 Menu_ButtonRow( MENU_LEFT_X, ly, "Steam ID", "RANDOM", Cheat_RandomSteamId, true ); ly += MENU_ROW_H;
 Menu_ButtonRow( MENU_LEFT_X, ly, "", "CLEAR", Cheat_ClearSteamId, true );
 
-		Menu_Card( MENU_RIGHT_X, MENU_CARD_TOP, MENU_ROW_H + MENU_SLIDER_ROW_H * 2.0f, "Bhop Tuning" );
-float ry_misc = MENU_CARD_TOP;
-Menu_SliderRow( MENU_RIGHT_X, ry_misc, "Scroll Need Frames", rebash_kz_bhop_scroll_need, 0.0f, 5.0f, "", 20, false ); ry_misc += MENU_SLIDER_ROW_H;
-Menu_SliderRow( MENU_RIGHT_X, ry_misc, "Standup Distance", rebash_kz_bhop_standup_dist, 0.0f, 32.0f, "", 21, true );
 	}
 
 	// Crisp outer window border over top of title bar / tab strip edges
@@ -2858,13 +2854,21 @@ void Cheat_Aim( usercmd_t *cmd )
 	rage = z0h1xx3d_silent_rage.value != 0.0f;
 	silent = z0h1xx3d_silent_aim.value != 0.0f;
 
-	// Bunny-hop — z.c scroll-pattern state machine, reading current-frame onground
-// from clgame.pmove (fresh after clgame.dllFuncs.CL_CreateMove ran this frame).
-if( z0h1xx3d_bhop.value )
-{
+	// Bunny-hop only runs while the physical jump button is held.
+	// Capture this before the bhop logic changes cmd->buttons.
 	static int kz_frames_on_ground = 0;
 	static qboolean kz_bhop_jump_state = false;
 	static int kz_bhop_scroll_pattern_frames = 0;
+	qboolean holding_jump = ( cmd->buttons & IN_JUMP ) != 0;
+
+	if( !holding_jump )
+	{
+		kz_frames_on_ground = 0;
+		kz_bhop_jump_state = false;
+		kz_bhop_scroll_pattern_frames = 0;
+	}
+	else if( z0h1xx3d_bhop.value )
+	{
 
 	playermove_t *pmove = clgame.pmove;
 	qboolean on_ground = pmove && pmove->onground != -1;
