@@ -147,7 +147,6 @@ rebash_kz_bhop_scroll_need = Cvar_Get( "rebash_kz_bhop_scroll_need", "0", 0, "fr
 rebash_kz_bhop_standup_dist = Cvar_Get( "rebash_kz_bhop_standup_dist", "0", 0, "standup distance" );
 rebash_kz_bhop_break_anim = Cvar_Get( "rebash_kz_bhop_break_anim", "0", 0, "break animation" );
 rebash_kz_bhop_notouch = Cvar_Get( "rebash_kz_bhop_notouch", "0", 0, "notouch mode" );
-Cvar_Get( "rebash3d_get_id", "", FCVAR_ARCHIVE, "custom xash id (32 hex)" );
 
 // AddEntity hook — install once, after client DLL loaded
 if( clgame.dllFuncs.pfnAddEntity && clgame.dllFuncs.pfnAddEntity != Cheat_AddEntity )
@@ -168,15 +167,11 @@ static void Cheat_RandomSteamId( void )
 		COM_RandomLong( 0, 0x7FFFFFFF ),
 		COM_RandomLong( 0, 0x7FFFFFFF ),
 		COM_RandomLong( 0, 0x7FFFFFFF ));
-	convar_t *c = Cvar_FindVar( "rebash3d_get_id" );
-	if( c ) Cvar_DirectSet( c, buf );
 	Cvar_DirectSet( &z0h1xx3d_steam_id, buf );
 }
 
 static void Cheat_ClearSteamId( void )
 {
-	convar_t *c = Cvar_FindVar( "rebash3d_get_id" );
-	if( c ) Cvar_DirectSet( c, "" );
 	Cvar_DirectSet( &z0h1xx3d_steam_id, "" );
 }
 
@@ -2537,14 +2532,14 @@ static void Cheat_Menu( void )
 	}
 	else
 	{
-		float ly = MENU_CARD_TOP;
-		Menu_Card( MENU_LEFT_X, ly, MENU_ROW_H * 5.0f, "Miscellaneous" );
-		Menu_SwitchRow( MENU_LEFT_X, ly, "Bunny Hop", &z0h1xx3d_bhop, false ); ly += MENU_ROW_H;
-		Menu_SwitchRow( MENU_LEFT_X, ly, "Scroll Bhop Pattern", rebash_kz_bhop_scroll, true ); ly += MENU_ROW_H;
-Menu_SwitchRow( MENU_LEFT_X, ly, "No Recoil", &z0h1xx3d_norecoil, true ); ly += MENU_ROW_H;
-Menu_ButtonRow( MENU_LEFT_X, ly, "Steam ID", "RANDOM", Cheat_RandomSteamId, true ); ly += MENU_ROW_H;
-Menu_ButtonRow( MENU_LEFT_X, ly, "", "CLEAR", Cheat_ClearSteamId, true );
+		float ly = MENU_CARD_TOP, ry = MENU_CARD_TOP;
+		Menu_Card( MENU_LEFT_X, ly, MENU_ROW_H * 2.0f, "Movement" );
+		Menu_SwitchRow( MENU_LEFT_X, ly, "Bunny Hop", &z0h1xx3d_bhop, false );
 
+		Menu_Card( MENU_RIGHT_X, ry, MENU_ROW_H * 4.0f, "Miscellaneous" );
+		Menu_SwitchRow( MENU_RIGHT_X, ry, "No Recoil", &z0h1xx3d_norecoil, false ); ry += MENU_ROW_H;
+		Menu_ButtonRow( MENU_RIGHT_X, ry, "Steam ID", "RANDOM", Cheat_RandomSteamId, false ); ry += MENU_ROW_H;
+		Menu_ButtonRow( MENU_RIGHT_X, ry, "", "CLEAR", Cheat_ClearSteamId, false );
 	}
 
 	// Crisp outer window border over top of title bar / tab strip edges
@@ -2854,86 +2849,18 @@ void Cheat_Aim( usercmd_t *cmd )
 	rage = z0h1xx3d_silent_rage.value != 0.0f;
 	silent = z0h1xx3d_silent_aim.value != 0.0f;
 
-	// Bunny-hop only runs while the physical jump button is held.
-	// Capture this before the bhop logic changes cmd->buttons.
-	static int kz_frames_on_ground = 0;
-	static qboolean kz_bhop_jump_state = false;
-	static int kz_bhop_scroll_pattern_frames = 0;
-	qboolean holding_jump = ( cmd->buttons & IN_JUMP ) != 0;
-
-	if( !holding_jump )
+	// Bunny-hop is active only while the physical jump button is held.
+	if( cmd->buttons & IN_JUMP )
 	{
-		kz_frames_on_ground = 0;
-		kz_bhop_jump_state = false;
-		kz_bhop_scroll_pattern_frames = 0;
-	}
-	else if( z0h1xx3d_bhop.value )
-	{
-
-	playermove_t *pmove = clgame.pmove;
-	qboolean on_ground = pmove && pmove->onground != -1;
-	qboolean use_scroll = rebash_kz_bhop_scroll && rebash_kz_bhop_scroll->value != 0.0f;
-
-	if( on_ground ) kz_frames_on_ground++;
-	else kz_frames_on_ground = 0;
-
-	if( use_scroll )
-	{
-		if( kz_bhop_scroll_pattern_frames > 0 )
+		if( z0h1xx3d_bhop.value )
 		{
-			kz_bhop_scroll_pattern_frames--;
-		}
-		else
-		{
-			if( kz_frames_on_ground == 0 )
-			{
-				kz_bhop_scroll_pattern_frames = 1;
-				kz_bhop_jump_state = true;
-			}
-			if( kz_bhop_scroll_pattern_frames == 0 &&
-			    kz_frames_on_ground == (int)(rebash_kz_bhop_scroll_need ? rebash_kz_bhop_scroll_need->value : 0.0f) )
-			{
+			playermove_t *pmove = clgame.pmove;
+			if( pmove && pmove->onground != -1 )
 				cmd->buttons |= IN_JUMP;
-			}
-		}
-
-		if( kz_bhop_jump_state )
-		{
-			cmd->buttons |= IN_JUMP;
-			kz_bhop_jump_state = false;
-			kz_bhop_scroll_pattern_frames = 1;
-		}
-		else
-		{
-			cmd->buttons &= ~IN_JUMP;
+			else
+				cmd->buttons &= ~IN_JUMP;
 		}
 	}
-	else
-	{
-		if( on_ground ) cmd->buttons |= IN_JUMP;
-		else cmd->buttons &= ~IN_JUMP;
-	}
-
-	float standup_dist = rebash_kz_bhop_standup_dist ? rebash_kz_bhop_standup_dist->value : 0.0f;
-	if( standup_dist > 0.0f && pmove && pmove->usehull == 0 )
-		cmd->buttons |= IN_DUCK;
-
-	if( rebash_kz_bhop_break_anim && rebash_kz_bhop_break_anim->value != 0.0f )
-	{
-		if( kz_frames_on_ground > 0 && !(cmd->buttons & IN_DUCK) && (cmd->buttons & IN_JUMP) )
-			cmd->buttons |= IN_DUCK;
-
-		if( rebash_kz_bhop_notouch && rebash_kz_bhop_notouch->value != 0.0f )
-		{
-			static int nFramesInDuck = 0;
-			if( kz_frames_on_ground == 0 )
-			{
-				if( nFramesInDuck ) { nFramesInDuck--; cmd->buttons |= IN_DUCK; }
-			}
-			else nFramesInDuck = 2;
-		}
-	}
-}
 
 	// Silent aim modifies only the outgoing command; camera view remains unchanged.
 	if( silent && ( firing || rage ) && Cheat_Target(
