@@ -1,0 +1,79 @@
+[submodule "mainui"]
+	path = 3rdparty/mainui
+	url = https://github.com/FWGS/mainui_cpp
+[submodule "ref_gl/nanogl"]
+	path = 3rdparty/nanogl
+	url = https://github.com/FWGS/nanogl
+	update = none
+[submodule "ref_gl/gl-wes-v2"]
+	path = 3rdparty/gl-wes-v2
+	url = https://github.com/FWGS/gl-wes-v2
+	update = none
+[submodule "ref_gl/gl4es"]
+	path = 3rdparty/gl4es/gl4es
+	url = https://github.com/ptitSeb/gl4es
+	update = none
+[submodule "opus"]
+	path = 3rdparty/opus/opus
+	url = https://github.com/xiph/opus
+[submodule "3rdparty/xash-extras"]
+	path = 3rdparty/extras/xash-extras
+	url = https://github.com/FWGS/xash-extras
+[submodule "3rdparty/bzip2/bzip2"]
+	path = 3rdparty/bzip2/bzip2
+	url = https://gitlab.com/bzip2/bzip2
+[submodule "3rdparty/MultiEmulator"]
+	path = 3rdparty/MultiEmulator
+	url = https://github.com/FWGS/MultiEmulator
+[submodule "3rdparty/libogg/libogg"]
+	path = 3rdparty/libogg/libogg
+	url = https://github.com/xiph/ogg.git
+[submodule "3rdparty/vorbis/vorbis-src"]
+	path = 3rdparty/vorbis/vorbis-src
+	url = https://github.com/xiph/vorbis.git
+[submodule "3rdparty/opusfile/opusfile"]
+	path = 3rdparty/opusfile/opusfile
+	url = https://github.com/xiph/opusfile.git
+[submodule "3rdparty/libbacktrace/libbacktrace"]
+	path = 3rdparty/libbacktrace/libbacktrace
+	url = https://github.com/ianlancetaylor/libbacktrace
+[submodule "3rdparty/maintui"]
+	path = 3rdparty/maintui
+	url = https://github.com/FWGS/xash3d-maintui.git
+	update = none
+[submodule "3rdparty/library_suffix"]
+	path = 3rdparty/library_suffix
+	url = https://github.com/FWGS/library-suffix.git
+[submodule "3rdparty/mbedtls/mbedtls"]
+	path = 3rdparty/mbedtls/mbedtls
+	url = https://github.com/FWGS/mbedtls-releases.git
+[submodule "3rdparty/freevgui"]
+	path = 3rdparty/freevgui
+	url = https://github.com/FWGS/freevgui
+[submodule "3rdparty/mpg123/mpg123"]
+	path = 3rdparty/mpg123/mpg123
+	url = https://github.com/libsdl-org/mpg123
+[submodule "3rdparty/opengnm/opengnm"]
+	path = 3rdparty/opengnm/opengnm
+	url = https://github.com/PS4-OpenGNM/opengnm
+	update = none
+[submodule "3rdparty/glslang/glslang"]
+	path = 3rdparty/glslang/glslang
+	url = https://github.com/KhronosGroup/glslang
+	update = none
+[submodule "3rdparty/opengnm-psbc/opengnm-psbc"]
+	path = 3rdparty/opengnm-psbc/opengnm-psbc
+	url = https://github.com/PS4-OpenGNM/opengnm-psbc
+	update = none
+[submodule "3rdparty/opengnm-psbc/Vulkan-Headers"]
+	path = 3rdparty/opengnm-psbc/Vulkan-Headers
+	url = https://github.com/KhronosGroup/Vulkan-Headers
+	update = none
+[submodule "3rdparty/zsign"]
+	path = 3rdparty/zsign
+	update = none
+	url = https://github.com/ksagameng2/zsign
+[submodule "3rdparty/openssl"]
+	path = 3rdparty/openssl
+	update = none
+	url = https://github.com/openssl/openssl
