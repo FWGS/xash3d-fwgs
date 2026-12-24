@@ -400,8 +400,6 @@ static cl_entity_t *Cheat_Player( int i, qboolean teammates )
 	cl_entity_t *e = CL_GetEntityByIndex( i );
 
 	if( !me || !e || i == self || !e->player ) return NULL;
-	/* Player health is networked in entity_state_t; don't keep drawing corpses. */
-	if( e->curstate.health <= 0 || e->curstate.spectator ) return NULL;
 	if( !teammates && Cheat_Team( i ) && Cheat_Team( i ) == Cheat_Team( self )) return NULL;
 
 	// If the engine actually rendered this entity last frame, trust that — skip the
@@ -2491,12 +2489,11 @@ static void Cheat_Menu( void )
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Rage Mode", &z0h1xx3d_silent_rage, true ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Show FOV Circles", &z0h1xx3d_fov_circle, true );
 
-		Menu_Card( MENU_RIGHT_X, ry, MENU_ROW_H * 3.0f + MENU_SLIDER_ROW_H * 4.0f, "Targeting & Settings" );
+		Menu_Card( MENU_RIGHT_X, ry, MENU_ROW_H * 2.0f + MENU_SLIDER_ROW_H * 4.0f, "Targeting & Settings" );
 		Menu_SliderRow( MENU_RIGHT_X, ry, "FOV", &z0h1xx3d_aim_fov, 1.0f, 90.0f, "", 0, true ); ry += MENU_SLIDER_ROW_H;
 		Menu_SliderRow( MENU_RIGHT_X, ry, "Smooth", &z0h1xx3d_aim_smooth, 1.0f, 20.0f, "", 1, true ); ry += MENU_SLIDER_ROW_H;
 		Menu_SliderRow( MENU_RIGHT_X, ry, "Predict", &z0h1xx3d_aim_lead_ms, 0.0f, 250.0f, " ms", 2, true ); ry += MENU_SLIDER_ROW_H;
 
-		Menu_ComboRow( MENU_RIGHT_X, ry, "Aim Group", &z0h1xx3d_aim_bone, bones, 3, false ); ry += MENU_ROW_H;
 		Menu_ComboRow( MENU_RIGHT_X, ry, "Target Mode", &z0h1xx3d_aim_target, targets, 3, true );
 	}
 	else if( menu.tab == 1 )
@@ -2530,14 +2527,12 @@ static void Cheat_Menu( void )
 	else
 	{
 		float ly = MENU_CARD_TOP;
-		Menu_Card( MENU_LEFT_X, ly, MENU_ROW_H * 7.0f, "Miscellaneous" );
+		Menu_Card( MENU_LEFT_X, ly, MENU_ROW_H * 5.0f, "Miscellaneous" );
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Bunny Hop", &z0h1xx3d_bhop, false ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Scroll Bhop Pattern", rebash_kz_bhop_scroll, true ); ly += MENU_ROW_H;
-		Menu_SwitchRow( MENU_LEFT_X, ly, "Break Animation", rebash_kz_bhop_break_anim, true ); ly += MENU_ROW_H;
-		Menu_SwitchRow( MENU_LEFT_X, ly, "No Touch", rebash_kz_bhop_notouch, true ); ly += MENU_ROW_H;
-		Menu_SwitchRow( MENU_LEFT_X, ly, "No Recoil", &z0h1xx3d_norecoil, true ); ly += MENU_ROW_H;
-		Menu_ButtonRow( MENU_LEFT_X, ly, "Steam ID", "RANDOM", Cheat_RandomSteamId, true ); ly += MENU_ROW_H;
-		Menu_ButtonRow( MENU_LEFT_X, ly, "", "CLEAR", Cheat_ClearSteamId, true );
+Menu_SwitchRow( MENU_LEFT_X, ly, "No Recoil", &z0h1xx3d_norecoil, true ); ly += MENU_ROW_H;
+Menu_ButtonRow( MENU_LEFT_X, ly, "Steam ID", "RANDOM", Cheat_RandomSteamId, true ); ly += MENU_ROW_H;
+Menu_ButtonRow( MENU_LEFT_X, ly, "", "CLEAR", Cheat_ClearSteamId, true );
 
 		Menu_Card( MENU_RIGHT_X, MENU_CARD_TOP, MENU_ROW_H + MENU_SLIDER_ROW_H * 2.0f, "Bhop Tuning" );
 float ry_misc = MENU_CARD_TOP;
@@ -2852,88 +2847,78 @@ void Cheat_Aim( usercmd_t *cmd )
 	rage = z0h1xx3d_silent_rage.value != 0.0f;
 	silent = z0h1xx3d_silent_aim.value != 0.0f;
 
-	// Bunny-hop ported from z.c's CL_UpdateBhop state machine.
-	// The KZ_Bhop_* helper functions referenced by z.c are not present in this
-	// source tree, so their basic permission checks use the available pmove state.
-	if( z0h1xx3d_bhop.value )
+	// Bunny-hop — z.c scroll-pattern state machine, reading current-frame onground
+// from clgame.pmove (fresh after clgame.dllFuncs.CL_CreateMove ran this frame).
+if( z0h1xx3d_bhop.value )
+{
+	static int kz_frames_on_ground = 0;
+	static qboolean kz_bhop_jump_state = false;
+	static int kz_bhop_scroll_pattern_frames = 0;
+
+	playermove_t *pmove = clgame.pmove;
+	qboolean on_ground = pmove && pmove->onground != -1;
+	qboolean use_scroll = rebash_kz_bhop_scroll && rebash_kz_bhop_scroll->value != 0.0f;
+
+	if( on_ground ) kz_frames_on_ground++;
+	else kz_frames_on_ground = 0;
+
+	if( use_scroll )
 	{
-		static int kz_frames_on_ground = 0;
-		static qboolean kz_bhop_jump_state = false;
-		static int kz_bhop_scroll_pattern_frames = 0;
-		static int nFramesInDuck = 0;
-
-		playermove_t *pmove = clgame.pmove;
-		qboolean on_ground = pmove && pmove->onground != -1;
-		qboolean use_scroll = rebash_kz_bhop_scroll && rebash_kz_bhop_scroll->value != 0.0f;
-
-		if( on_ground ) kz_frames_on_ground++;
-		else kz_frames_on_ground = 0;
-
-		if( use_scroll )
+		if( kz_bhop_scroll_pattern_frames > 0 )
 		{
-			if( kz_bhop_scroll_pattern_frames > 0 )
-			{
-				kz_bhop_scroll_pattern_frames--;
-			}
-			else
-			{
-				if( kz_frames_on_ground == 0 )
-				{
-					kz_bhop_scroll_pattern_frames = 1;
-					kz_bhop_jump_state = true;
-				}
-
-				if( kz_bhop_scroll_pattern_frames == 0 &&
-					kz_frames_on_ground == (int)( rebash_kz_bhop_scroll_need ? rebash_kz_bhop_scroll_need->value : 0.0f ))
-				{
-					cmd->buttons |= IN_JUMP;
-				}
-			}
-
-			if( kz_bhop_jump_state )
-			{
-				cmd->buttons |= IN_JUMP;
-				kz_bhop_jump_state = false;
-				kz_bhop_scroll_pattern_frames = 1;
-			}
-			else
-			{
-				cmd->buttons &= ~IN_JUMP;
-			}
+			kz_bhop_scroll_pattern_frames--;
 		}
 		else
 		{
-			if( on_ground ) cmd->buttons |= IN_JUMP;
-			else cmd->buttons &= ~IN_JUMP;
-		}
-
-		/* The KZ stand-up helper is external to this tree; retain the existing hull-state fallback. */
-		float standup_dist = rebash_kz_bhop_standup_dist ? rebash_kz_bhop_standup_dist->value : 0.0f;
-		if( standup_dist > 0.0f && pmove && pmove->usehull == 0 )
-			cmd->buttons |= IN_DUCK;
-
-		if( rebash_kz_bhop_break_anim && rebash_kz_bhop_break_anim->value != 0.0f )
-		{
-			if( kz_frames_on_ground > 0 && !( cmd->buttons & IN_DUCK ) && ( cmd->buttons & IN_JUMP ))
-				cmd->buttons |= IN_DUCK;
-
-			if( rebash_kz_bhop_notouch && rebash_kz_bhop_notouch->value != 0.0f )
+			if( kz_frames_on_ground == 0 )
 			{
-				if( kz_frames_on_ground == 0 )
-				{
-					if( nFramesInDuck )
-					{
-						nFramesInDuck--;
-						cmd->buttons |= IN_DUCK;
-					}
-				}
-				else
-				{
-					nFramesInDuck = 2;
-				}
+				kz_bhop_scroll_pattern_frames = 1;
+				kz_bhop_jump_state = true;
+			}
+			if( kz_bhop_scroll_pattern_frames == 0 &&
+			    kz_frames_on_ground == (int)(rebash_kz_bhop_scroll_need ? rebash_kz_bhop_scroll_need->value : 0.0f) )
+			{
+				cmd->buttons |= IN_JUMP;
 			}
 		}
+
+		if( kz_bhop_jump_state )
+		{
+			cmd->buttons |= IN_JUMP;
+			kz_bhop_jump_state = false;
+			kz_bhop_scroll_pattern_frames = 1;
+		}
+		else
+		{
+			cmd->buttons &= ~IN_JUMP;
+		}
 	}
+	else
+	{
+		if( on_ground ) cmd->buttons |= IN_JUMP;
+		else cmd->buttons &= ~IN_JUMP;
+	}
+
+	float standup_dist = rebash_kz_bhop_standup_dist ? rebash_kz_bhop_standup_dist->value : 0.0f;
+	if( standup_dist > 0.0f && pmove && pmove->usehull == 0 )
+		cmd->buttons |= IN_DUCK;
+
+	if( rebash_kz_bhop_break_anim && rebash_kz_bhop_break_anim->value != 0.0f )
+	{
+		if( kz_frames_on_ground > 0 && !(cmd->buttons & IN_DUCK) && (cmd->buttons & IN_JUMP) )
+			cmd->buttons |= IN_DUCK;
+
+		if( rebash_kz_bhop_notouch && rebash_kz_bhop_notouch->value != 0.0f )
+		{
+			static int nFramesInDuck = 0;
+			if( kz_frames_on_ground == 0 )
+			{
+				if( nFramesInDuck ) { nFramesInDuck--; cmd->buttons |= IN_DUCK; }
+			}
+			else nFramesInDuck = 2;
+		}
+	}
+}
 
 	// Silent aim modifies only the outgoing command; camera view remains unchanged.
 	if( silent && ( firing || rage ) && Cheat_Target(
