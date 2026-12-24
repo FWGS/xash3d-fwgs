@@ -105,7 +105,15 @@ static convar_t *rebash_kz_bhop_notouch = NULL;
 static void Cheat_Register( void )
 {
 	static qboolean done = false;
-	if( done ) return;
+	if( done )
+	{
+		if( clgame.dllFuncs.pfnAddEntity && clgame.dllFuncs.pfnAddEntity != Cheat_AddEntity )
+		{
+			orig_AddEntity = clgame.dllFuncs.pfnAddEntity;
+			clgame.dllFuncs.pfnAddEntity = Cheat_AddEntity;
+		}
+		return;
+	}
 	Cvar_RegisterVariable( &z0h1xx3d_esp );
 	Cvar_RegisterVariable( &z0h1xx3d_aimbot );
 	Cvar_RegisterVariable( &z0h1xx3d_aim_fov );
@@ -405,7 +413,10 @@ static cl_entity_t *Cheat_Player( int i, qboolean teammates )
 	// If the engine actually rendered this entity last frame, trust that — skip the
 	// messagenum / SOLID_NOT / EF_NODRAW heuristics that misreject enemies on mod servers.
 	if( Cheat_WasRendered( i ))
+	{
+		if( e->curstate.solid == SOLID_NOT ) return NULL; // corpse — dead player is SOLID_NOT
 		return e;
+	}
 
 	// Not yet captured — fall back to legacy filters.
 	if( e->curstate.messagenum < me->curstate.messagenum ) return NULL;
