@@ -55,8 +55,28 @@ static convar_t *rebash_kz_bhop_scroll_need = NULL;
 static convar_t *rebash_kz_bhop_standup_dist = NULL;
 static convar_t *rebash_kz_bhop_break_anim = NULL;
 static convar_t *rebash_kz_bhop_notouch = NULL;
+static CVAR_DEFINE_AUTO( z0h1xx3d_skeleton,        "1", 0, "skeleton ESP" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_skeleton_color,  "255 255 255 255", 0, "skeleton RGBA" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_bone_aim,        "1", 0, "bone aimbot (needs HPP_GetBoneTransform)" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aim_bone_group,  "11", 0, "bone index for aim (11 = head on stock models)" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_steam_id,        "", FCVAR_ARCHIVE, "custom steam id (32 hex)" );
 
+static convar_t *rebash_kz_bhop_scroll = NULL;
+static convar_t *rebash_kz_bhop_scroll_need = NULL;
+static convar_t *rebash_kz_bhop_standup_dist = NULL;
+static convar_t *rebash_kz_bhop_break_anim = NULL;
+static convar_t *rebash_kz_bhop_notouch = NULL;
+static CVAR_DEFINE_AUTO( z0h1xx3d_skeleton,        "1", 0, "skeleton ESP" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_skeleton_color,  "255 255 255 255", 0, "skeleton RGBA" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_bone_aim,        "1", 0, "bone aimbot (needs HPP_GetBoneTransform)" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aim_bone_group,  "11", 0, "bone index for aim (11 = head on stock models)" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_steam_id,        "", FCVAR_ARCHIVE, "custom steam id (32 hex)" );
 
+static convar_t *rebash_kz_bhop_scroll = NULL;
+static convar_t *rebash_kz_bhop_scroll_need = NULL;
+static convar_t *rebash_kz_bhop_standup_dist = NULL;
+static convar_t *rebash_kz_bhop_break_anim = NULL;
+static convar_t *rebash_kz_bhop_notouch = NULL;
 
 static void Cheat_Register( void )
 {
@@ -179,25 +199,175 @@ static qboolean Cheat_WasRendered( int index )
 	return false;
 }
 
+static int Cheat_AddEntity( int type, cl_entity_t *ent, const char *modelname )
+{
+	if( ent && ent->player && ent->index > 0 && ent->index <= MAX_CLIENTS )
+	{
+		qboolean found = false;
+		for( int i = 0; i < cheat_captured_count; i++ )
+		{
+			if( cheat_captured[i] == ent->index )
+			{
+				cheat_captured_time[i] = cl.time;
+				found = true;
+				break;
+			}
+		}
+		if( !found && cheat_captured_count < CHEAT_MAX_CAPTURED )
+		{
+			cheat_captured[cheat_captured_count] = ent->index;
+			cheat_captured_time[cheat_captured_count] = cl.time;
+			cheat_captured_count++;
+		}
+	}
+	if( orig_AddEntity )
+		return orig_AddEntity( type, ent, modelname );
+	return 0;
+}
 
+static qboolean Cheat_WasRendered( int index )
+{
+	for( int i = 0; i < cheat_captured_count; i++ )
+		if( cheat_captured[i] == index && cl.time - cheat_captured_time[i] < 0.5 )
+			return true;
+	return false;
+}
 
+static int Cheat_AddEntity( int type, cl_entity_t *ent, const char *modelname )
+{
+	if( ent && ent->player && ent->index > 0 && ent->index <= MAX_CLIENTS )
+	{
+		qboolean found = false;
+		for( int i = 0; i < cheat_captured_count; i++ )
+		{
+			if( cheat_captured[i] == ent->index )
+			{
+				cheat_captured_time[i] = cl.time;
+				found = true;
+				break;
+			}
+		}
+		if( !found && cheat_captured_count < CHEAT_MAX_CAPTURED )
+		{
+			cheat_captured[cheat_captured_count] = ent->index;
+			cheat_captured_time[cheat_captured_count] = cl.time;
+			cheat_captured_count++;
+		}
+	}
+	if( orig_AddEntity )
+		return orig_AddEntity( type, ent, modelname );
+	return 0;
+}
 
+static qboolean Cheat_WasRendered( int index )
+{
+	for( int i = 0; i < cheat_captured_count; i++ )
+		if( cheat_captured[i] == index && cl.time - cheat_captured_time[i] < 0.5 )
+			return true;
+	return false;
+}
 
+static int Cheat_AddEntity( int type, cl_entity_t *ent, const char *modelname )
+{
+	if( ent && ent->player && ent->index > 0 && ent->index <= MAX_CLIENTS )
+	{
+		qboolean found = false;
+		for( int i = 0; i < cheat_captured_count; i++ )
+		{
+			if( cheat_captured[i] == ent->index )
+			{
+				cheat_captured_time[i] = cl.time;
+				found = true;
+				break;
+			}
+		}
+		if( !found && cheat_captured_count < CHEAT_MAX_CAPTURED )
+		{
+			cheat_captured[cheat_captured_count] = ent->index;
+			cheat_captured_time[cheat_captured_count] = cl.time;
+			cheat_captured_count++;
+		}
+	}
+	if( orig_AddEntity )
+		return orig_AddEntity( type, ent, modelname );
+	return 0;
+}
 
+static qboolean Cheat_WasRendered( int index )
+{
+	for( int i = 0; i < cheat_captured_count; i++ )
+		if( cheat_captured[i] == index && cl.time - cheat_captured_time[i] < 0.5 )
+			return true;
+	return false;
+}
 
+static int Cheat_AddEntity( int type, cl_entity_t *ent, const char *modelname )
+{
+	if( ent && ent->player && ent->index > 0 && ent->index <= MAX_CLIENTS )
+	{
+		qboolean found = false;
+		for( int i = 0; i < cheat_captured_count; i++ )
+		{
+			if( cheat_captured[i] == ent->index )
+			{
+				cheat_captured_time[i] = cl.time;
+				found = true;
+				break;
+			}
+		}
+		if( !found && cheat_captured_count < CHEAT_MAX_CAPTURED )
+		{
+			cheat_captured[cheat_captured_count] = ent->index;
+			cheat_captured_time[cheat_captured_count] = cl.time;
+			cheat_captured_count++;
+		}
+	}
+	if( orig_AddEntity )
+		return orig_AddEntity( type, ent, modelname );
+	return 0;
+}
 
+static qboolean Cheat_WasRendered( int index )
+{
+	for( int i = 0; i < cheat_captured_count; i++ )
+		if( cheat_captured[i] == index && cl.time - cheat_captured_time[i] < 0.5 )
+			return true;
+	return false;
+}
 
+static int Cheat_AddEntity( int type, cl_entity_t *ent, const char *modelname )
+{
+	if( ent && ent->player && ent->index > 0 && ent->index <= MAX_CLIENTS )
+	{
+		qboolean found = false;
+		for( int i = 0; i < cheat_captured_count; i++ )
+		{
+			if( cheat_captured[i] == ent->index )
+			{
+				cheat_captured_time[i] = cl.time;
+				found = true;
+				break;
+			}
+		}
+		if( !found && cheat_captured_count < CHEAT_MAX_CAPTURED )
+		{
+			cheat_captured[cheat_captured_count] = ent->index;
+			cheat_captured_time[cheat_captured_count] = cl.time;
+			cheat_captured_count++;
+		}
+	}
+	if( orig_AddEntity )
+		return orig_AddEntity( type, ent, modelname );
+	return 0;
+}
 
-
-
-
-
-
-
-
-
-
-
+static qboolean Cheat_WasRendered( int index )
+{
+	for( int i = 0; i < cheat_captured_count; i++ )
+		if( cheat_captured[i] == index && cl.time - cheat_captured_time[i] < 0.5 )
+			return true;
+	return false;
+}
 
 static cl_entity_t *Cheat_Player( int i, qboolean teammates )
 {
