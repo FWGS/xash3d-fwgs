@@ -81,7 +81,8 @@ GNU General Public License for more details.
 // 19. Added R_Set2DOffset. Translates everything drawn in 2D mode, including TriAPI, by the given
 //     screen-space offset until it's changed again. Used to draw VGUI panels in their own coordinates.
 // 20. R_ClearAllDecals now accepts includePermanent argument.
-#define REF_API_VERSION 20
+// 21. Added renderer-to-engine studio bone snapshot callback for client-side features.
+#define REF_API_VERSION 21
 
 #define TF_SKY		(TF_SKYSIDE|TF_NOMIPMAP|TF_ALLOW_NEAREST)
 #define TF_FONT		(TF_NOMIPMAP|TF_CLAMP|TF_ALLOW_NEAREST)
@@ -437,6 +438,7 @@ typedef struct ref_api_s
 
 	// remap
 	qboolean (*CL_EntitySetRemapColors)( cl_entity_t *e, model_t *mod, int top, int bottom );
+	void (*CL_StoreStudioBones)( cl_entity_t *e, const float (*bones)[3][4], int count );
 	struct remap_info_s *(*CL_GetRemapInfoForEntity)( cl_entity_t *e );
 
 	// utils
