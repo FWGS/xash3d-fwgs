@@ -51,6 +51,8 @@ static convar_t *rebash_kz_bhop_scroll_need = NULL;
 static convar_t *rebash_kz_bhop_standup_dist = NULL;
 static convar_t *rebash_kz_bhop_break_anim = NULL;
 static convar_t *rebash_kz_bhop_notouch = NULL;
+/* Preserved repeated declarations; disabled to avoid duplicate definitions. */
+#if 0
 static CVAR_DEFINE_AUTO( z0h1xx3d_steam_id,        "", FCVAR_ARCHIVE, "custom steam id (32 hex)" );
 
 static convar_t *rebash_kz_bhop_scroll = NULL;
@@ -65,6 +67,7 @@ static convar_t *rebash_kz_bhop_scroll_need = NULL;
 static convar_t *rebash_kz_bhop_standup_dist = NULL;
 static convar_t *rebash_kz_bhop_break_anim = NULL;
 static convar_t *rebash_kz_bhop_notouch = NULL;
+#endif
 
 /* Preserved repeated non-skeleton declarations from the original source. */
 #if 0
