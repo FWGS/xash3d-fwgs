@@ -39,6 +39,8 @@ static CVAR_DEFINE_AUTO( z0h1xx3d_silent_bone, "0", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_rage, "0", 0, "silent aim rage mode" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_visible, "1", 0, "require a clear line of sight" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_target, "0", 0, "0 enemies, 1 teammates, 2 everyone" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_silent_visible, "1", 0, "silent aim requires a clear line of sight" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_silent_target, "0", 0, "silent aim target: 0 enemies, 1 teammates, 2 everyone" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_headz, "22", 0, "head offset from player origin" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_bhop, "0", 0, "automatic jump while grounded" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_norecoil, "0", 0, "remove view punch" );
@@ -134,6 +136,8 @@ static void Cheat_Register( void )
 	Cvar_RegisterVariable( &z0h1xx3d_silent_rage );
 	Cvar_RegisterVariable( &z0h1xx3d_aim_visible );
 	Cvar_RegisterVariable( &z0h1xx3d_aim_target );
+	Cvar_RegisterVariable( &z0h1xx3d_silent_visible );
+	Cvar_RegisterVariable( &z0h1xx3d_silent_target );
 	Cvar_RegisterVariable( &z0h1xx3d_aim_headz );
 	Cvar_RegisterVariable( &z0h1xx3d_bhop );
 	Cvar_RegisterVariable( &z0h1xx3d_norecoil );
@@ -466,13 +470,12 @@ static void Cheat_AimPoint( int i, cl_entity_t *e, int bone, vec3_t out )
 
 // Pick the smallest angular error inside FOV. Returns pitch/yaw deltas from cl.viewangles.
 // Bone values: 0 head, 1 chest, 2 stomach. Target mode: 0 enemies, 1 teammates, 2 all.
-static qboolean Cheat_Target( float fov, int bone, float *dp, float *dy )
+static qboolean Cheat_Target( float fov, int bone, int targetMode, qboolean requireVisible, float *dp, float *dy )
 {
 	vec3_t eye, point, direction;
 	float best, localTeam;
 	qboolean found = false;
 	int self = cl.playernum + 1;
-	int targetMode = (int)z0h1xx3d_aim_target.value;
 
 	if( !dp || !dy || fov <= 0.0f || !Cheat_Eye( eye )) return false;
 	if( targetMode < 0 || targetMode > 2 ) targetMode = 0;
@@ -501,7 +504,7 @@ static qboolean Cheat_Target( float fov, int bone, float *dp, float *dy )
 			point[1] += e->curstate.velocity[1] * lead;
 			point[2] += e->curstate.velocity[2] * lead;
 		}
-		if( z0h1xx3d_aim_visible.value && !Cheat_Visible( eye, point )) continue;
+		if( requireVisible && !Cheat_Visible( eye, point )) continue;
 
 		VectorSubtract( point, eye, direction );
 		if( VectorLength( direction ) < 1.0f ) continue;
@@ -566,7 +569,9 @@ static void Cheat_Circle( float fov, int bone, qboolean silent )
 	float cx = refState.width * 0.5f, cy = refState.height * 0.5f;
 	float radius = fov >= 89.0f ? cy : tan( fov * M_PI / 180.0f ) / tan( half * M_PI / 180.0f ) * cx;
 	radius = bound( 4.0f, radius, cy - 4.0f ); // wide cones stay visible
-	qboolean hit = Cheat_Target( fov, bone, &dp, &dy );
+	qboolean hit = silent
+		? Cheat_Target( fov, bone, (int)z0h1xx3d_silent_target.value, z0h1xx3d_silent_visible.value != 0.0f, &dp, &dy )
+		: Cheat_Target( fov, bone, (int)z0h1xx3d_aim_target.value, z0h1xx3d_aim_visible.value != 0.0f, &dp, &dy );
 	int r = hit ? 255 : ( silent ? 255 : 0 );
 	int g = hit ? 40 : ( silent ? 210 : 255 );
 
@@ -2487,12 +2492,11 @@ static void Cheat_Menu( void )
 	if( menu.tab == 0 )
 	{
 		float ly = MENU_CARD_TOP, ry = MENU_CARD_TOP;
-		Menu_Card( MENU_LEFT_X, ly, MENU_ROW_H * 6.0f, "Aimbot Configuration" );
+		Menu_Card( MENU_LEFT_X, ly, MENU_ROW_H * 5.0f, "Aimbot Configuration" );
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Enable Aimbot", &z0h1xx3d_aimbot, false ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Aim Without Firing", &z0h1xx3d_aim_always, true ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Predict Target", &z0h1xx3d_aim_prediction, true ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Visible Targets Only", &z0h1xx3d_aim_visible, true ); ly += MENU_ROW_H;
-		Menu_SwitchRow( MENU_LEFT_X, ly, "Rage Mode", &z0h1xx3d_silent_rage, true ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Show FOV Circles", &z0h1xx3d_fov_circle, true );
 
 		Menu_Card( MENU_RIGHT_X, ry, MENU_ROW_H * 2.0f + MENU_SLIDER_ROW_H * 4.0f, "Targeting & Settings" );
@@ -2507,12 +2511,13 @@ static void Cheat_Menu( void )
 		float ly = MENU_CARD_TOP, ry = MENU_CARD_TOP;
 		Menu_Card( MENU_LEFT_X, ly, MENU_ROW_H * 5.0f, "Silent Aim Configuration" );
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Enable Silent Aim", &z0h1xx3d_silent_aim, false ); ly += MENU_ROW_H;
-		Menu_SwitchRow( MENU_LEFT_X, ly, "Visible Targets Only", &z0h1xx3d_aim_visible, true ); ly += MENU_ROW_H;
+		Menu_SwitchRow( MENU_LEFT_X, ly, "Visible Targets Only", &z0h1xx3d_silent_visible, true ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Predict Target", &z0h1xx3d_aim_prediction, true ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Rage Mode", &z0h1xx3d_silent_rage, true ); ly += MENU_ROW_H;
 		Menu_SwitchRow( MENU_LEFT_X, ly, "Show FOV Circles", &z0h1xx3d_fov_circle, true );
 
-		Menu_Card( MENU_RIGHT_X, ry, MENU_ROW_H + MENU_SLIDER_ROW_H * 2.0f, "Targeting & Settings" );
+		Menu_Card( MENU_RIGHT_X, ry, MENU_ROW_H * 2.0f + MENU_SLIDER_ROW_H * 2.0f, "Targeting & Settings" );
+		Menu_ComboRow( MENU_RIGHT_X, ry, "Target Type", &z0h1xx3d_silent_target, targets, 3, true ); ry += MENU_ROW_H;
 		Menu_ComboRow( MENU_RIGHT_X, ry, "Aim At", &z0h1xx3d_silent_bone, bones, 3, false ); ry += MENU_ROW_H;
 		Menu_SliderRow( MENU_RIGHT_X, ry, "Silent FOV", &z0h1xx3d_silent_fov, 1.0f, 90.0f, "", 10, true ); ry += MENU_SLIDER_ROW_H;
 		Menu_SliderRow( MENU_RIGHT_X, ry, "Predict", &z0h1xx3d_aim_lead_ms, 0.0f, 250.0f, " ms", 11, true );
@@ -2864,7 +2869,8 @@ void Cheat_Aim( usercmd_t *cmd )
 
 	// Silent aim modifies only the outgoing command; camera view remains unchanged.
 	if( silent && ( firing || rage ) && Cheat_Target(
-		 z0h1xx3d_silent_fov.value, (int)z0h1xx3d_silent_bone.value, &dp, &dy ))
+		 z0h1xx3d_silent_fov.value, (int)z0h1xx3d_silent_bone.value,
+		 (int)z0h1xx3d_silent_target.value, z0h1xx3d_silent_visible.value != 0.0f, &dp, &dy ))
 	{
 		float targetYaw = Cheat_Wrap( cl.viewangles[YAW] + dy );
 		float moveDelta = Cheat_Wrap( targetYaw - cmd->viewangles[YAW] ) * (float)M_PI / 180.0f;
@@ -2880,7 +2886,8 @@ void Cheat_Aim( usercmd_t *cmd )
 	}
 
 	if( !z0h1xx3d_aimbot.value || ( !z0h1xx3d_aim_always.value && !firing )) return;
-	if( !Cheat_Target( z0h1xx3d_aim_fov.value, (int)z0h1xx3d_aim_bone.value, &dp, &dy )) return;
+	if( !Cheat_Target( z0h1xx3d_aim_fov.value, (int)z0h1xx3d_aim_bone.value,
+		 (int)z0h1xx3d_aim_target.value, z0h1xx3d_aim_visible.value != 0.0f, &dp, &dy )) return;
 
 	{
 		float smooth = z0h1xx3d_aim_smooth.value;
