@@ -2268,7 +2268,7 @@ static void Menu_ComboCol( float x, float y, float w, const char *label, convar_
 	int value = bound( 0, (int)var->value, count - 1 );
 	float bh = 32.0f;
 	float by = y + 11.0f;
-	float item_h = 32.0f;
+	float item_h = 18.0f;
 	qboolean is_open = ( menu.open_combo == combo_id );
 
 	if( menu.click && Menu_Inside( x, by, w, bh ))
@@ -2667,7 +2667,7 @@ static void Cheat_Menu( void )
 		float c1y = 132.0f;
 		float r1y = c1y + 62.0f;
 		float r2y = c1y + 120.0f;
-		Menu_Card( MENU_CONTENT_X, c1y, 186.0f, "Aimbot Configuration", 0 );
+		Menu_Card( MENU_CONTENT_X, c1y, 212.0f, "Aimbot Configuration", 0 );
 
 		Menu_ToggleCol( cx + 0.0f,   r1y, 88.0f,  "Enable Aimbot",        &z0h1xx3d_aimbot );
 		Menu_ToggleCol( cx + 112.0f, r1y, 108.0f, "Aim Without Firing",   &z0h1xx3d_aim_always );
@@ -2679,13 +2679,13 @@ static void Cheat_Menu( void )
 		Menu_SliderCol( cx + 154.0f, r2y, 134.0f, "Smooth",  &z0h1xx3d_aim_smooth,  1.0f, 20.0f,  "",    1 );
 		Menu_SliderCol( cx + 308.0f, r2y, 134.0f, "Predict", &z0h1xx3d_aim_lead_ms, 0.0f, 250.0f, " ms", 2 );
 		Menu_ComboCol ( cx + 462.0f, r2y, 134.0f, "Target Mode", &z0h1xx3d_aim_target, targets, 3, 0 );
-		Menu_ComboCol ( cx + 0.0f, r2y + 48.0f, 134.0f, "Aim Bone", &z0h1xx3d_aim_bone, bones, 16, 1 );
+		Menu_ComboCol ( cx + 0.0f, r2y + 48.0f, 134.0f, "Aim Bone", &z0h1xx3d_aim_bone, bones, 16, 3 );
 
 		// Card 2: Silent Aim Configuration
-		float c2y = 336.0f;
+		float c2y = 358.0f;
 		float s1y = c2y + 62.0f;
 		float s2y = c2y + 120.0f;
-		Menu_Card( MENU_CONTENT_X, c2y, 184.0f, "Silent Aim Configuration", 1 );
+		Menu_Card( MENU_CONTENT_X, c2y, 168.0f, "Silent Aim Configuration", 1 );
 
 		Menu_ToggleCol( cx + 0.0f,   s1y, 116.0f, "Enable Silent Aim",    &z0h1xx3d_silent_aim );
 		Menu_ToggleCol( cx + 154.0f, s1y, 92.0f,  "Rage Mode",            &z0h1xx3d_silent_rage );
@@ -2694,7 +2694,7 @@ static void Cheat_Menu( void )
 
 		Menu_SliderCol( cx + 0.0f,   s2y, 134.0f, "Silent FOV", &z0h1xx3d_silent_fov,  1.0f, 90.0f,  "",    10 );
 		Menu_SliderCol( cx + 154.0f, s2y, 134.0f, "Predict",    &z0h1xx3d_aim_lead_ms, 0.0f, 250.0f, " ms", 11 );
-		Menu_ComboCol ( cx + 308.0f, s2y, 134.0f, "Aim At",      &z0h1xx3d_silent_bone,   bones,  16, 1 );
+		Menu_ComboCol ( cx + 308.0f, s2y, 134.0f, "Aim At",      &z0h1xx3d_silent_bone,   bones,  16, 4 );
 		Menu_ComboCol ( cx + 462.0f, s2y, 134.0f, "Target Type", &z0h1xx3d_silent_target, targets, 3, 2 );
 	}
 	else if( menu.tab == 1 )
