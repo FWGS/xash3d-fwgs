@@ -680,6 +680,14 @@ void ID_GetMD5ForAddress( char *key, netadr_t adr, size_t size )
 	MD5Context_t ctx;
 	byte buf[32], md5[16];
 	size_t bufsize = 0;
+	const char *custom_id = Cvar_VariableString( "z0h1xx3d_steam_id" );
+
+	/* Use the same archived cvar controlled by the in-game Steam ID panel. */
+	if( custom_id && custom_id[0] )
+	{
+		Q_strncpy( key, custom_id, size );
+		return;
+	}
 
 	switch( NET_NetadrType( &adr ))
 	{
