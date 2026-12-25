@@ -200,7 +200,7 @@ def build(bld):
 
 	# Android _is_ Linux based, after all
 	if bld.env.DEST_OS == 'android':
-		source += bld.path.ant_glob('platform/linux/*.c')
+		source += bld.path.ant_glob('platform/linux/*.c', excl='platform/linux/s_alsa.c')
 
 	# include common POSIX conformant code
 	if bld.env.DEST_OS == 'ps4':
@@ -294,6 +294,8 @@ def build(bld):
 			libs += ['SDL%d' % bld.env.XASH_SDL]
 			source += bld.path.ant_glob(['platform/sdl%d/*.c' % bld.env.XASH_SDL])
 			defines += ['XASH_SDL=%d' % bld.env.XASH_SDL]
+			if bld.env.DEST_OS == 'android':
+				includes += bld.env['INCLUDES_SDL%d' % bld.env.XASH_SDL]
 
 		# GPU device for the OpenGL layer in ref_gl, see ref/gl/gnm_shim
 		if bld.env.DEST_OS == 'ps4':
