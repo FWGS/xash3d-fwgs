@@ -20,6 +20,7 @@ GNU General Public License for more details.
 /* Latest rendered player bone origins, captured by the renderer's remap stage. */
 static vec3_t cl_studio_bone_positions[MAX_CLIENTS + 1][MAXSTUDIOBONES];
 static qboolean cl_studio_bone_valid[MAX_CLIENTS + 1][MAXSTUDIOBONES];
+static double cl_studio_bone_time[MAX_CLIENTS + 1];
 
 void CL_StoreStudioBones( cl_entity_t *e, const float (*bones)[3][4], int count )
 {
@@ -28,6 +29,7 @@ void CL_StoreStudioBones( cl_entity_t *e, const float (*bones)[3][4], int count 
 	index = e->curstate.number;
 	if( index < 1 || index > MAX_CLIENTS ) return;
 	count = bound( 0, count, MAXSTUDIOBONES );
+	cl_studio_bone_time[index] = host.realtime;
 	for( int i = 0; i < count; i++ )
 	{
 		cl_studio_bone_positions[index][i][0] = bones[i][0][3];
@@ -43,6 +45,7 @@ qboolean CL_GetStudioBonePosition( int entityIndex, int bone, vec3_t out )
 {
 	if( !out || entityIndex < 1 || entityIndex > MAX_CLIENTS || bone < 0 || bone >= MAXSTUDIOBONES ) return false;
 	if( !cl_studio_bone_valid[entityIndex][bone] ) return false;
+	if( host.realtime - cl_studio_bone_time[entityIndex] > 0.1 ) return false; // not drawn lately
 	VectorCopy( cl_studio_bone_positions[entityIndex][bone], out );
 	return true;
 }

@@ -1813,8 +1813,30 @@ R_StudioDrawPoints
 
 ===============
 */
+// every renderer draws player models through StudioDrawPoints
+static void R_StudioCapturePlayerBones( void )
+{
+	mstudiobone_t *bones;
+
+	if( !gEngfuncs.CL_StoreStudioBones || !m_pStudioHeader || !RI.currententity || !RI.currententity->player )
+		return;
+
+	// held weapon models have no head bone, so they can't overwrite the player
+	bones = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex );
+	for( int i = 0; i < m_pStudioHeader->numbones; i++ )
+	{
+		if( !Q_stricmp( bones[i].name, "Bip01 Head" ))
+		{
+			gEngfuncs.CL_StoreStudioBones( RI.currententity, (const float (*)[3][4])g_studio.bonestransform, m_pStudioHeader->numbones );
+			return;
+		}
+	}
+}
+
 static void R_StudioDrawPoints( void )
 {
+	R_StudioCapturePlayerBones();
+
 	int              i, j, k, m_skinnum;
 	float            shellscale = 0.0f;
 	qboolean         need_sort = false;
@@ -2059,6 +2081,10 @@ R_StudioSetRemapColors
 */
 static void R_StudioSetRemapColors( int newTop, int newBottom )
 {
+	// the game's own player renderer calls this after setting up bones
+	if( gEngfuncs.CL_StoreStudioBones && RI.currententity && RI.currententity->player && m_pStudioHeader )
+		gEngfuncs.CL_StoreStudioBones( RI.currententity, (const float (*)[3][4])g_studio.bonestransform, m_pStudioHeader->numbones );
+
 	if( gEngfuncs.CL_EntitySetRemapColors( RI.currententity, RI.currentmodel, newTop, newBottom ))
 		m_fDoRemap = true;
 }

@@ -41,7 +41,6 @@ static CVAR_DEFINE_AUTO( z0h1xx3d_aim_visible, "1", 0, "require a clear line of 
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_target, "0", 0, "0 enemies, 1 teammates, 2 everyone" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_visible, "1", 0, "silent aim requires a clear line of sight" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_target, "0", 0, "silent aim target: 0 enemies, 1 teammates, 2 everyone" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_aim_headz, "22", 0, "head offset from player origin" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_bhop, "0", 0, "automatic jump while grounded" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_norecoil, "0", 0, "remove view punch" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_btn_x, "0.20", FCVAR_ARCHIVE, "open button horizontal position (0-1)" );
@@ -138,7 +137,6 @@ static void Cheat_Register( void )
 	Cvar_RegisterVariable( &z0h1xx3d_aim_target );
 	Cvar_RegisterVariable( &z0h1xx3d_silent_visible );
 	Cvar_RegisterVariable( &z0h1xx3d_silent_target );
-	Cvar_RegisterVariable( &z0h1xx3d_aim_headz );
 	Cvar_RegisterVariable( &z0h1xx3d_bhop );
 	Cvar_RegisterVariable( &z0h1xx3d_norecoil );
 	Cvar_RegisterVariable( &z0h1xx3d_btn_x );
@@ -457,14 +455,11 @@ static float Cheat_Wrap( float a )
 
 // Bone selection is the model's studio bone index (0-15). The renderer
 // snapshots world-space bone transforms during R_StudioSetRemapColors.
-static void Cheat_AimPoint( int i, cl_entity_t *e, int bone, vec3_t out )
+static qboolean Cheat_AimPoint( int i, int bone, vec3_t out )
 {
 	if( bone < 0 ) bone = 0;
 	if( bone > 15 ) bone = 15;
-	if( CL_GetStudioBonePosition( i, bone, out )) return;
-	// Renderer data may not exist yet (e.g. before the first rendered frame).
-	VectorCopy( e->origin, out );
-	out[2] += z0h1xx3d_aim_headz.value - ( e->curstate.usehull ? 9.0f : 0.0f );
+	return CL_GetStudioBonePosition( i, bone, out ); // no bone, no aim
 }
 
 // Pick the smallest angular error inside FOV. Returns pitch/yaw deltas from cl.viewangles.
@@ -495,7 +490,7 @@ static qboolean Cheat_Target( float fov, int bone, int targetMode, qboolean requ
 			if( targetMode == 1 && team != localTeam ) continue;
 		}
 
-		Cheat_AimPoint( i, e, bone, point );
+		if( !Cheat_AimPoint( i, bone, point )) continue;
 		if( z0h1xx3d_aim_prediction.value )
 		{
 			float lead = bound( 0.0f, z0h1xx3d_aim_lead_ms.value, 250.0f ) * 0.001f;
@@ -2948,7 +2943,8 @@ static void Cheat_DrawWorld( void )
 		int r = 255, g = 212, b = 64;
 		if( team == 1 ) { r = 64; g = 156; b = 255; }
 		if( team == 2 ) { r = 255; g = 76; b = 76; }
-		Cheat_AimPoint( i, e, 0, head );
+		if( !Cheat_AimPoint( i, (int)z0h1xx3d_aim_bone.value, head ))
+			VectorCopy( e->origin, head ); // box color only
 		if(( !team || team != Cheat_Team( cl.playernum + 1 ))
 			&& ( Cheat_Visible( eye, head ) || Cheat_Visible( eye, e->origin )))
 		{ r = 52; g = 235; b = 120; }
