@@ -83,6 +83,8 @@ typedef struct cldll_func_s
 	// Sound API
 	int (*pfnGetSoundInterface)( int version, const sound_api_t *api, sound_interface_t *callback );
 	int (*pfnVoice_StartChannel)( int samples, byte *data, int entnum );
+	/* Optional Counter-Strike client extension: returns 0 for unknown/unassigned players. */
+	int (*pfnGetPlayerTeam)( int playerIndex );
 } cldll_func_t;
 
 #endif//CDLL_EXP_H

@@ -179,14 +179,22 @@ static void Cheat_ClearSteamId( void )
 
 static int Cheat_Team( int index )
 {
-	const char *m;
 	if( index <= 0 || index > cl.maxclients ) return 0;
-	m = cl.players[index - 1].model;
-	if( !m || !m[0] ) return 0;
-	if( !Q_stricmp( m, "urban" ) || !Q_stricmp( m, "gsg9" ) || !Q_stricmp( m, "sas" )
-		|| !Q_stricmp( m, "gign" ) || !Q_stricmp( m, "vip" )) return 1;
-	if( !Q_stricmp( m, "terror" ) || !Q_stricmp( m, "leet" )
-		|| !Q_stricmp( m, "arctic" ) || !Q_stricmp( m, "guerilla" )) return 2;
+
+	// Prefer the CS client player table. Team IDs come from g_PlayerExtraInfo,
+	// not from model names or guessed world positions.
+	if( clgame.dllFuncs.pfnGetPlayerTeam )
+		return clgame.dllFuncs.pfnGetPlayerTeam( index );
+
+	// Compatibility fallback for non-CS client DLLs that lack this optional export.
+	{
+		const char *m = cl.players[index - 1].model;
+		if( !m || !m[0] ) return 0;
+		if( !Q_stricmp( m, "urban" ) || !Q_stricmp( m, "gsg9" ) || !Q_stricmp( m, "sas" )
+			|| !Q_stricmp( m, "gign" ) || !Q_stricmp( m, "vip" )) return 1;
+		if( !Q_stricmp( m, "terror" ) || !Q_stricmp( m, "leet" )
+			|| !Q_stricmp( m, "arctic" ) || !Q_stricmp( m, "guerilla" )) return 2;
+	}
 	return 0;
 }
 
@@ -401,22 +409,25 @@ static qboolean Cheat_WasRendered( int index )
 static cl_entity_t *Cheat_Player( int i, qboolean teammates )
 {
 	int self = cl.playernum + 1;
-	cl_entity_t *me = CL_GetEntityByIndex( self );
-	cl_entity_t *e = CL_GetEntityByIndex( i );
+	cl_entity_t *me;
+	cl_entity_t *e;
+	int myTeam, playerTeam;
 
-	if( !me || !e || i == self || !e->player ) return NULL;
-	if( !teammates && Cheat_Team( i ) && Cheat_Team( i ) == Cheat_Team( self )) return NULL;
+	// Enumerate the engine's player entity slots directly. Do not infer players
+	// from origin/position or depend on whether AddEntity happened to render them.
+	if( i < 1 || i > cl.maxclients || i == self ) return NULL;
 
-	// If the engine actually rendered this entity last frame, trust that — skip the
-	// messagenum / SOLID_NOT / EF_NODRAW heuristics that misreject enemies on mod servers.
-	if( Cheat_WasRendered( i ))
-	{
-		if( e->curstate.solid == SOLID_NOT ) return NULL; // corpse — dead player is SOLID_NOT
-		return e;
-	}
+	me = CL_GetEntityByIndex( self );
+	e = CL_GetEntityByIndex( i );
+	if( !me || !e || !e->player ) return NULL;
 
-	// Not yet captured — fall back to legacy filters.
-	if( e->curstate.messagenum < me->curstate.messagenum ) return NULL;
+	// Ignore inactive/unassigned CS slots when the client provides team data.
+	playerTeam = Cheat_Team( i );
+	myTeam = Cheat_Team( self );
+	if( clgame.dllFuncs.pfnGetPlayerTeam && playerTeam <= 0 ) return NULL;
+	if( !teammates && playerTeam && myTeam && playerTeam == myTeam ) return NULL;
+
+	// Reject stale/non-renderable player entities and corpses.
 	if( e->curstate.effects & EF_NODRAW ) return NULL;
 	if( e->curstate.solid == SOLID_NOT ) return NULL;
 	return e;
