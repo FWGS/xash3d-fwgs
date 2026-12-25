@@ -29,19 +29,18 @@ static CVAR_DEFINE_AUTO( z0h1xx3d_esp_names, "1", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_esp_distance, "1", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_esp_tags, "1", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_esp_teammates, "0", 0, "" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_aim_bone, "0", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aim_bone, "11", 0, "studio bone index (0-15)" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_prediction, "1", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_lead_ms, "80", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_fov_circle, "1", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_aim, "0", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_fov, "30", 0, "" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_silent_bone, "0", 0, "" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_silent_bone, "11", 0, "studio bone index (0-15)" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_rage, "0", 0, "silent aim rage mode" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_visible, "1", 0, "require a clear line of sight" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_target, "0", 0, "0 enemies, 1 teammates, 2 everyone" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_visible, "1", 0, "silent aim requires a clear line of sight" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_target, "0", 0, "silent aim target: 0 enemies, 1 teammates, 2 everyone" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_aim_headz, "22", 0, "head offset from player origin" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_bhop, "0", 0, "automatic jump while grounded" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_norecoil, "0", 0, "remove view punch" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_btn_x, "0.20", FCVAR_ARCHIVE, "open button horizontal position (0-1)" );
@@ -138,7 +137,6 @@ static void Cheat_Register( void )
 	Cvar_RegisterVariable( &z0h1xx3d_aim_target );
 	Cvar_RegisterVariable( &z0h1xx3d_silent_visible );
 	Cvar_RegisterVariable( &z0h1xx3d_silent_target );
-	Cvar_RegisterVariable( &z0h1xx3d_aim_headz );
 	Cvar_RegisterVariable( &z0h1xx3d_bhop );
 	Cvar_RegisterVariable( &z0h1xx3d_norecoil );
 	Cvar_RegisterVariable( &z0h1xx3d_btn_x );
@@ -455,21 +453,19 @@ static float Cheat_Wrap( float a )
 	return a;
 }
 
-// bone: 0 head, 1 body
-static void Cheat_AimPoint( int i, cl_entity_t *e, int bone, vec3_t out )
+// Bone selection is the model's studio bone index (0-15). The renderer
+// snapshots world-space bone transforms during player studio rendering.
+static qboolean Cheat_AimPoint( int i, int bone, vec3_t out )
 {
-	float offset;
-
-	if( bone == 1 ) offset = e->curstate.usehull ? 4.0f : 8.0f;
-	else if( bone == 2 ) offset = 0.0f;
-	else offset = z0h1xx3d_aim_headz.value - ( e->curstate.usehull ? 9.0f : 0.0f );
-
-	VectorCopy( e->origin, out );
-	out[2] += offset;
+	// Aim strictly at a captured studio bone. Never substitute an origin/height offset:
+	// if the renderer has not supplied this bone yet, the target is not aimable this frame.
+	if( bone < 0 ) bone = 0;
+	if( bone > 15 ) bone = 15;
+	return CL_GetStudioBonePosition( i, bone, out );
 }
 
 // Pick the smallest angular error inside FOV. Returns pitch/yaw deltas from cl.viewangles.
-// Bone values: 0 head, 1 chest, 2 stomach. Target mode: 0 enemies, 1 teammates, 2 all.
+// Bone is a studio bone index (0-15). Target mode: 0 enemies, 1 teammates, 2 all.
 static qboolean Cheat_Target( float fov, int bone, int targetMode, qboolean requireVisible, float *dp, float *dy )
 {
 	vec3_t eye, point, direction;
@@ -496,7 +492,7 @@ static qboolean Cheat_Target( float fov, int bone, int targetMode, qboolean requ
 			if( targetMode == 1 && team != localTeam ) continue;
 		}
 
-		Cheat_AimPoint( i, e, bone, point );
+		if( !Cheat_AimPoint( i, bone, point )) continue;
 		if( z0h1xx3d_aim_prediction.value )
 		{
 			float lead = bound( 0.0f, z0h1xx3d_aim_lead_ms.value, 250.0f ) * 0.001f;
@@ -2571,7 +2567,7 @@ static void Cheat_Menu( void )
 {
 	static const char *nav_labels[] = { "Aimbot & Silent", "ESP", "Movement", "Misc" };
 	static const char *nav_cats[] = { "Combat", "Visuals", "Player", "General" };
-	static const char *bones[] = { "Head", "Chest", "Stomach" };
+	static const char *bones[] = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15" };
 	static const char *targets[] = { "Enemies", "Teammates", "Both" };
 	float W = refState.width, H = refState.height;
 	float sx, sy, cw, cx;
@@ -2680,6 +2676,7 @@ static void Cheat_Menu( void )
 		Menu_SliderCol( cx + 154.0f, r2y, 134.0f, "Smooth",  &z0h1xx3d_aim_smooth,  1.0f, 20.0f,  "",    1 );
 		Menu_SliderCol( cx + 308.0f, r2y, 134.0f, "Predict", &z0h1xx3d_aim_lead_ms, 0.0f, 250.0f, " ms", 2 );
 		Menu_ComboCol ( cx + 462.0f, r2y, 134.0f, "Target Mode", &z0h1xx3d_aim_target, targets, 3, 0 );
+		Menu_ComboCol ( cx + 0.0f, r2y + 48.0f, 134.0f, "Aim Bone", &z0h1xx3d_aim_bone, bones, 16, 1 );
 
 		// Card 2: Silent Aim Configuration
 		float c2y = 336.0f;
@@ -2694,7 +2691,7 @@ static void Cheat_Menu( void )
 
 		Menu_SliderCol( cx + 0.0f,   s2y, 134.0f, "Silent FOV", &z0h1xx3d_silent_fov,  1.0f, 90.0f,  "",    10 );
 		Menu_SliderCol( cx + 154.0f, s2y, 134.0f, "Predict",    &z0h1xx3d_aim_lead_ms, 0.0f, 250.0f, " ms", 11 );
-		Menu_ComboCol ( cx + 308.0f, s2y, 134.0f, "Aim At",      &z0h1xx3d_silent_bone,   bones,   3, 1 );
+		Menu_ComboCol ( cx + 308.0f, s2y, 134.0f, "Aim At",      &z0h1xx3d_silent_bone,   bones,  16, 1 );
 		Menu_ComboCol ( cx + 462.0f, s2y, 134.0f, "Target Type", &z0h1xx3d_silent_target, targets, 3, 2 );
 	}
 	else if( menu.tab == 1 )
@@ -2948,7 +2945,7 @@ static void Cheat_DrawWorld( void )
 		int r = 255, g = 212, b = 64;
 		if( team == 1 ) { r = 64; g = 156; b = 255; }
 		if( team == 2 ) { r = 255; g = 76; b = 76; }
-		Cheat_AimPoint( i, e, 0, head );
+		VectorCopy( e->origin, head );
 		if(( !team || team != Cheat_Team( cl.playernum + 1 ))
 			&& ( Cheat_Visible( eye, head ) || Cheat_Visible( eye, e->origin )))
 		{ r = 52; g = 235; b = 120; }
