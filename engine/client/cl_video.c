@@ -15,6 +15,7 @@ GNU General Public License for more details.
 
 #include "common.h"
 #include "client.h"
+#include "platform/platform.h"
 
 /*
 =================================================================
@@ -26,6 +27,14 @@ AVI PLAYING
 
 static movie_state_t	*cin_state;
 static int		cin_texture;
+static int		splash_texture;
+static double		splash_start_time;
+static qboolean		splash_active;
+
+#define CUSTOM_SPLASH_PATH	"z0h1xx3d_splash.png"
+#define CUSTOM_SPLASH_DURATION	2.5
+#define CUSTOM_SPLASH_FADE_IN	0.4
+#define CUSTOM_SPLASH_FADE_OUT	0.5
 
 /*
 ==================
@@ -38,6 +47,8 @@ If the "nextmovie" cvar is set, that command will be issued
 qboolean SCR_NextMovie( void )
 {
 	string	str;
+
+	splash_active = false;
 
 	if( cls.movienum == -1 )
 	{
@@ -143,6 +154,23 @@ void SCR_RunCinematic( void )
 	if( cls.state != ca_cinematic )
 		return;
 
+	if( splash_active )
+	{
+		if( UI_IsVisible( ))
+		{
+			SCR_StopCinematic();
+			cls.movienum = -1;
+			cls.signon = 0;
+			return;
+		}
+		if( Platform_DoubleTime() - splash_start_time >= CUSTOM_SPLASH_DURATION )
+		{
+			splash_active = false;
+			SCR_NextMovie( );
+		}
+		return;
+	}
+
 	if( !AVI_IsActive( cin_state ))
 	{
 		SCR_NextMovie( );
@@ -176,7 +204,41 @@ qboolean SCR_DrawCinematic( void )
 		return false;
 
 	ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
+	ref.dllFuncs.Color4ub( 255, 255, 255, 255 );
 	ref.dllFuncs.R_DrawStretchPic( 0, 0, refState.width, refState.height, 0, 0, 1, 1, R_GetBuiltinTexture( REF_BLACK_TEXTURE ));
+
+	if( splash_active )
+	{
+		double elapsed = Platform_DoubleTime() - splash_start_time;
+		float alpha = 1.0f;
+		int size, x, y;
+		byte bright;
+
+		if( elapsed >= CUSTOM_SPLASH_DURATION )
+		{
+			splash_active = false;
+			return SCR_NextMovie();
+		}
+
+		if( elapsed < CUSTOM_SPLASH_FADE_IN )
+			alpha = (float)( elapsed / CUSTOM_SPLASH_FADE_IN );
+		else if( elapsed > CUSTOM_SPLASH_DURATION - CUSTOM_SPLASH_FADE_OUT )
+			alpha = (float)(( CUSTOM_SPLASH_DURATION - elapsed ) / CUSTOM_SPLASH_FADE_OUT );
+
+		if( alpha < 0.0f ) alpha = 0.0f;
+		if( alpha > 1.0f ) alpha = 1.0f;
+		bright = (byte)( alpha * 255.0f );
+
+		size = (int)( Q_min( refState.width, refState.height ) * 0.72f );
+		x = ( refState.width - size ) / 2;
+		y = ( refState.height - size ) / 2;
+
+		ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
+		ref.dllFuncs.Color4ub( bright, bright, bright, 255 );
+		ref.dllFuncs.R_DrawStretchPic( x, y, size, size, 0, 0, 1, 1, splash_texture );
+		ref.dllFuncs.Color4ub( 255, 255, 255, 255 );
+		return true;
+	}
 
 	if( !AVI_Think( cin_state ))
 		return SCR_NextMovie();
@@ -194,6 +256,27 @@ qboolean SCR_PlayCinematic( const char *arg )
 	int x, y, w, h;
 	const char	*fullpath = FS_GetDiskPath( arg, false );
 	double video_ratio, screen_ratio, scale;
+
+	splash_active = false;
+
+	// replace Valve guy intro with bundled custom splash icon
+	if( ref.initialized && Q_stristr( arg, "valve.avi" ) != NULL )
+	{
+		if( !splash_texture )
+			splash_texture = ref.dllFuncs.GL_LoadTexture( CUSTOM_SPLASH_PATH, NULL, 0, TF_IMAGE );
+
+		if( splash_texture )
+		{
+			S_StopAllSounds( true );
+			splash_start_time = Platform_DoubleTime();
+			splash_active = true;
+			UI_SetActiveMenu( false );
+			cls.state = ca_cinematic;
+			Con_FastClose();
+			cls.signon = 0;
+			return true;
+		}
+	}
 
 	if( FS_FileExists( arg, false ) && !fullpath )
 	{
@@ -262,6 +345,7 @@ void SCR_StopCinematic( void )
 	if( cls.state != ca_cinematic )
 		return;
 
+	splash_active = false;
 	AVI_CloseVideo( cin_state );
 	S_StopStreaming();
 
@@ -296,6 +380,11 @@ SCR_FreeCinematic
 void SCR_FreeCinematic( void )
 {
 	movie_state_t	*cin_state;
+
+	splash_active = false;
+	if( splash_texture && ref.initialized )
+		ref.dllFuncs.GL_FreeTexture( splash_texture );
+	splash_texture = 0;
 
 	// release videos
 	cin_state = AVI_GetState( CIN_LOGO );

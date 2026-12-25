@@ -152,13 +152,21 @@ class LibraryFragment : Fragment(), MenuProvider {
 	}
 
 	override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
-		when (menuItem.itemId) {
+		return when (menuItem.itemId) {
+			R.id.action_telegram -> {
+				val intent = Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.telegram_url)))
+				try {
+					startActivity(intent)
+				} catch (_: android.content.ActivityNotFoundException) {
+				}
+				true
+			}
 			R.id.action_settings -> {
 				findNavController().navigate(R.id.action_libraryFragment_to_appSettingsFragment)
+				true
 			}
+			else -> false
 		}
-
-		return false
 	}
 
 	override fun onResume() {
