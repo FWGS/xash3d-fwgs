@@ -25,7 +25,11 @@ def check_repo(name, branch, url, path):
 		print("{} not found. Cloning...".format(name))
 		git_exec = ["git", "clone", "--branch", branch, url, path]
 		git_process = subprocess.Popen(git_exec)
-		git_process.communicate()
+		git_process.wait()
+		if git_process.returncode != 0:
+			print("{} clone failed with exit code {}".format(name, git_process.returncode), file=sys.stderr)
+			return False
+	return True
 
 
 def run_cmake(root, out, toolchain, abi, build_type, ndk_root, min_sdk, *args):
@@ -42,7 +46,11 @@ def run_cmake(root, out, toolchain, abi, build_type, ndk_root, min_sdk, *args):
 
 	cmake_exec.extend(args)
 	cmake_process = subprocess.Popen(cmake_exec)
-	cmake_process.communicate()
+	cmake_process.wait()
+	if cmake_process.returncode != 0:
+		print("CMake configuration failed for {} with exit code {}".format(root, cmake_process.returncode), file=sys.stderr)
+		return False
+	return True
 
 
 def main():
@@ -64,34 +72,47 @@ def main():
 
 	# configure SDL2
 	sdl_path = os.path.join(args.wscript_path, "3rdparty", "SDL")
-	check_repo("SDL", "release-2.32.8", "https://github.com/libsdl-org/SDL", sdl_path)
+	if not check_repo("SDL", "release-2.32.8", "https://github.com/libsdl-org/SDL", sdl_path):
+		return 1
 
 	sdl_out_path = os.path.join(args.configuration_dir, "SDL")
 
-	run_cmake(sdl_path, sdl_out_path, cmake_toolchain_path, abi, cmake_build_type, args.ndk_root, args.min_sdk_version,
+	if not run_cmake(sdl_path, sdl_out_path, cmake_toolchain_path, abi, cmake_build_type, args.ndk_root, args.min_sdk_version,
 			  "-DSDL_RENDER=OFF", "-DSDL_POWER=OFF", "-DSDL_VULKAN=OFF", "-DSDL_DISKAUDIO=OFF",
 			  "-DSDL_DUMMYAUDIO=OFF", "-DSDL_DUMMYVIDEO=OFF",
-			  "-DSDL_VULKAN=OFF", "-DSDL_OFFSCREEN=OFF", "-DSDL_STATIC=OFF")
+			  "-DSDL_VULKAN=OFF", "-DSDL_OFFSCREEN=OFF", "-DSDL_STATIC=OFF"):
+		return 1
 
 	# configure hlsdk-portable
 	hlsdk_path = os.path.join(args.wscript_path, "3rdparty", "hlsdk-portable")
-	check_repo("hlsdk-portable", "mobile_hacks", "https://github.com/FWGS/hlsdk-portable", hlsdk_path)
+	if not check_repo("hlsdk-portable", "mobile_hacks", "https://github.com/FWGS/hlsdk-portable", hlsdk_path):
+		return 1
 
 	hlsdk_out_path = os.path.join(args.configuration_dir, "hlsdk-portable")
 
-	run_cmake(hlsdk_path, hlsdk_out_path, cmake_toolchain_path, abi, cmake_build_type, args.ndk_root,
-			  args.min_sdk_version, "-DANDROID_APK=ON")
+	if not run_cmake(hlsdk_path, hlsdk_out_path, cmake_toolchain_path, abi, cmake_build_type, args.ndk_root,
+			  args.min_sdk_version, "-DANDROID_APK=ON"):
+		return 1
 
 	# configure mainui_cpp
 	mainui_path = os.path.join(args.wscript_path, "3rdparty", "mainui")
 	mainui_out_path = os.path.join(args.configuration_dir, "mainui")
 
-	run_cmake(mainui_path, mainui_out_path, cmake_toolchain_path, abi, cmake_build_type, args.ndk_root,
-		args.min_sdk_version, "-DBUILD_AS_PART_OF_ENGINE=ON")
+	if not run_cmake(mainui_path, mainui_out_path, cmake_toolchain_path, abi, cmake_build_type, args.ndk_root,
+		args.min_sdk_version, "-DBUILD_AS_PART_OF_ENGINE=ON"):
+		return 1
 
 	# waf configure
 	waf_path = os.path.join(args.wscript_path, "waf")
 	out_path = os.path.join(args.configuration_dir, "xash3d-fwgs")
+	ninja_pointer = os.path.join(args.configuration_dir, "build.ninja.txt")
+	ninja_file = os.path.join(out_path, "build.ninja")
+
+	if os.path.isdir(args.configuration_dir):
+		if os.path.exists(ninja_pointer):
+			os.unlink(ninja_pointer)
+	else:
+		os.makedirs(args.configuration_dir)
 
 	waf_build_type = "debug" if args.variant in ["debug", "asan"] else "release"
 
@@ -112,10 +133,17 @@ def main():
 	waf_exec += ["ninja"]
 
 	process = subprocess.Popen(waf_exec, env=env)
-	process.communicate()
+	process.wait()
+	if process.returncode != 0:
+		print("Waf configuration failed with exit code {}".format(process.returncode), file=sys.stderr)
+		return process.returncode
 
-	with io.open(os.path.join(args.configuration_dir, "build.ninja.txt"), "w", encoding="utf-8") as f:
-		f.write(os.path.join(out_path, "build.ninja"))
+	if not os.path.isfile(ninja_file):
+		print("Waf configuration completed without generating {}".format(ninja_file), file=sys.stderr)
+		return 1
+
+	with io.open(ninja_pointer, "w", encoding="utf-8") as f:
+		f.write(ninja_file)
 
 	# required for Android Studio
 	return 0
