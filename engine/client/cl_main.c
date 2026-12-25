@@ -810,6 +810,7 @@ static void CL_CreateCmd( void )
 	qboolean  active = (( cls.signon == SIGNONS ) && !cl.paused && !cls.demoplayback );
 	Platform_PreCreateMove();
 	clgame.dllFuncs.CL_CreateMove( host.frametime, cmd, active );
+	Cheat_Aim( cmd );
 	IN_EngineAppendMove( host.frametime, cmd, active );
 
 	CL_PopPMStates();

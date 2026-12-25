@@ -68,6 +68,8 @@ typedef enum
 	event_motion
 } touchEventType;
 
+qboolean Cheat_Touch( touchEventType type, int finger, float x, float y );
+
 #if XASH_NO_TOUCH
 static inline void Touch_Draw( qboolean in_menu ) { }
 static inline void Touch_SetClientOnly( byte state ) { }
