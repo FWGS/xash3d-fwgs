@@ -407,19 +407,13 @@ static cl_entity_t *Cheat_Player( int i, qboolean teammates )
 	if( !me || !e || i == self || !e->player ) return NULL;
 	if( !teammates && Cheat_Team( i ) && Cheat_Team( i ) == Cheat_Team( self )) return NULL;
 
-	// A captured entity is not automatically a live, drawable player.
-	// Drop corpses and hidden entities before ESP uses their last position.
-	if( Cheat_WasRendered( i ))
-	{
-		if( e->curstate.solid == SOLID_NOT ) return NULL;
-		if( e->curstate.effects & EF_NODRAW ) return NULL;
-		return e;
-	}
-
-	// Do not keep drawing stale player slots after they stop being rendered.
-	if( e->curstate.messagenum < me->curstate.messagenum ) return NULL;
-	if( e->curstate.effects & EF_NODRAW ) return NULL;
+	// Only draw players present in the latest server update. Dead or
+	// out-of-view players keep their old state, which causes ghost boxes.
+	if( e->curstate.messagenum != cl.parsecount ) return NULL;
+	if( !e->model || !cl.players[i - 1].name[0] ) return NULL;
 	if( e->curstate.solid == SOLID_NOT ) return NULL;
+	if( e->curstate.effects & EF_NODRAW ) return NULL;
+	if( e->curstate.rendermode != kRenderNormal && e->curstate.renderamt == 0 ) return NULL;
 	return e;
 }
 
@@ -2943,8 +2937,8 @@ static void Cheat_DrawWorld( void )
 		// CT blue, T red, visible enemy green
 		int team = Cheat_Team( i );
 		int r = 255, g = 212, b = 64;
-		if( team == 1 ) { r = 255; g = 76; b = 76; } // Terrorists: red
-		if( team == 2 ) { r = 64; g = 156; b = 255; } // Counter-Terrorists: blue
+		if( team == 1 ) { r = 64; g = 156; b = 255; } // Counter-Terrorists: blue
+		if( team == 2 ) { r = 255; g = 76; b = 76; } // Terrorists: red
 		if( !Cheat_AimPoint( i, (int)z0h1xx3d_aim_bone.value, head ))
 			VectorCopy( e->origin, head ); // box color only
 		if(( !team || team != Cheat_Team( cl.playernum + 1 ))
