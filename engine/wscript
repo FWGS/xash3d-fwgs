@@ -186,7 +186,8 @@ def configure(conf):
 
 def build(bld):
 	# public includes for renderers and utils use
-	bld(name = 'engine_includes', export_includes = '. common common/imagelib', use = 'filesystem_includes')
+	bld(name = 'engine_includes', export_includes = '. common common/imagelib',
+		export_defines = 'ENGINE_DLL=1', use = 'filesystem_includes')
 
 	libs = ['engine_includes', 'public', 'zlib', 'werror', 'backtrace_custom', 'library_suffix', 'build_vcs', 'mbedtls', 'yy_thunks']
 	includes = ['server', 'client', 'client/vgui', 'common/soundlib', 'platform']
