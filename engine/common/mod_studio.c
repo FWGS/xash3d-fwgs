@@ -33,26 +33,37 @@ typedef struct mstudiocache_s
 	vec3_t  size;
 	byte    controller[4];
 	byte    blending[2];
+	byte    skipshield;
 	uint    current_hull;
 	uint    current_plane;
 	uint    numhitboxes;
 } mstudiocache_t;
 
-#define STUDIO_CACHESIZE		16
-#define STUDIO_CACHEMASK		(STUDIO_CACHESIZE - 1)
+#if XASH_LOW_MEMORY == 0
+#define STUDIO_CACHESIZE   64
+#define STUDIO_CACHE_HULLS (STUDIO_CACHESIZE * 24) // so with player models the ring wraps before a pool overflow flushes the whole cache
+#elif XASH_LOW_MEMORY == 1
+#define STUDIO_CACHESIZE   16
+#define STUDIO_CACHE_HULLS 256
+#elif XASH_LOW_MEMORY == 2
+#define STUDIO_CACHESIZE   16
+#define STUDIO_CACHE_HULLS MAXSTUDIOBONES
+#endif
+#define STUDIO_CACHEMASK   (STUDIO_CACHESIZE - 1)
+
+STATIC_ASSERT( STUDIO_CACHE_HULLS >= MAXSTUDIOBONES, "studio cache can't fit a model with MAXSTUDIOBONES hitboxes" );
 
 // trace global variables
 static sv_blending_interface_t	*pBlendAPI = NULL;
 static studiohdr_t			*mod_studiohdr;
 static matrix3x4			studio_transform;
-static hull_t			cache_hull[MAXSTUDIOBONES];
 static hull_t			studio_hull[MAXSTUDIOBONES];
 static matrix3x4			studio_bones[MAXSTUDIOBONES];
 static uint			studio_hull_hitgroup[MAXSTUDIOBONES];
-static uint			cache_hull_hitgroup[MAXSTUDIOBONES];
+static uint			cache_hull_hitgroup[STUDIO_CACHE_HULLS];
 static mstudiocache_t		cache_studio[STUDIO_CACHESIZE];
 static mplane_t			studio_planes[MAXSTUDIOBONES * 6];
-static mplane_t			cache_planes[MAXSTUDIOBONES * 6];
+static mplane_t			cache_planes[STUDIO_CACHE_HULLS * 6];
 
 // current cache state
 static int			cache_current;
@@ -261,9 +272,9 @@ void Mod_ClearStudioCache( void )
 AddToStudioCache
 ====================
 */
-static void Mod_AddToStudioCache( float frame, int sequence, vec3_t angles, vec3_t origin, vec3_t size, byte *pcontroller, byte *pblending, model_t *model, hull_t *hull, int numhitboxes )
+static void Mod_AddToStudioCache( float frame, int sequence, vec3_t angles, vec3_t origin, vec3_t size, byte *pcontroller, byte *pblending, model_t *model, int numhitboxes, qboolean skipshield )
 {
-	if( numhitboxes + cache_current_hull >= MAXSTUDIOBONES )
+	if( numhitboxes + cache_current_hull > STUDIO_CACHE_HULLS )
 		Mod_ClearStudioCache();
 
 	cache_current++;
@@ -279,10 +290,10 @@ static void Mod_AddToStudioCache( float frame, int sequence, vec3_t angles, vec3
 	memcpy( pCache->blending, pblending, 2 );
 
 	pCache->model = model;
+	pCache->skipshield = skipshield ? 1 : 0;
 	pCache->current_hull = cache_current_hull;
 	pCache->current_plane = cache_current_plane;
 
-	memcpy( &cache_hull[cache_current_hull], hull, numhitboxes * sizeof( hull_t ));
 	memcpy( &cache_planes[cache_current_plane], studio_planes, numhitboxes * sizeof( mplane_t ) * 6 );
 	memcpy( &cache_hull_hitgroup[cache_current_hull], studio_hull_hitgroup, numhitboxes * sizeof( uint ));
 
@@ -296,13 +307,16 @@ static void Mod_AddToStudioCache( float frame, int sequence, vec3_t angles, vec3
 CheckStudioCache
 ====================
 */
-static mstudiocache_t *Mod_CheckStudioCache( model_t *model, float frame, int sequence, vec3_t angles, vec3_t origin, vec3_t size, byte *controller, byte *blending )
+static mstudiocache_t *Mod_CheckStudioCache( model_t *model, float frame, int sequence, vec3_t angles, vec3_t origin, vec3_t size, byte *controller, byte *blending, qboolean skipshield )
 {
 	for( int i = 0; i < STUDIO_CACHESIZE; i++ )
 	{
 		mstudiocache_t *pCached = &cache_studio[(cache_current - i) & STUDIO_CACHEMASK];
 
 		if( pCached->model != model )
+			continue;
+
+		if( pCached->skipshield != skipshield )
 			continue;
 
 		if( pCached->frame != frame )
@@ -370,27 +384,30 @@ NOTE: pEdict may be NULL
 */
 hull_t *Mod_HullForStudio( model_t *model, float frame, int sequence, vec3_t angles, vec3_t origin, vec3_t size, byte *pcontroller, byte *pblending, int *numhitboxes, edict_t *pEdict )
 {
-	qboolean	bSkipShield = false;
-
 	*numhitboxes = 0; // assume error
+
+	mod_studiohdr = Mod_StudioExtradata( model );
+	if( !mod_studiohdr )
+		return NULL; // probably not a studiomodel
+
+	if( mod_studiohdr->numhitboxes <= 0 )
+		return studio_hull;
+
+	qboolean bSkipShield = SV_IsValidEdict( pEdict ) && pEdict->v.gamestate == 1;
 
 	if( mod_studiocache.value )
 	{
-		mstudiocache_t *bonecache = Mod_CheckStudioCache( model, frame, sequence, angles, origin, size, pcontroller, pblending );
+		mstudiocache_t *bonecache = Mod_CheckStudioCache( model, frame, sequence, angles, origin, size, pcontroller, pblending, bSkipShield );
 
 		if( bonecache != NULL )
 		{
 			memcpy( studio_planes, &cache_planes[bonecache->current_plane], bonecache->numhitboxes * sizeof( mplane_t ) * 6 );
 			memcpy( studio_hull_hitgroup, &cache_hull_hitgroup[bonecache->current_hull], bonecache->numhitboxes * sizeof( uint ));
-			memcpy( studio_hull, &cache_hull[bonecache->current_hull], bonecache->numhitboxes * sizeof( hull_t ));
 
 			*numhitboxes = bonecache->numhitboxes;
 			return studio_hull;
 		}
 	}
-
-	mod_studiohdr = Mod_StudioExtradata( model );
-	if( !mod_studiohdr ) return NULL; // probably not a studiomodel
 
 	vec3_t angles2 = Vec3( angles );
 
@@ -400,21 +417,22 @@ hull_t *Mod_HullForStudio( model_t *model, float frame, int sequence, vec3_t ang
 	pBlendAPI->SV_StudioSetupBones( model, frame, sequence, angles2, origin, pcontroller, pblending, -1, pEdict );
 	mstudiobbox_t *phitbox = (mstudiobbox_t *)((byte *)mod_studiohdr + mod_studiohdr->hitboxindex);
 
-	if( SV_IsValidEdict( pEdict ) && pEdict->v.gamestate == 1 )
-		bSkipShield = 1;
+	int count = Q_min( mod_studiohdr->numhitboxes, MAXSTUDIOBONES );
 
-	for( int i = 0, j = 0; i < mod_studiohdr->numhitboxes; i++, j += 6 )
+	// CS: the shield is the last hitbox of player models
+	if( bSkipShield )
+		count--;
+
+	for( int i = 0; i < count; i++ )
 	{
 		if( world.version == QBSP2_VERSION )
 			studio_hull[i].clipnodes32 = (mclipnode32_t *)box_clipnodes32;
 		else
 			studio_hull[i].clipnodes16 = (mclipnode16_t *)box_clipnodes16;
 
-		if( bSkipShield && i == 21 )
-			continue;	// CS stuff
-
 		studio_hull_hitgroup[i] = phitbox[i].group;
 
+		int j = i * 6;
 		Mod_SetStudioHullPlane( j + 0, phitbox[i].bone, 0, phitbox[i].bbmax[0], size );
 		Mod_SetStudioHullPlane( j + 1, phitbox[i].bone, 0, phitbox[i].bbmin[0], size );
 		Mod_SetStudioHullPlane( j + 2, phitbox[i].bone, 1, phitbox[i].bbmax[1], size );
@@ -424,10 +442,10 @@ hull_t *Mod_HullForStudio( model_t *model, float frame, int sequence, vec3_t ang
 	}
 
 	// tell trace code about hitbox count
-	*numhitboxes = (bSkipShield) ? (mod_studiohdr->numhitboxes - 1) : (mod_studiohdr->numhitboxes);
+	*numhitboxes = count;
 
 	if( mod_studiocache.value )
-		Mod_AddToStudioCache( frame, sequence, angles, origin, size, pcontroller, pblending, model, studio_hull, *numhitboxes );
+		Mod_AddToStudioCache( frame, sequence, angles, origin, size, pcontroller, pblending, model, count, bSkipShield );
 
 	return studio_hull;
 }
@@ -572,14 +590,47 @@ void Mod_SwapStudioSeqGroupAnims( studiohdr_t *phdr, mstudioseqdesc_t *pseq, byt
 
 /*
 ====================
+Mod_StudioAnimFits
+
+====================
+*/
+static qboolean Mod_StudioAnimFits( const studiohdr_t *phdr, const mstudioseqdesc_t *pseqdesc, size_t size )
+{
+	if( pseqdesc->animindex < 0 || phdr->numbones < 0 )
+		return false;
+
+	// bone setup reads at most four blends
+	const uint64_t numblends = bound( 1, pseqdesc->numblends, 4 );
+
+	return (uint64_t)pseqdesc->animindex + numblends * phdr->numbones * sizeof( mstudioanim_t ) <= size;
+}
+
+/*
+====================
 StudioGetAnim
 
 ====================
 */
 void *R_StudioGetAnim( studiohdr_t *m_pStudioHeader, model_t *m_pSubModel, mstudioseqdesc_t *pseqdesc )
 {
+	static mstudioanim_t s_nullanim[MAXSTUDIOBONES * 4];
+
 	if( pseqdesc->seqgroup == 0 )
+	{
+		if( !Mod_StudioAnimFits( m_pStudioHeader, pseqdesc, Q_max( m_pStudioHeader->length, 0 )))
+		{
+			Con_Reportf( S_ERROR "%s: %s has animation data out of bounds\n", __func__, m_pSubModel->name );
+			return s_nullanim;
+		}
+
 		return ((byte *)m_pStudioHeader + pseqdesc->animindex);
+	}
+
+	if( pseqdesc->seqgroup < 0 || pseqdesc->seqgroup >= MAXSTUDIOGROUPS )
+	{
+		Con_Reportf( S_ERROR "%s: %s has invalid sequence group %i\n", __func__, m_pSubModel->name, pseqdesc->seqgroup );
+		return s_nullanim;
+	}
 
 	cache_user_t *paSequences = (cache_user_t *)m_pSubModel->submodels;
 	if( paSequences == NULL )
@@ -605,7 +656,7 @@ void *R_StudioGetAnim( studiohdr_t *m_pStudioHeader, model_t *m_pSubModel, mstud
 		byte *buf = FS_LoadFile( filepath, &filesize, false );
 		if( !buf || !filesize )
 			Host_Error( "%s: can't load %s\n", __func__, filepath );
-		if( LittleLong( IDSEQGRPHEADER ) != *(uint *)buf )
+		if( filesize < (fs_offset_t)sizeof( studioseqhdr_t ) || LittleLong( IDSEQGRPHEADER ) != *(uint *)buf )
 			Host_Error( "%s: %s is corrupted\n", __func__, filepath );
 
 		Con_Printf( "loading: %s\n", filepath );
@@ -614,11 +665,22 @@ void *R_StudioGetAnim( studiohdr_t *m_pStudioHeader, model_t *m_pSubModel, mstud
 		memcpy( paSequences[pseqdesc->seqgroup].data, buf, filesize );
 		Mem_Free( buf );
 
+		// the cache entry doesn't keep its size, animindex is checked against this
+		((studioseqhdr_t *)paSequences[pseqdesc->seqgroup].data)->length = filesize;
+
 		Mod_SwapStudioSeqGroupAnims( m_pStudioHeader, pseqdesc,
 			(byte *)paSequences[pseqdesc->seqgroup].data );
 	}
 
-	return ((byte *)paSequences[pseqdesc->seqgroup].data + pseqdesc->animindex);
+	studioseqhdr_t *pseqhdr = paSequences[pseqdesc->seqgroup].data;
+
+	if( LittleLong( IDSEQGRPHEADER ) != *(uint *)pseqhdr || !Mod_StudioAnimFits( m_pStudioHeader, pseqdesc, Q_max( pseqhdr->length, 0 )))
+	{
+		Con_Reportf( S_ERROR "%s: %s has animation data out of bounds\n", __func__, m_pSubModel->name );
+		return s_nullanim;
+	}
+
+	return ((byte *)pseqhdr + pseqdesc->animindex);
 }
 
 /*
@@ -832,6 +894,8 @@ static void Mod_StudioAccumulateBoneVerts( vec3_t mins, vec3_t maxs, int *numver
 
 	VectorScale( delta, 0.5f, point );
 	Mod_StudioBoundVertex( mins, maxs, numverts, point );
+	VectorScale( delta, -0.5f, point );
+	Mod_StudioBoundVertex( mins, maxs, numverts, point );
 
 	VectorClear( bone_mins );
 	VectorClear( bone_maxs );
@@ -889,9 +953,10 @@ static void Mod_StudioComputeBounds( void *buffer, vec3_t mins, vec3_t maxs, qbo
 	{
 		pseqdesc = (mstudioseqdesc_t *)((byte *)pstudiohdr + pstudiohdr->seqindex) + i;
 
-		if( pseqdesc->seqgroup == 0 )
-			panim = (mstudioanim_t *)((byte *)pstudiohdr + pseqdesc->animindex);
-		else continue;
+		if( pseqdesc->seqgroup != 0 || !Mod_StudioAnimFits( pstudiohdr, pseqdesc, Q_max( pstudiohdr->length, 0 )))
+			continue;
+
+		panim = (mstudioanim_t *)((byte *)pstudiohdr + pseqdesc->animindex);
 
 		for( j = 0; j < pstudiohdr->numbones; j++ )
 		{

@@ -229,8 +229,10 @@ static void CL_DeltaEntityGS( const delta_header_t *hdr, sizebuf_t *msg, frame_t
 	ent->index = newnum; // enumerate entity index
 	if( newent )
 	{
-		if( hdr->instanced )
+		if( hdr->instanced && hdr->instanced_baseline_index < cl.instanced_baseline_count )
 			from = &cl.instanced_baseline[hdr->instanced_baseline_index];
+		else if( hdr->instanced )
+			from = &nullent;
 		else if( hdr->offset != 0 )
 		{
 			// FIXME: the usage of `offset` is incorrect here as the entities might
@@ -253,6 +255,12 @@ static void CL_DeltaEntityGS( const delta_header_t *hdr, sizebuf_t *msg, frame_t
 
 	to->entityType = hdr->custom ? ENTITY_BEAM : ENTITY_NORMAL;
 	to->number = newnum;
+
+	if( pack >= MAX_VISIBLE_PACKET )
+	{
+		Con_DPrintf( S_ERROR "%s: too many entities in packet\n", __func__ );
+		return;
+	}
 
 	if( newent )
 	{
@@ -288,6 +296,9 @@ static int CL_ParsePacketEntitiesGS( sizebuf_t *msg, qboolean delta )
 	frame_t *oldframe;
 	int numbase = 0;
 	int playerbytes = 0;
+
+	if( !clgame.entities || !cls.num_client_entities )
+		Host_Error( "%s: client entities are not initialized\n", __func__ );
 
 	// save first uncompressed packet as timestamp
 	if( cls.signon == ( SIGNONS - 1 ) && !delta && cls.demorecording )
@@ -404,7 +415,7 @@ static int CL_ParsePacketEntitiesGS( sizebuf_t *msg, qboolean delta )
 	if( cls.signon == ( SIGNONS - 1 ))
 	{
 		cls.signon = SIGNONS;
-		CL_SignonReply( PROTO_GOLDSRC );
+		CL_SignonReply( cls.net_protocol );
 	}
 
 	return playerbytes;
@@ -491,7 +502,7 @@ static void CL_ParseSoundPacketGS( sizebuf_t *msg )
 		Q_snprintf( sentenceName, sizeof( sentenceName ), "!%i", sound );
 		handle = S_RegisterSound( sentenceName );
 	}
-	else handle = cl.sound_index[sound];	// see precached sound
+	else handle = CL_SoundHandle( sound );	// see precached sound
 
 	if( !cl.audio_prepped )
 		return; // too early
@@ -526,7 +537,7 @@ static void CL_ParseSpawnStaticSound( sizebuf_t *msg )
 		Q_snprintf( sentenceName, sizeof( sentenceName ), "!%i", sound );
 		handle = S_RegisterSound( sentenceName );
 	}
-	else handle = cl.sound_index[sound];	// see precached sound
+	else handle = CL_SoundHandle( sound );	// see precached sound
 
 	S_AmbientSound( pos, entnum, handle, volume, attn, pitch, flags );
 }
@@ -547,6 +558,7 @@ dispatch messages
 */
 void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 {
+	const connprotocol_t proto = cls.net_protocol;
 	size_t		bufStart, playerbytes;
 	int		cmd, param1;
 	const char	*s;
@@ -572,10 +584,10 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 		// record command for debugging spew on parse problem
 		CL_Parse_RecordCommand( cmd, bufStart );
 
-		if( CL_ParseCommonMessage( msg, PROTO_GOLDSRC, cmd, bufStart ))
+		if( CL_ParseCommonMessage( msg, proto, cmd, bufStart ))
 			continue;
 
-		if( CL_ParseCommonHLMessage( msg, PROTO_GOLDSRC, cmd, bufStart ))
+		if( CL_ParseCommonHLMessage( msg, proto, cmd, bufStart ))
 			continue;
 
 		// other commands
@@ -590,14 +602,14 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 			break;
 		case svc_event:
 			MSG_StartBitWriting( msg );
-			CL_ParseEvent( msg, PROTO_GOLDSRC );
+			CL_ParseEvent( msg, proto );
 			MSG_EndBitWriting( msg );
 			cl.frames[cl.parsecountmod].graphdata.event += MSG_GetNumBytesRead( msg ) - bufStart;
 			break;
 		case svc_goldsrc_version:
 			param1 = MSG_ReadLong( msg );
-			if( param1 != PROTOCOL_GOLDSRC_VERSION )
-				Host_Error( "Server use invalid protocol (%i should be %i)\n", param1, PROTOCOL_GOLDSRC_VERSION );
+			if( param1 != CL_GetProtocolVersion( proto ))
+				Host_Error( "Server use invalid protocol (%i should be %i)\n", param1, CL_GetProtocolVersion( proto ));
 			break;
 		case svc_sound:
 			CL_ParseSoundPacketGS( msg );
@@ -608,7 +620,7 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 			break;
 		case svc_clientdata:
 			MSG_StartBitWriting( msg );
-			CL_ParseClientData( msg, PROTO_GOLDSRC );
+			CL_ParseClientData( msg, proto );
 			MSG_EndBitWriting( msg );
 			cl.frames[cl.parsecountmod].graphdata.client += MSG_GetNumBytesRead( msg ) - bufStart;
 			break;
@@ -628,13 +640,13 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 			break;
 		case svc_event_reliable:
 			MSG_StartBitWriting( msg );
-			CL_ParseReliableEvent( msg, PROTO_GOLDSRC );
+			CL_ParseReliableEvent( msg, proto );
 			MSG_EndBitWriting( msg );
 			cl.frames[cl.parsecountmod].graphdata.event += MSG_GetNumBytesRead( msg ) - bufStart;
 			break;
 		case svc_spawnbaseline:
 			MSG_StartBitWriting( msg );
-			CL_ParseBaseline( msg, PROTO_GOLDSRC );
+			CL_ParseBaseline( msg, proto );
 			MSG_EndBitWriting( msg );
 			break;
 		case svc_setpause:
@@ -664,7 +676,7 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 			break;
 		case svc_resourcelist:
 			MSG_StartBitWriting( msg );
-			CL_ParseResourceList( msg, PROTO_GOLDSRC );
+			CL_ParseResourceList( msg, proto );
 			MSG_EndBitWriting( msg );
 			break;
 		case svc_deltamovevars:
@@ -681,7 +693,7 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 				cl.timescale = 1.0f;
 			break;
 		default:
-			CL_ParseUserMessage( msg, cmd, PROTO_GOLDSRC );
+			CL_ParseUserMessage( msg, cmd, proto );
 			cl.frames[cl.parsecountmod].graphdata.usr += MSG_GetNumBytesRead( msg ) - bufStart;
 			break;
 		}

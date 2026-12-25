@@ -1535,13 +1535,14 @@ static qboolean SV_RecursiveLightPoint( model_t *model, mnode_t *node, const vec
 		s = DotProduct( mid, info->lmvecs[0] ) + info->lmvecs[0][3];
 		t = DotProduct( mid, info->lmvecs[1] ) + info->lmvecs[1][3];
 
-		if( s < info->lightmapmins[0] || t < info->lightmapmins[1] )
+		// NaN must not pass
+		if( !( s >= info->lightmapmins[0] && t >= info->lightmapmins[1] ))
 			continue;
 
 		ds = s - info->lightmapmins[0];
 		dt = t - info->lightmapmins[1];
 
-		if ( ds > info->lightextents[0] || dt > info->lightextents[1] )
+		if( !( ds <= info->lightextents[0] && dt <= info->lightextents[1] ))
 			continue;
 
 		if( !surf->samples )
@@ -1587,7 +1588,14 @@ void SV_SetLightStyle( int style, const char* s, float f )
 {
 	int	j;
 
+	if( style < 0 || style >= MAX_LIGHTSTYLES )
+	{
+		Con_Printf( S_ERROR "%s: bad lightstyle %d\n", __func__, style );
+		return;
+	}
+
 	j = Q_strncpy( sv.lightstyles[style].pattern, s, sizeof( sv.lightstyles[0].pattern ));
+	j = Q_min( j, (int)sizeof( sv.lightstyles[0].pattern ) - 1 );
 	sv.lightstyles[style].time = f;
 	sv.lightstyles[style].length = j;
 

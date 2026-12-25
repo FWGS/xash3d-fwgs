@@ -24,6 +24,13 @@ BOOL showingAlert = NO;
 @implementation Alert
 
 +(void)displayErrorAlertWithMessage:(NSString *)message {
+	if (!NSThread.isMainThread)
+	{
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[self displayErrorAlertWithMessage:message];
+		});
+		return;
+	}
 	if (!alertQueue)
 		alertQueue = [[NSMutableArray alloc] initWithCapacity:2];
 
@@ -34,7 +41,12 @@ BOOL showingAlert = NO;
 	}
 	
 	UIViewController *vc = [[UIViewController alloc] init];
-	UIWindow *alertWindow = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+	UIWindow *alertWindow;
+	if (@available(iOS 13, *)) {
+		alertWindow = [[UIWindow alloc] initWithWindowScene:UIApplication.sharedApplication.keyWindow.windowScene];
+	} else {
+		alertWindow = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+	}
 	alertWindow.windowLevel = UIWindowLevelAlert + 1.0f;
 	alertWindow.rootViewController = vc;
 	[alertWindow makeKeyAndVisible];
@@ -52,7 +64,7 @@ BOOL showingAlert = NO;
 	showingAlert = YES;
 }
 
-+(void)displayNextAlert {
++ (void)displayNextAlert {
 	NSString *message;
 	
 	if (alertQueue.count <= 0)

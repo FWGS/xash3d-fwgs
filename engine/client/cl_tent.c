@@ -1851,7 +1851,7 @@ void CL_ParseTempEntity( sizebuf_t *msg, connprotocol_t proto )
 	sound_t	hSound;
 	const char *name;
 
-	if( proto != PROTO_GOLDSRC )
+	if( !COM_IsGoldSrcProtocol( proto ))
 	{
 		int iSize = MSG_ReadWord( msg );
 
@@ -2395,7 +2395,8 @@ void CL_SetLightstyle( int style, const char *s, float f )
 
 	lightstyle_t *ls = &cl.lightstyles[style];
 
-	ls->length = Q_strncpy( ls->pattern, s, sizeof( ls->pattern ));
+	int len = Q_strncpy( ls->pattern, s, sizeof( ls->pattern ));
+	ls->length = Q_min( len, (int)sizeof( ls->pattern ) - 1 );
 	ls->time = f; // set local time
 
 	for( int i = 0; i < ls->length; i++ )
@@ -2851,7 +2852,7 @@ static void CL_PlayerDecal( int playernum, int customIndex, int entityIndex, flo
 	int		textureIndex = 0;
 	customization_t	*pCust = NULL;
 
-	if( playernum < MAX_CLIENTS )
+	if( playernum >= 0 && playernum < MAX_CLIENTS )
 		pCust = cl.players[playernum].customdata.pNext;
 
 	if( pCust != NULL && pCust->pBuffer != NULL && pCust->pInfo != NULL )

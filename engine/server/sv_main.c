@@ -71,15 +71,15 @@ CVAR_DEFINE_AUTO( sv_speedhack_kick, "10", FCVAR_ARCHIVE, "number of speedhack w
 static CVAR_DEFINE_AUTO( mapcyclefile, "mapcycle.txt", 0, "name of multiplayer map cycle configuration file" );
 static CVAR_DEFINE_AUTO( motdfile, "motd.txt", 0, "name of 'message of the day' file" );
 static CVAR_DEFINE_AUTO( logsdir, "logs", 0, "place to store multiplayer logs" );
-static CVAR_DEFINE_AUTO( bannedcfgfile, "banned.cfg", 0, "name of list of banned users" );
+static CVAR_DEFINE_AUTO( bannedcfgfile, "banned.cfg", FCVAR_PRIVILEGED, "name of list of banned users" );
 CVAR_DEFINE_AUTO( deathmatch, "0", FCVAR_SERVER, "deathmatch mode in multiplayer game" );
 CVAR_DEFINE_AUTO( coop, "0", FCVAR_SERVER, "cooperative mode in multiplayer game" );
 static CVAR_DEFINE_AUTO( teamplay, "0", 0, "team mode in multiplayer game (Quake only)" );
 CVAR_DEFINE_AUTO( skill, "1", 0, "skill level in singleplayer game" );
 static CVAR_DEFINE_AUTO( temp1, "0", 0, "temporary cvar that used by some mods" );
-static CVAR_DEFINE_AUTO( listipcfgfile, "listip.cfg", 0, "name of listip.cfg file" );
-static CVAR_DEFINE_AUTO( mapchangecfgfile, "", 0, "name of map change configuration file" );
-static CVAR_DEFINE_AUTO( disconcfgfile, "", 0, "name of disconnect configuration file" );
+static CVAR_DEFINE_AUTO( listipcfgfile, "listip.cfg", FCVAR_PRIVILEGED, "name of listip.cfg file" );
+static CVAR_DEFINE_AUTO( mapchangecfgfile, "", FCVAR_PRIVILEGED, "name of map change configuration file" );
+static CVAR_DEFINE_AUTO( disconcfgfile, "", FCVAR_PRIVILEGED, "name of disconnect configuration file" );
 static CVAR_DEFINE_AUTO( _sv_override_scientist_mdl, "", 0, "override default scientist model name (specially for HL25 Uplink maps)" );
 
 // physic-related variables
@@ -873,8 +873,8 @@ void SV_Init( void )
 	Cvar_Get( "sv_alltalk", "1", 0, "allow to talking for all players (legacy, unused)" );
 	Cvar_Get( "sv_allow_PhysX", "1", FCVAR_ARCHIVE, "allow XashXT to usage PhysX engine" );			// XashXT cvar
 	Cvar_Get( "sv_precache_meshes", "1", FCVAR_ARCHIVE, "cache SOLID_CUSTOM meshes before level loading" );	// Paranoia 2 cvar
-	Cvar_Get( "servercfgfile", "server.cfg", 0, "name of dedicated server configuration file" );
-	Cvar_Get( "lservercfgfile", "listenserver.cfg", 0, "name of listen server configuration file" );
+	Cvar_Get( "servercfgfile", "server.cfg", FCVAR_PRIVILEGED, "name of dedicated server configuration file" );
+	Cvar_Get( "lservercfgfile", "listenserver.cfg", FCVAR_PRIVILEGED, "name of listen server configuration file" );
 
 	Cvar_RegisterVariable( &sv_zmax );
 	Cvar_RegisterVariable( &sv_wateramp );

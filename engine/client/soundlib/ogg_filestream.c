@@ -23,6 +23,9 @@ size_t OggFilestream_Read( void *ptr, size_t blockSize, size_t nmemb, void *data
 	size_t remain = filestream->filesize - filestream->position;
 	size_t dataSize = blockSize * nmemb;
 
+	if( !dataSize )
+		return 0;
+
 	// reads as many blocks as fits in remaining memory
 	if( dataSize > remain )
 		dataSize = remain - remain % blockSize;

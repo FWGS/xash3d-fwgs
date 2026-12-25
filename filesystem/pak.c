@@ -168,13 +168,22 @@ static pack_t *FS_LoadPackPAK( const char *packfile, int *error )
 		return NULL;
 	}
 
+	fs_offset_t packsize = FS_FileLength( packhandle );
+
 	for( int i = 0; i < numpackfiles; i++ )
 	{
-		pack->files[i].filepos = LittleLong( pack->files[i].filepos );
-		pack->files[i].filelen = LittleLong( pack->files[i].filelen );
-	}
+		dpackfile_t *pfile = &pack->files[i];
 
-	// TODO: validate directory?
+		pfile->name[sizeof( pfile->name ) - 1] = 0;
+		pfile->filepos = LittleLong( pfile->filepos );
+		pfile->filelen = LittleLong( pfile->filelen );
+
+		if( pfile->filepos < 0 || pfile->filelen < 0 || pfile->filelen > packsize - pfile->filepos )
+		{
+			Con_Reportf( S_WARN "%s: %s is out of bounds, ignored\n", packfile, pfile->name );
+			pfile->filepos = pfile->filelen = 0;
+		}
+	}
 
 	pack->handle = packhandle;
 	pack->numfiles = numpackfiles;

@@ -152,6 +152,9 @@ loc1:
 
 	for( i = 0, v = vecs; i < nump; i++, v += 3 )
 	{
+		if( newc[0] > MAX_CLIP_VERTS - 2 || newc[1] > MAX_CLIP_VERTS - 2 )
+			gEngfuncs.Host_Error( "%s: MAX_CLIP_VERTS\n", __func__ );
+
 		switch( sides[i] )
 		{
 		case SIDE_FRONT:
@@ -264,9 +267,12 @@ void R_AddSkyBoxSurface( msurface_t *fa )
 	}
 
 	// calculate vertex values for sky box
-	vec3_t verts[MAX_CLIP_VERTS];
+	vec3_t verts[MAX_CLIP_VERTS + 1];
 	for( glpoly2_t *p = fa->polys; p; p = p->next )
 	{
+		if( p->numverts > MAX_CLIP_VERTS )
+			gEngfuncs.Host_Error( "%s: MAX_CLIP_VERTS\n", __func__ );
+
 		for( int i = 0; i < p->numverts; i++ )
 			VectorSubtract( p->verts[i], RI.cullorigin, verts[i] );
 		ClipSkyPolygon( p->numverts, verts[0], 0 );

@@ -624,6 +624,19 @@ static int HTTP_FileSendRequest( httpfile_t *file )
 	return 0;
 }
 
+static qboolean HTTP_SkipGzipString( file_t *f )
+{
+	byte ch;
+
+	do
+	{
+		if( g_fsapi.Read( f, &ch, sizeof( ch )) != sizeof( ch ))
+			return false;
+	} while( ch != 0 );
+
+	return true;
+}
+
 static int HTTP_FileDecompress( httpfile_t *file )
 {
 #pragma pack( push, 1 )
@@ -659,7 +672,7 @@ static int HTTP_FileDecompress( httpfile_t *file )
 		return 0;
 	}
 
-	if( hdr.magic[0] != 0x1f && hdr.magic[1] != 0x8b && hdr.method != 0x08 )
+	if( hdr.magic[0] != 0x1f || hdr.magic[1] != 0x8b || hdr.method != 0x08 )
 	{
 		HTTP_FreeFile( file, true );
 		return 0;
@@ -669,33 +682,41 @@ static int HTTP_FileDecompress( httpfile_t *file )
 	{
 		byte res[2];
 
-		g_fsapi.Read( file->file, res, sizeof( res ));
-		uint16_t xlen = res[0] | res[1] << 16;
+		if( g_fsapi.Read( file->file, res, sizeof( res )) != sizeof( res ))
+		{
+			HTTP_FreeFile( file, true );
+			return 0;
+		}
+
+		uint16_t xlen = res[0] | res[1] << 8;
 		g_fsapi.Seek( file->file, xlen, SEEK_CUR );
 	}
 
-	if( FBitSet( hdr.flags, GZFLG_FNAME ))
+	if( FBitSet( hdr.flags, GZFLG_FNAME ) && !HTTP_SkipGzipString( file->file ))
 	{
-		byte ch;
-		do
-		{
-			g_fsapi.Read( file->file, &ch, sizeof( ch ));
-		} while( ch != 0 );
+		HTTP_FreeFile( file, true );
+		return 0;
 	}
 
-	if( FBitSet( hdr.flags, GZFLG_FCOMMENT ))
+	if( FBitSet( hdr.flags, GZFLG_FCOMMENT ) && !HTTP_SkipGzipString( file->file ))
 	{
-		byte ch;
-		do
-		{
-			g_fsapi.Read( file->file, &ch, sizeof( ch ));
-		} while( ch != 0 );
+		HTTP_FreeFile( file, true );
+		return 0;
 	}
 
 	if( FBitSet( hdr.flags, GZFLG_FHCRC ))
 		g_fsapi.Seek( file->file, 2, SEEK_CUR );
 
 	fs_offset_t deflate_pos = g_fsapi.Tell( file->file );
+
+	// deflate stream is followed by CRC32 and ISIZE
+	if( deflate_pos < 0 || deflate_pos > len - 8 )
+	{
+		Con_Printf( S_ERROR "%s: truncated gzip stream in %s\n", __func__, file->path );
+		HTTP_FreeFile( file, true );
+		return 0;
+	}
+
 	size_t compressed_len = len - deflate_pos;
 	size_t decompressed_len;
 
@@ -859,6 +880,13 @@ static int HTTP_FileSaveReceivedData( httpfile_t *file, int pos, int length )
 				begin += 2;
 
 			file->chunksize = Q_atoi_hex( 1, begin );
+
+			if( file->chunksize < 0 )
+			{
+				Con_Printf( S_ERROR "invalid chunk size for %s\n", file->path );
+				HTTP_FreeFile( file, true );
+				return 0;
+			}
 
 			if( !file->chunksize && begin[0] == '0' ) // actually an end, not Q_atoi being stupid
 			{

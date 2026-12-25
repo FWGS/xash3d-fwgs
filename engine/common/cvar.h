@@ -48,6 +48,7 @@ const char *Cvar_BuildAutoDescription( const char *szName, uint32_t flags ) RETU
 float Cvar_VariableValue( const char *var_name );
 int Cvar_VariableInteger( const char *var_name );
 const char *Cvar_VariableString( const char *var_name ) RETURNS_NONNULL;
+void Cvar_WriteVariable( file_t *f, const char *name, const char *value );
 void Cvar_WriteVariables( file_t *f, int group );
 qboolean Cvar_Exists( const char *var_name );
 void Cvar_Reset( const char *var_name );

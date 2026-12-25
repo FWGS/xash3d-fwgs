@@ -187,6 +187,9 @@ static int R_AliasClip( finalvert_t *in, finalvert_t *out, int flag, int count,
 			continue;
 		if( oldflags ^ flags )
 		{
+			if( k >= (int)ARRAYSIZE( fv[0] ))
+				break;
+
 			clip( &in[j], &in[i], &out[k] );
 			out[k].flags = 0;
 			if( out[k].u < RI.aliasvrect.x )
@@ -201,6 +204,9 @@ static int R_AliasClip( finalvert_t *in, finalvert_t *out, int flag, int count,
 		}
 		if( !flags )
 		{
+			if( k >= (int)ARRAYSIZE( fv[0] ))
+				break;
+
 			out[k] = in[i];
 			k++;
 		}

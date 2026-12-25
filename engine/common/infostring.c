@@ -436,7 +436,7 @@ qboolean Info_SetValueForStarKey( char *s, const char *key, const char *value, i
 		return true; // just clear variable
 
 	Q_snprintf( new, sizeof( new ), "\\%s\\%s", key, value );
-	if( Q_strlen( new ) + Q_strlen( s ) > maxsize )
+	if( Q_strlen( new ) + Q_strlen( s ) >= maxsize )
 	{
 		// no more room in buffer to add key/value
 		if( Info_IsKeyImportant( key ))

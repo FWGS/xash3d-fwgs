@@ -473,13 +473,13 @@ Called when a demo finishes
 */
 static qboolean CL_NextDemo( void )
 {
-	char	str[MAX_QPATH];
+	char	str[MAX_STRING];
 
 	if( cls.demonum == -1 )
 		return false; // don't play demos
 	S_StopAllSounds( true );
 
-	if( !cls.demos[cls.demonum][0] || cls.demonum == MAX_DEMOS )
+	if( cls.demonum == MAX_DEMOS || !cls.demos[cls.demonum][0] )
 	{
 		cls.demonum = 0;
 		if( !cls.demos[cls.demonum][0] )
@@ -490,7 +490,7 @@ static qboolean CL_NextDemo( void )
 		}
 	}
 
-	Q_snprintf( str, MAX_STRING, "playdemo %s\n", cls.demos[cls.demonum] );
+	Q_snprintf( str, sizeof( str ), "playdemo \"%s\"\n", cls.demos[cls.demonum] );
 	Cbuf_InsertText( str );
 	cls.demonum++;
 

@@ -145,6 +145,48 @@ static int Test_StripControlChars( void )
 	return 0;
 }
 
+static int Test_SanitizeFileName( void )
+{
+	string s;
+
+	// command separators and quotes can't break out of the command
+	Q_strncpy( s, "x;bind w quit\n\"y\"\r", sizeof( s ));
+	COM_SanitizeFileName( s );
+	if( Q_strcmp( s, "x_bind_w_quit__y__" ))
+		return 1;
+
+	// no path separators, parent directories or drive letters
+	Q_strncpy( s, "../maps\\c:c1a0.bsp", sizeof( s ));
+	COM_SanitizeFileName( s );
+	if( Q_strcmp( s, "___maps_c_c1a0_bsp" ))
+		return 2;
+
+	// control chars, cvar expansion and comments
+	Q_strncpy( s, "a\tb\x7f$c //d", sizeof( s ));
+	COM_SanitizeFileName( s );
+	if( Q_strcmp( s, "a_b__c___d" ))
+		return 3;
+
+	// letters, digits, - and _ are left alone
+	Q_strncpy( s, "de_dust2-v2", sizeof( s ));
+	COM_SanitizeFileName( s );
+	if( Q_strcmp( s, "de_dust2-v2" ))
+		return 4;
+
+	// UTF-8 text is left alone
+	Q_strncpy( s, "\xd0\xba\xd0\xb0\xd1\x80\xd1\x82\xd0\xb0", sizeof( s ));
+	COM_SanitizeFileName( s );
+	if( Q_strcmp( s, "\xd0\xba\xd0\xb0\xd1\x80\xd1\x82\xd0\xb0" ))
+		return 5;
+
+	s[0] = '\0';
+	COM_SanitizeFileName( s );
+	if( Q_strcmp( s, "" ))
+		return 6;
+
+	return 0;
+}
+
 static int Test_memgets( qboolean include_null_terminator )
 {
 	char data[] = "First line\n"
@@ -219,6 +261,11 @@ int main( void )
 
 	if( ret > 0 )
 		return ret + 80;
+
+	ret = Test_SanitizeFileName();
+
+	if( ret > 0 )
+		return ret + 96;
 
 	return 0;
 }

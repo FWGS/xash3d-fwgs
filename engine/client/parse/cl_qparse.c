@@ -161,7 +161,7 @@ static void CL_ParseQuakeSound( sizebuf_t *msg )
 	channel &= 7;
 
 	// see precached sound
-	sound_t handle = cl.sound_index[sound];
+	sound_t handle = CL_SoundHandle( sound );
 
 	if( !cl.audio_prepped )
 		return; // too early
@@ -421,6 +421,9 @@ static void CL_ParseQuakeEntityData( sizebuf_t *msg, int bits )
 		CL_SignonReply( PROTO_QUAKE );
 	}
 
+	if( !clgame.entities || !cls.num_client_entities )
+		Host_Error( "%s: client entities are not initialized\n", __func__ );
+
 	// alloc next slot to store update
 	state = &cls.packet_entities[cls.next_client_entities % cls.num_client_entities];
 	cl.validsequence = cls.netchan.incoming_sequence;
@@ -530,6 +533,12 @@ static void CL_ParseQuakeEntityData( sizebuf_t *msg, int bits )
 	if(( newnum - 1 ) == cl.playernum )
 		VectorCopy( state->origin, frame->clientdata.origin );
 
+	if( pack >= MAX_VISIBLE_PACKET )
+	{
+		Con_DPrintf( S_ERROR "%s: too many entities in packet\n", __func__ );
+		return;
+	}
+
 	if( forcelink )
 	{
 		VectorCopy( state->origin, ent->baseline.vuser1 );
@@ -584,7 +593,7 @@ static void CL_ParseQuakeStaticSound( sizebuf_t *msg )
 	float vol = (float)MSG_ReadByte( msg ) / 255.0f;
 	float attn = (float)MSG_ReadByte( msg ) / 64.0f;
 
-	S_StartSound( org, 0, CHAN_STATIC, cl.sound_index[sound_num], vol, attn, PITCH_NORM, 0 );
+	S_StartSound( org, 0, CHAN_STATIC, CL_SoundHandle( sound_num ), vol, attn, PITCH_NORM, 0 );
 }
 
 /*

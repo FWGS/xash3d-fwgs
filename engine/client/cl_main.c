@@ -241,7 +241,7 @@ static void CL_CreateResourceList( void )
 		Cvar_DirectSet( &cl_logoext, "bmp" );
 
 	Q_snprintf( szFileName, sizeof( szFileName ), "logos/remapped.%s", cl_logoext.string );
-	if( cls.net_protocol == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( cls.net_protocol ))
 	{
 		CL_ConvertImageToWAD3( szFileName );
 		Q_strncpy( szFileName, "tempdecal.wad", sizeof( szFileName ));
@@ -344,7 +344,7 @@ static void CL_CheckClientState( void )
 		Cvar_SetValue( "scr_loading", 0.0f );	// reset progress bar
 		Netchan_ReportFlow( &cls.netchan );
 
-		if( cls.net_protocol == PROTO_GOLDSRC )
+		if( COM_IsGoldSrcProtocol( cls.net_protocol ))
 		{
 			CL_ServerCommand(true, "specmode 4\n");
 			CL_ServerCommand(true, "specmode 4\n");
@@ -360,10 +360,14 @@ static void CL_CheckClientState( void )
 
 		if( cl_autorecord.value && !cls.demoplayback )
 		{
+			string mapname;
+
 			if( cls.demorecording )
 				CL_Stop_f();
 
-			Cbuf_AddTextf( "record %s_%s\n", Q_timestamp( TIME_FILENAME ), clgame.mapname );
+			Q_strncpy( mapname, clgame.mapname, sizeof( mapname ));
+			COM_SanitizeFileName( mapname );
+			Cbuf_AddTextf( "record \"%s_%s\"\n", Q_timestamp( TIME_FILENAME ), mapname );
 		}
 
 		CL_RecordConvertedDemo();
@@ -420,7 +424,7 @@ void CL_SignonReply( connprotocol_t proto )
 	switch( cls.signon )
 	{
 	case 1:
-		CL_ServerCommand( true, proto == PROTO_GOLDSRC ? "sendents" : "begin" );
+		CL_ServerCommand( true, COM_IsGoldSrcProtocol( proto ) ? "sendents" : "begin" );
 		if( host_developer.value >= DEV_EXTENDED )
 			Mem_PrintStats();
 		break;
@@ -854,7 +858,7 @@ static void CL_WriteUsercmd( connprotocol_t proto, sizebuf_t *msg, int from, int
 	t = &cl.commands[to].cmd;
 
 	// write it into the buffer
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		MSG_StartBitWriting( msg );
 		Delta_WriteGSFields( msg, DT_USERCMD_T, f, t, 0.0f );
@@ -887,7 +891,7 @@ static void CL_WritePacket( void )
 	// ... but GoldSrc don't have (real) ca_validate state, so we consider
 	// ca_validate the same as ca_active, otherwise we don't pass validation
 	// of server-side mods like ReAuthCheck
-	const connstate_t min_state = proto == PROTO_GOLDSRC ? ca_validate : ca_active;
+	const connstate_t min_state = COM_IsGoldSrcProtocol( proto ) ? ca_validate : ca_active;
 
 	// don't send anything if playing back a demo
 	if( cls.demoplayback || cls.state < ca_connected || cls.state == ca_cinematic )
@@ -906,7 +910,9 @@ static void CL_WritePacket( void )
 
 	switch( proto )
 	{
-	case PROTO_GOLDSRC:
+	case PROTO_GOLDSRC_STEAM:
+	case PROTO_GOLDSRC_WON46:
+	case PROTO_GOLDSRC_WON45:
 		maxbackup = MAX_GOLDSRC_BACKUP_CMDS;
 		maxcmds = MAX_GOLDSRC_TOTAL_CMDS;
 		break;
@@ -919,7 +925,7 @@ static void CL_WritePacket( void )
 	numbackup = bound( 0, cl_cmdbackup.value, maxbackup );
 
 	// allow extended usercmd limit
-	if( proto == PROTO_GOLDSRC && cls.build_num >= 5971 )
+	if( proto == PROTO_GOLDSRC_STEAM && cls.build_num >= 5971 )
 		maxcmds = MAX_GOLDSRC_EXTENDED_TOTAL_CMDS - numbackup;
 
 	// clamp cmdrate
@@ -961,13 +967,13 @@ static void CL_WritePacket( void )
 		// goldsrc starts writing clc_move earlier but it doesn't make sense if it's not going to be sent
 		MSG_BeginClientCmd( &buf, clc_move );
 
-		if( proto == PROTO_GOLDSRC )
+		if( COM_IsGoldSrcProtocol( proto ))
 			MSG_WriteByte( &buf, 0 ); // command length
 
 		key = MSG_GetRealBytesWritten( &buf );
 		MSG_WriteByte( &buf, 0 );
 
-		if( proto == PROTO_GOLDSRC && voice_loopback.value )
+		if( COM_IsGoldSrcProtocol( proto ) && voice_loopback.value )
 			SetBits( packet_loss, BIT( 7 ) ); // set 7-th bit to tell server that we want voice loopback
 
 		MSG_WriteByte( &buf, packet_loss );
@@ -983,7 +989,7 @@ static void CL_WritePacket( void )
 		}
 
 		// finalize message
-		if( proto == PROTO_GOLDSRC )
+		if( COM_IsGoldSrcProtocol( proto ))
 		{
 			int size = MSG_GetRealBytesWritten( &buf ) - key - 1;
 
@@ -1210,37 +1216,54 @@ static void CL_WriteSteamTicket( sizebuf_t *send )
 	*(uint32_t*)(cls.steamid + 4) = LittleLong( ((uint32_t*)buf)[5] );
 }
 
-void CL_SendGoldSrcConnectPacket( netadr_t adr, int challenge, const void *ticket, size_t ticketlen )
+void CL_SendGoldSrcConnectPacket( connprotocol_t proto, netadr_t adr, int challenge, const void *ticket, size_t ticketlen )
 {
 	sizebuf_t send;
 	byte send_buf[2048];
 	char protinfo[MAX_INFO_STRING];
+	int gs_proto = CL_GetProtocolVersion( proto );
 
 	protinfo[0] = 0;
 
-	Info_SetValueForKey( protinfo, "prot", "3", sizeof( protinfo )); // steam auth type
+	if( COM_IsGoldSrcWONProtocol( proto ))
+	{
+		string key;
+
+		ID_GetMD5ForAddress( key, adr, sizeof( key ));
+		Info_SetValueForKey( protinfo, "prot", "2", sizeof( protinfo )); // WON auth type
+		Info_SetValueForKey( protinfo, "raw", key, sizeof( protinfo ));
+	}
+	else
+	{
+		Info_SetValueForKey( protinfo, "prot", "3", sizeof( protinfo )); // steam auth type
+		Info_SetValueForKey( protinfo, "raw", "steam", sizeof( protinfo ));
+		CL_GetCDKey( protinfo, sizeof( protinfo ));
+	}
+
 	Info_SetValueForKeyf( protinfo, "unique", sizeof( protinfo ), "%i", 0xffffffff );
-	Info_SetValueForKey( protinfo, "raw", "steam", sizeof( protinfo ));
-	CL_GetCDKey( protinfo, sizeof( protinfo ));
+
 	const char *name = Info_ValueForKey( cls.userinfo, "name" );
 	if( cl_advertise_engine_in_name.value && Q_strnicmp( name, "[Xash3D]", 8 ))
 		Info_SetValueForKeyf( cls.userinfo, "name", sizeof( cls.userinfo ), "[Xash3D]%s", name );
 
 	MSG_Init( &send, "GoldSrcConnect", send_buf, sizeof( send_buf ));
 	MSG_WriteLong( &send, NET_HEADER_OUTOFBANDPACKET );
-	MSG_WriteStringf( &send, C2S_CONNECT" %i %i \"%s\" \"%s\"\n",
-		PROTOCOL_GOLDSRC_VERSION, challenge, protinfo, cls.userinfo );
-	MSG_SeekToBit( &send, -8, SEEK_CUR ); // rewrite null terminator
-	if( ticket == NULL )
-		CL_WriteSteamTicket( &send );
-	else
-		MSG_WriteBytes( &send, ticket, ticketlen );
+	MSG_WriteStringf( &send, C2S_CONNECT " %i %i \"%s\" \"%s\"\n",
+		gs_proto, challenge, protinfo, cls.userinfo );
+	if( !COM_IsGoldSrcWONProtocol( proto ))
+	{
+		MSG_SeekToBit( &send, -8, SEEK_CUR ); // rewrite null terminator
+		if( ticket == NULL )
+			CL_WriteSteamTicket( &send );
+		else
+			MSG_WriteBytes( &send, ticket, ticketlen );
+	}
 
 	if( MSG_CheckOverflow( &send ))
 		Con_Printf( S_ERROR "%s: %s overflow!\n", __func__, MSG_GetName( &send ) );
 
 	NET_SendPacket( NS_CLIENT, MSG_GetNumBytesWritten( &send ), MSG_GetData( &send ), adr );
-	Con_Printf( "Trying to connect with GoldSrc 48 protocol\n" );
+	Con_Printf( "Trying to connect with GoldSrc %i protocol\n", gs_proto );
 }
 
 /*
@@ -1273,7 +1296,7 @@ static void CL_SendConnectPacket( connprotocol_t proto, int challenge )
 	IN_LockInputDevices( adrtype != NA_LOOPBACK ? true : false );
 
 	// GoldSrc doesn't need useragent string
-	if( adrtype != NA_LOOPBACK && proto != PROTO_GOLDSRC )
+	if( adrtype != NA_LOOPBACK && !COM_IsGoldSrcProtocol( proto ))
 	{
 		Info_SetValueForKeyf( protinfo, "d", sizeof( protinfo ),  "%d", input_devices );
 		Info_SetValueForKey( protinfo, "v", XASH_VERSION, sizeof( protinfo ) );
@@ -1285,11 +1308,11 @@ static void CL_SendConnectPacket( connprotocol_t proto, int challenge )
 	cls.broker_wait = false;
 	cls.netchan_pending_cookie = 0;
 
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		// if the cl_ticket_generator is set to "steam" we need to get ticket
 		// from steam broker, which is asynchronous process by nature
-		if( !Q_stricmp( cl_ticket_generator.string, "steam" ))
+		if( proto == PROTO_GOLDSRC_STEAM && cls.steam_auth && !Q_stricmp( cl_ticket_generator.string, "steam" ))
 		{
 			if( SteamBroker_InitiateGameConnection( adr, challenge ))
 			{
@@ -1300,7 +1323,7 @@ static void CL_SendConnectPacket( connprotocol_t proto, int challenge )
 			}
 		}
 
-		CL_SendGoldSrcConnectPacket( adr, challenge, NULL, 0 );
+		CL_SendGoldSrcConnectPacket( proto, adr, challenge, NULL, 0 );
 	}
 	else
 	{
@@ -1377,6 +1400,12 @@ static void CL_SendBandwidthTest( netadr_t to, qboolean start )
 
 static void CL_SendGetChallenge( netadr_t to )
 {
+	if( COM_IsGoldSrcWONProtocol( cls.net_protocol ))
+	{
+		Netchan_OutOfBandPrint( NS_CLIENT, to, C2S_GETCHALLENGE "\n" );
+		return;
+	}
+
 	// always send GoldSrc-styled getchallenge message
 	// Xash servers will ignore it but for GoldSrc it will help
 	// in auto-detection
@@ -1498,14 +1527,26 @@ static qboolean CL_StringToProtocol( const char *s, connprotocol_t *proto )
 		return true;
 	}
 
-	if( !Q_stricmp( s, "goldsrc" ) || !Q_stricmp( s, "gs" ))
+	if( !Q_stricmp( s, "goldsrc" ) || !Q_stricmp( s, "gs" ) || !Q_strcmp( s, "48" ))
 	{
-		*proto = PROTO_GOLDSRC;
+		*proto = PROTO_GOLDSRC_STEAM;
+		return true;
+	}
+
+	if( !Q_stricmp( s, "won" ) || !Q_strcmp( s, "46" ))
+	{
+		*proto = PROTO_GOLDSRC_WON46;
+		return true;
+	}
+
+	if( !Q_stricmp( s, "won45" ) || !Q_strcmp( s, "45" ))
+	{
+		*proto = PROTO_GOLDSRC_WON45;
 		return true;
 	}
 
 	// quake protocol only used for demos
-	Con_Printf( "Unknown protocol. Supported are: 49 (current), gs (goldsrc)\n" );
+	Con_Printf( "Unknown protocol. Supported are: 49 (current), 48/gs (goldsrc), 46/won (goldsrc won), 45/won45 (goldsrc won 45)\n" );
 	return false;
 }
 
@@ -1674,7 +1715,7 @@ static void CL_SendDisconnectMessage( connprotocol_t proto )
 
 	MSG_Init( &buf, "LastMessage", data, sizeof( data ));
 	MSG_BeginClientCmd( &buf, clc_stringcmd );
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 		MSG_WriteString( &buf, "dropclient\n" );
 	else MSG_WriteString( &buf, "disconnect" );
 
@@ -1708,10 +1749,17 @@ void CL_SetupNetchanForProtocol( connprotocol_t proto )
 	int (*pfnBlockSize)( void *, fragsize_t ) = CL_GetFragmentSize;
 	uint flags = 0;
 
+	cls.extensions = 0;
+
 	switch( proto )
 	{
-	case PROTO_GOLDSRC:
+	case PROTO_GOLDSRC_STEAM:
 		SetBits( flags, NETCHAN_USE_MUNGE | NETCHAN_USE_BZIP2 | NETCHAN_GOLDSRC );
+		pfnBlockSize = CL_GetGoldSrcFragmentSize;
+		break;
+	case PROTO_GOLDSRC_WON46:
+	case PROTO_GOLDSRC_WON45:
+		SetBits( flags, NETCHAN_USE_MUNGE | NETCHAN_GOLDSRC );
 		pfnBlockSize = CL_GetGoldSrcFragmentSize;
 		break;
 	default:
@@ -2309,7 +2357,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 		// FIXME: this is invalid, `m` servers might be geniune 47 proto servers
 		// but many servers that reply with legacy format are 47/48
 		// so at least let the user to connect them
-		p = PROTOCOL_GOLDSRC_VERSION;
+		p = PROTOCOL_GOLDSRC_STEAM_VERSION;
 
 		MSG_ReadString( msg ); // address
 		Q_strncpy( host, MSG_ReadString( msg ), sizeof( host ));
@@ -2729,7 +2777,7 @@ static void CL_ClientConnect( connprotocol_t proto, const char *c, netadr_t from
 		return;
 	}
 
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		if( Q_strcmp( c, S2C_GOLDSRC_CONNECTION ))
 		{
@@ -2829,9 +2877,13 @@ static void CL_Print( const char *c, const char *args, netadr_t from, sizebuf_t 
 
 static void CL_Challenge( const char *c, netadr_t from, sizebuf_t *msg )
 {
-	// connection challenge is text and always comes as literal A00000000,
+	// connection challenge is text (A00000000 or A <challenge> <auth>),
 	// query challenge is binary: challenge type byte and the challenge value
-	if( c[0] == S2C_GOLDSRC_CHALLENGE[0] && Q_strcmp( c, S2C_GOLDSRC_CHALLENGE ))
+	qboolean is_gs_conn_challenge = !Q_strcmp( c, S2C_GOLDSRC_CHALLENGE )
+		|| ( c[0] == S2C_GOLDSRC_CHALLENGE[0] && c[1] == '\0' && Cmd_Argc() >= 3
+			&& MSG_GetMaxBytes( msg ) > 9 && cls.state == ca_connecting && CL_IsFromConnectingServer( from ));
+
+	if( c[0] == S2C_GOLDSRC_CHALLENGE[0] && !is_gs_conn_challenge )
 	{
 		CL_NetRequestChallenge( from, msg );
 		return;
@@ -2844,15 +2896,18 @@ static void CL_Challenge( const char *c, netadr_t from, sizebuf_t *msg )
 		return;
 
 	// try to autodetect protocol by challenge response
-	if( !Q_strcmp( c, S2C_GOLDSRC_CHALLENGE ))
+	if( is_gs_conn_challenge )
 	{
-		cls.net_protocol = PROTO_GOLDSRC;
+		int auth_proto = Q_atoi( Cmd_Argv( 2 ));
 
-		cls.steam_auth = Q_atoi( Cmd_Argv( 2 )) == 3;
+		cls.steam_auth = auth_proto == 3;
+
+		if( cls.net_protocol == PROTO_CURRENT )
+			cls.net_protocol = auth_proto == 2 ? PROTO_GOLDSRC_WON46 : PROTO_GOLDSRC_STEAM;
 
 		if( Cmd_Argc( ) == 5 && cls.steam_auth )
 		{
-			// arg 2 auth protocol, we only support steam
+			// arg 2 auth protocol
 			// arg 3 if steam is server's steam id
 			// arg 4 if steam is server's VAC status
 			cls.server_steamid = strtoull( Cmd_Argv( 3 ), NULL, 10 );
@@ -2924,6 +2979,31 @@ static void CL_Reject( const char *c, const char *args, netadr_t from )
 
 	if( !CL_IsFromConnectingServer( from ))
 		return;
+
+	if( COM_IsGoldSrcProtocol( cls.net_protocol ) && c[0] == S2C_GOLDSRC_REJECT )
+	{
+		connprotocol_t fallback_proto = cls.net_protocol;
+
+		if( cls.net_protocol == PROTO_GOLDSRC_STEAM && Q_strstr( args + 1, "older protocol ( 46 )" ))
+			fallback_proto = PROTO_GOLDSRC_WON46;
+		else if( cls.net_protocol != PROTO_GOLDSRC_WON45 && Q_strstr( args + 1, "older protocol ( 45 )" ))
+			fallback_proto = PROTO_GOLDSRC_WON45;
+		else if( cls.net_protocol == PROTO_GOLDSRC_WON46 && Q_strstr( args + 1, "newer protocol ( 48 )" ))
+			fallback_proto = PROTO_GOLDSRC_STEAM;
+
+		if( fallback_proto != cls.net_protocol && cls.connect_retry < CL_CONNECTION_RETRIES )
+		{
+			Con_Printf( "Server uses GoldSrc protocol %i, retrying...\n", CL_GetProtocolVersion( fallback_proto ));
+			if( cls.net_protocol == PROTO_GOLDSRC_STEAM )
+				SteamBroker_TerminateGameConnection();
+			cls.broker_wait = false;
+			cls.net_protocol = fallback_proto;
+			cls.connect_time = host.realtime;
+			cls.connect_retry++;
+			CL_SendGetChallenge( from );
+			return;
+		}
+	}
 
 	CL_ErrorMsg( c, args, from, NULL );
 
@@ -3153,7 +3233,9 @@ static void CL_ReadNetMessage( void )
 	case PROTO_QUAKE:
 		parsefn = CL_ParseQuakeMessage;
 		break;
-	case PROTO_GOLDSRC:
+	case PROTO_GOLDSRC_STEAM:
+	case PROTO_GOLDSRC_WON46:
+	case PROTO_GOLDSRC_WON45:
 		parsefn = CL_ParseGoldSrcServerMessage;
 		break;
 	default:
@@ -3346,6 +3428,70 @@ static void CL_RegisterCustomization( resource_t *resource )
 
 /*
 ====================
+CL_FindNeededResource
+
+====================
+*/
+static resource_t *CL_FindNeededResource( const char *filename )
+{
+	int		sound_len = sizeof( DEFAULT_SOUNDPATH ) - 1;
+	byte		rgucMD5_hash[16];
+
+	for( resource_t *p = cl.resourcesneeded.pNext; p != &cl.resourcesneeded; p = p->pNext )
+	{
+		if( !Q_strnicmp( filename, "!MD5", 4 ))
+		{
+			COM_HexConvert( filename + 4, 32, rgucMD5_hash );
+
+			if( !memcmp( p->rgucMD5_hash, rgucMD5_hash, 16 ))
+				return p;
+		}
+		else if( p->type == t_sound )
+		{
+			const char *pfilename = filename;
+
+			if( !Q_strnicmp( filename, DEFAULT_SOUNDPATH, sound_len ))
+				pfilename += sound_len;
+
+			if( !Q_stricmp( p->szFileName, pfilename ))
+				return p;
+		}
+		else
+		{
+			if( !Q_stricmp( p->szFileName, filename ))
+				return p;
+		}
+	}
+
+	return NULL;
+}
+
+/*
+====================
+CL_IsFileRequested
+
+====================
+*/
+qboolean CL_IsFileRequested( const char *filename )
+{
+	if( CL_FindNeededResource( filename ))
+		return true;
+
+	// the server sends studio model textures along with the model itself
+	for( resource_t *p = cl.resourcesneeded.pNext; p != &cl.resourcesneeded; p = p->pNext )
+	{
+		if( p->type != t_model || Q_stricmp( COM_FileExtension( p->szFileName ), "mdl" ))
+			continue;
+
+		if( !Q_stricmp( Mod_StudioTexName( p->szFileName ), filename ))
+			return true;
+	}
+
+	return false;
+}
+
+/*
+====================
 CL_ProcessFile
 
 A file has been received via the fragmentation/reassembly layer, put it in the right spot and
@@ -3354,8 +3500,6 @@ A file has been received via the fragmentation/reassembly layer, put it in the r
 */
 void CL_ProcessFile( qboolean successfully_received, const char *filename )
 {
-	int		sound_len = sizeof( DEFAULT_SOUNDPATH ) - 1;
-	byte		rgucMD5_hash[16];
 	resource_t	*p;
 
 	if( !COM_StringEmptyOrNULL( filename ) && successfully_received )
@@ -3368,33 +3512,9 @@ void CL_ProcessFile( qboolean successfully_received, const char *filename )
 		Con_Printf( S_ERROR "server failed to transmit file '%s'\n", CL_CleanFileName( filename ));
 	}
 
-	for( p = cl.resourcesneeded.pNext; p != &cl.resourcesneeded; p = p->pNext )
-	{
-		if( !Q_strnicmp( filename, "!MD5", 4 ))
-		{
-			COM_HexConvert( filename + 4, 32, rgucMD5_hash );
+	p = CL_FindNeededResource( filename );
 
-			if( !memcmp( p->rgucMD5_hash, rgucMD5_hash, 16 ))
-				break;
-		}
-		else if( p->type == t_sound )
-		{
-			const char *pfilename = filename;
-
-			if( !Q_strnicmp( filename, DEFAULT_SOUNDPATH, sound_len ))
-				pfilename += sound_len;
-
-			if( !Q_stricmp( p->szFileName, pfilename ))
-				break;
-		}
-		else
-		{
-			if( !Q_stricmp( p->szFileName, filename ))
-					break;
-		}
-	}
-
-	if( p != &cl.resourcesneeded )
+	if( p != NULL )
 	{
 		if( successfully_received )
 			ClearBits( p->ucFlags, RES_WASMISSING );
@@ -3405,7 +3525,7 @@ void CL_ProcessFile( qboolean successfully_received, const char *filename )
 			{
 				if( p->nDownloadSize == cls.netchan.tempbuffersize )
 				{
-					if( p->ucFlags & RES_CUSTOM )
+					if( COM_IsCustomDecalResource( p ))
 					{
 						HPAK_AddLump( true, hpk_custom_file.string, p, cls.netchan.tempbuffer, NULL );
 						CL_RegisterCustomization( p );
@@ -3506,7 +3626,9 @@ void CL_UpdateInfo( const char *key, const char *value )
 {
 	switch( cls.net_protocol )
 	{
-	case PROTO_GOLDSRC:
+	case PROTO_GOLDSRC_STEAM:
+	case PROTO_GOLDSRC_WON46:
+	case PROTO_GOLDSRC_WON45:
 		if( cl_advertise_engine_in_name.value && !Q_stricmp( key, "name" ) && Q_strnicmp( value, "[Xash3D]", 8 ))
 		{
 			CL_ServerCommand( true, "setinfo \"%s\" \"[Xash3D]%s\"\n", key, value );
@@ -3641,7 +3763,7 @@ qboolean CL_PrecacheResources( void )
 		if( FBitSet( pRes->ucFlags, RES_PRECACHED ))
 			continue;
 
-		if( pRes->type == t_model && pRes->szFileName[0] == '*' )
+		if( pRes->type == t_model && pRes->szFileName[0] == '*' && pRes->nIndex >= 0 && pRes->nIndex < ARRAYSIZE( cl.models ))
 		{
 			cl.models[pRes->nIndex] = Mod_ForName( pRes->szFileName, false, false );
 			cl.nummodels = Q_max( cl.nummodels, pRes->nIndex + 1 );
@@ -3917,24 +4039,24 @@ static void CL_InitLocal( void )
 	Cvar_RegisterVariable( &cl_fixmodelinterpolationartifacts );
 
 	// server commands
-	Cmd_AddCommand ("noclip", NULL, "enable or disable no clipping mode" );
-	Cmd_AddCommand ("notarget", NULL, "notarget mode (monsters do not see you)" );
-	Cmd_AddCommand ("fullupdate", NULL, "re-init HUD on start demo recording" );
-	Cmd_AddCommand ("give", NULL, "give specified item or weapon" );
-	Cmd_AddCommand ("drop", NULL, "drop current/specified item or weapon" );
-	Cmd_AddCommand ("gametitle", NULL, "show game logo" );
-	Cmd_AddRestrictedCommand ("kill", NULL, "die instantly" );
-	Cmd_AddCommand ("god", NULL, "enable godmode" );
-	Cmd_AddCommand ("fov", NULL, "set client field of view" );
+	Cmd_AddCommand( "noclip", NULL, "enable or disable no clipping mode" );
+	Cmd_AddCommand( "notarget", NULL, "notarget mode (monsters do not see you)" );
+	Cmd_AddCommand( "fullupdate", NULL, "re-init HUD on start demo recording" );
+	Cmd_AddCommand( "give", NULL, "give specified item or weapon" );
+	Cmd_AddCommand( "drop", NULL, "drop current/specified item or weapon" );
+	Cmd_AddCommand( "gametitle", NULL, "show game logo" );
+	Cmd_AddRestrictedCommand( "kill", NULL, "die instantly" );
+	Cmd_AddCommand( "god", NULL, "enable godmode" );
+	Cmd_AddCommand( "fov", NULL, "set client field of view" );
 
-	Cmd_AddRestrictedCommand ("ent_list", NULL, "list entities on server" );
-	Cmd_AddRestrictedCommand ("ent_fire", NULL, "fire entity command (be careful)" );
-	Cmd_AddRestrictedCommand ("ent_info", NULL, "dump entity information" );
-	Cmd_AddRestrictedCommand ("ent_create", NULL, "create entity with specified values (be careful)" );
-	Cmd_AddRestrictedCommand ("ent_getvars", NULL, "put parameters of specified entities to client's' ent_last_* cvars" );
+	Cmd_AddRestrictedCommand( "ent_list", NULL, "list entities on server" );
+	Cmd_AddRestrictedCommand( "ent_fire", NULL, "fire entity command (be careful)" );
+	Cmd_AddRestrictedCommand( "ent_info", NULL, "dump entity information" );
+	Cmd_AddRestrictedCommand( "ent_create", NULL, "create entity with specified values (be careful)" );
+	Cmd_AddRestrictedCommand( "ent_getvars", NULL, "put parameters of specified entities to client's' ent_last_* cvars" );
 
 	// register our commands
-	Cmd_AddCommand ("pause", NULL, "pause the game (if the server allows pausing)" );
+	Cmd_AddCommand( "pause", NULL, "pause the game (if the server allows pausing)" );
 	Cmd_AddRestrictedCommand( "localservers", CL_LocalServers_f, "collect info about local servers" );
 	Cmd_AddRestrictedCommand( "internetservers", CL_InternetServers_f, "collect info about internet servers" );
 	Cmd_AddRestrictedCommand( "ui_queryserver", CL_QueryServer_f, "query server info from console" );
@@ -3942,45 +4064,45 @@ static void CL_InitLocal( void )
 	Cmd_AddCommand( "mp3", CL_MP3_f, "Play mp3-track (based on virtual cd-player)" );
 	Cmd_AddRestrictedCommand( "waveplaylen", CL_WavePlayLen_f, "Get approximate length of wave file" );
 
-	Cmd_AddRestrictedCommand ("setinfo", CL_SetInfo_f, "examine or change the userinfo string (alias of userinfo)" );
-	Cmd_AddRestrictedCommand ("userinfo", CL_SetInfo_f, "examine or change the userinfo string (alias of setinfo)" );
-	Cmd_AddCommand ("physinfo", CL_Physinfo_f, "print current client physinfo" );
-	Cmd_AddCommand ("disconnect", CL_Disconnect_f, "disconnect from server" );
+	Cmd_AddRestrictedCommand( "setinfo", CL_SetInfo_f, "examine or change the userinfo string (alias of userinfo)" );
+	Cmd_AddRestrictedCommand( "userinfo", CL_SetInfo_f, "examine or change the userinfo string (alias of setinfo)" );
+	Cmd_AddCommand( "physinfo", CL_Physinfo_f, "print current client physinfo" );
+	Cmd_AddCommand( "disconnect", CL_Disconnect_f, "disconnect from server" );
 	Cmd_AddRestrictedCommand( "record", CL_Record_f, "record a demo" );
-	Cmd_AddCommand ("playdemo", CL_PlayDemo_f, "play a demo" );
-	Cmd_AddCommand ("timedemo", CL_TimeDemo_f, "demo benchmark" );
+	Cmd_AddRestrictedCommand( "playdemo", CL_PlayDemo_f, "play a demo" );
+	Cmd_AddRestrictedCommand( "timedemo", CL_TimeDemo_f, "demo benchmark" );
 	Cmd_AddRestrictedCommand( "convertdemo", CL_ConvertDemo_f, "convert a demo to another format" );
 	Cmd_AddRestrictedCommand( "killdemo", CL_DeleteDemo_f, "delete a specified demo file" );
-	Cmd_AddCommand ("startdemos", CL_StartDemos_f, "start playing back the selected demos sequentially" );
-	Cmd_AddCommand ("demos", CL_Demos_f, "restart looping demos defined by the last startdemos command" );
-	Cmd_AddCommand ("movie", CL_PlayVideo_f, "play a movie" );
-	Cmd_AddCommand ("stop", CL_Stop_f, "stop playing or recording a demo" );
-	Cmd_AddCommand( "listdemo", CL_ListDemo_f, "list demo entries" );
-	Cmd_AddCommand ("info", NULL, "collect info about local servers with specified protocol" );
-	Cmd_AddCommand ("escape", CL_Escape_f, "escape from game to menu" );
-	Cmd_AddCommand ("togglemenu", CL_Escape_f, "toggle between game and menu" );
-	Cmd_AddCommand ("pointfile", CL_ReadPointFile_f, "show leaks on a map (if present of course)" );
-	Cmd_AddCommand ("linefile", CL_ReadLineFile_f, "show leaks on a map (if present of course)" );
-	Cmd_AddCommand ("fullserverinfo", CL_FullServerinfo_f, "sent by server when serverinfo changes" );
-	Cmd_AddCommand ("upload", CL_BeginUpload_f, "uploading file to the server" );
+	Cmd_AddRestrictedCommand( "startdemos", CL_StartDemos_f, "start playing back the selected demos sequentially" );
+	Cmd_AddRestrictedCommand( "demos", CL_Demos_f, "restart looping demos defined by the last startdemos command" );
+	Cmd_AddCommand( "movie", CL_PlayVideo_f, "play a movie" );
+	Cmd_AddCommand( "stop", CL_Stop_f, "stop playing or recording a demo" );
+	Cmd_AddRestrictedCommand( "listdemo", CL_ListDemo_f, "list demo entries" );
+	Cmd_AddCommand( "info", NULL, "collect info about local servers with specified protocol" );
+	Cmd_AddCommand( "escape", CL_Escape_f, "escape from game to menu" );
+	Cmd_AddCommand( "togglemenu", CL_Escape_f, "toggle between game and menu" );
+	Cmd_AddCommand( "pointfile", CL_ReadPointFile_f, "show leaks on a map (if present of course)" );
+	Cmd_AddCommand( "linefile", CL_ReadLineFile_f, "show leaks on a map (if present of course)" );
+	Cmd_AddCommand( "fullserverinfo", CL_FullServerinfo_f, "sent by server when serverinfo changes" );
+	Cmd_AddCommand( "upload", CL_BeginUpload_f, "uploading file to the server" );
 
 	Cmd_AddRestrictedCommand( "replaybufferdat", CL_ReplayBufferDat_f, "development and debugging tool" );
 
-	Cmd_AddRestrictedCommand ("quit", CL_Quit_f, "quit from game" );
-	Cmd_AddRestrictedCommand ("exit", CL_Quit_f, "quit from game" );
+	Cmd_AddRestrictedCommand( "quit", CL_Quit_f, "quit from game" );
+	Cmd_AddRestrictedCommand( "exit", CL_Quit_f, "quit from game" );
 
-	Cmd_AddCommand ("screenshot", CL_GenericShot_f, "takes a screenshot of the next rendered frame" );
-	Cmd_AddCommand ("snapshot", CL_GenericShot_f, "takes a snapshot of the next rendered frame" );
-	Cmd_AddCommand ("envshot", CL_GenericShot_f, "takes a six-sides cubemap shot with specified name" );
-	Cmd_AddCommand ("skyshot", CL_GenericShot_f, "takes a six-sides envmap (skybox) shot with specified name" );
-	Cmd_AddCommand ("levelshot", CL_LevelShot_f, "same as \"screenshot\", used for create plaque images" );
-	Cmd_AddCommand ("saveshot", CL_GenericShot_f, "used for create save previews with LoadGame menu" );
+	Cmd_AddRestrictedCommand( "screenshot", CL_GenericShot_f, "takes a screenshot of the next rendered frame" );
+	Cmd_AddRestrictedCommand( "snapshot", CL_GenericShot_f, "takes a snapshot of the next rendered frame" );
+	Cmd_AddRestrictedCommand( "envshot", CL_GenericShot_f, "takes a six-sides cubemap shot with specified name" );
+	Cmd_AddRestrictedCommand( "skyshot", CL_GenericShot_f, "takes a six-sides envmap (skybox) shot with specified name" );
+	Cmd_AddRestrictedCommand( "levelshot", CL_LevelShot_f, "same as \"screenshot\", used for create plaque images" );
+	Cmd_AddRestrictedCommand( "saveshot", CL_GenericShot_f, "used for create save previews with LoadGame menu" );
 
-	Cmd_AddRestrictedCommand ("connect", CL_Connect_f, "connect to a server by hostname" );
-	Cmd_AddCommand ("reconnect", CL_Reconnect_f, "reconnect to current level" );
-	Cmd_AddCommand ("retry", CL_Retry_f, "retry connection to last server" );
+	Cmd_AddRestrictedCommand( "connect", CL_Connect_f, "connect to a server by hostname" );
+	Cmd_AddCommand( "reconnect", CL_Reconnect_f, "reconnect to current level" );
+	Cmd_AddCommand( "retry", CL_Retry_f, "retry connection to last server" );
 
-	Cmd_AddRestrictedCommand ("rcon", CL_Rcon_f, "sends a command to the server console (rcon_password and rcon_address required)" );
+	Cmd_AddRestrictedCommand( "rcon", CL_Rcon_f, "sends a command to the server console (rcon_password and rcon_address required)" );
 
 	Cmd_AddCommand( "richpresence_gamemode", Cmd_Null_f, "compatibility command, does nothing" );
 	Cmd_AddCommand( "richpresence_update", Cmd_Null_f, "compatibility command, does nothing" );

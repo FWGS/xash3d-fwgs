@@ -283,11 +283,11 @@ static qboolean DEM_GS_StartRecord( file_t *file, file_t *header )
 	// Xash3D protocol in GoldSrc container can only be played back by Xash3D
 	switch( cls.net_protocol )
 	{
-	case PROTO_GOLDSRC:
-		demo.header.net_protocol = PROTOCOL_GOLDSRC_VERSION;
-		break;
 	case PROTO_CURRENT:
-		demo.header.net_protocol = PROTOCOL_VERSION;
+	case PROTO_GOLDSRC_STEAM:
+	case PROTO_GOLDSRC_WON46:
+	case PROTO_GOLDSRC_WON45:
+		demo.header.net_protocol = CL_GetProtocolVersion( cls.net_protocol );
 		break;
 	default:
 		Con_Printf( S_ERROR "%s demos can't be recorded with this protocol\n", demo_handler_gs.name );
@@ -405,6 +405,20 @@ static qboolean DEM_GS_ReadHeader( file_t *file, gs_demoheader_t *hdr )
 	return true;
 }
 
+static qboolean DEM_GS_IsKnownNetProtocol( int net_protocol )
+{
+	switch( net_protocol )
+	{
+	case PROTOCOL_VERSION:
+	case PROTOCOL_GOLDSRC_STEAM_VERSION:
+	case PROTOCOL_GOLDSRC_WON46_VERSION:
+	case PROTOCOL_GOLDSRC_WON45_VERSION:
+		return true;
+	}
+
+	return false;
+}
+
 static qboolean DEM_GS_CheckProtocol( const char *callee, const char *filename, const gs_demoheader_t *hdr )
 {
 	if( hdr->demo_protocol != GS_DEMO_PROTOCOL )
@@ -414,10 +428,9 @@ static qboolean DEM_GS_CheckProtocol( const char *callee, const char *filename, 
 		return false;
 	}
 
-	if( hdr->net_protocol != PROTOCOL_GOLDSRC_VERSION && hdr->net_protocol != PROTOCOL_VERSION )
+	if( !DEM_GS_IsKnownNetProtocol( hdr->net_protocol ))
 	{
-		Con_Printf( S_ERROR "%s: %s has unsupported net protocol %i (should be %i or %i)\n",
-			callee, filename, hdr->net_protocol, PROTOCOL_GOLDSRC_VERSION, PROTOCOL_VERSION );
+		Con_Printf( S_ERROR "%s: %s has unsupported net protocol %i (should be %i, %i, %i or %i)\n", callee, filename, hdr->net_protocol, PROTOCOL_GOLDSRC_STEAM_VERSION, PROTOCOL_GOLDSRC_WON46_VERSION, PROTOCOL_GOLDSRC_WON45_VERSION, PROTOCOL_VERSION );
 		return false;
 	}
 
@@ -574,7 +587,21 @@ static qboolean DEM_GS_StartPlayback( file_t *file )
 	demo.fps = demo.hasext && demo.ext_fps > 0.0f ? demo.ext_fps : DEM_GS_DefaultFPS();
 
 	// must be after DemoStartPlayback, as CL_Disconnect_f resets the protocol
-	cls.net_protocol = demo.header.net_protocol == PROTOCOL_VERSION ? PROTO_CURRENT : PROTO_GOLDSRC;
+	switch( demo.header.net_protocol )
+	{
+	case PROTOCOL_VERSION:
+		cls.net_protocol = PROTO_CURRENT;
+		break;
+	case PROTOCOL_GOLDSRC_WON46_VERSION:
+		cls.net_protocol = PROTO_GOLDSRC_WON46;
+		break;
+	case PROTOCOL_GOLDSRC_WON45_VERSION:
+		cls.net_protocol = PROTO_GOLDSRC_WON45;
+		break;
+	default:
+		cls.net_protocol = PROTO_GOLDSRC_STEAM;
+		break;
+	}
 
 	Q_strncpy( cls.servername, cls.demoname, sizeof( cls.servername ));
 
@@ -1081,7 +1108,7 @@ static qboolean DEM_GS_GetComment( file_t *file, char *comment )
 		return false;
 	}
 
-	if( hdr.demo_protocol != GS_DEMO_PROTOCOL || ( hdr.net_protocol != PROTOCOL_GOLDSRC_VERSION && hdr.net_protocol != PROTOCOL_VERSION ))
+	if( hdr.demo_protocol != GS_DEMO_PROTOCOL || !DEM_GS_IsKnownNetProtocol( hdr.net_protocol ))
 	{
 		Q_strncpy( comment, "<invalid protocol>", MAX_STRING );
 		return false;

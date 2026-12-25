@@ -886,15 +886,14 @@ static void Cmd_ExecuteStringWithPrivilegeCheck( const char *text, qboolean isPr
 	cmdalias_t	*a = NULL;
 	convar_t *cvar = NULL;
 	char		command[MAX_CMD_LINE];
-	char		*pcmd = command;
-	int		len = 0;
+	size_t		len = 0;
 
 	cmd_condlevel = 0;
 
 	// cvar value substitution
 	if( cmd_scripting.value && isPrivileged )
 	{
-		while( *text )
+		while( *text && len < sizeof( command ) - 1 )
 		{
 			// check for escape
 			if(( *text == '\\' || *text == '$' ) && (*( text + 1 ) == '$' ))
@@ -904,25 +903,34 @@ static void Cmd_ExecuteStringWithPrivilegeCheck( const char *text, qboolean isPr
 			else if( *text == '$' )
 			{
 				char	token[MAX_CMD_LINE];
-				char	*ptoken = token;
+				size_t	tokenlen = 0;
 
 				// check for correct cvar name
 				text++;
 				while(( *text >= '0' && *text <= '9' ) || ( *text >= 'A' && *text <= 'Z' ) || ( *text >= 'a' && *text <= 'z' ) || ( *text == '_' ))
-					*ptoken++ = *text++;
-				*ptoken = 0;
+				{
+					if( tokenlen < sizeof( token ) - 1 )
+						token[tokenlen++] = *text;
+					text++;
+				}
+				token[tokenlen] = 0;
 
-				len += Q_strncpy( pcmd, Cvar_VariableString( token ), sizeof( token ) - len );
-				pcmd = command + len;
+				len += Q_strncpy( &command[len], Cvar_VariableString( token ), sizeof( command ) - len );
 
-				if( !*text ) break;
+				if( !*text || len >= sizeof( command ) - 1 )
+					break;
 			}
 
-			*pcmd++ = *text++;
-			len++;
+			command[len++] = *text++;
 		}
 
-		*pcmd = 0;
+		if( *text || len >= sizeof( command ))
+		{
+			Con_Printf( S_ERROR "%s: command string overflow\n", __func__ );
+			return;
+		}
+
+		command[len] = 0;
 		text = command;
 
 		while( *text == ':' )
@@ -1301,11 +1309,8 @@ static void Cmd_UnprivilegedExec_f( void )
 	Q_strncpy( cfgpath, Cmd_Argv( 1 ), sizeof( cfgpath ));
 	COM_DefaultExtension( cfgpath, ".cfg", sizeof( cfgpath ));
 
-	if( SV_GetMaxClients() == 1 )
-		allow = true;
-
 #if !XASH_DEDICATED
-	if( !allow && !Q_stricmp( GI->gamefolder, "tfc" ))
+	if( !Q_stricmp( GI->gamefolder, "tfc" ))
 	{
 		const char *const unprivileged_whitelist[] =
 		{

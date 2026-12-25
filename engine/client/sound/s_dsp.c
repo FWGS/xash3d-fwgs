@@ -810,7 +810,7 @@ static void SX_CheckPresets( void )
 
 	if( FBitSet( hisound.flags, FCVAR_CHANGED ))
 	{
-		sxhires = hisound.value;
+		sxhires = bound( 0, (int)hisound.value, 3 );
 		ClearBits( hisound.flags, FCVAR_CHANGED );
 	}
 

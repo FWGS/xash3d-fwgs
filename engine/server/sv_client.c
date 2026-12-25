@@ -485,6 +485,8 @@ static void SV_ConnectClient( netadr_t from )
 	frames = Mem_Realloc( host.mempool, newcl->frames, sizeof( client_frame_t ) * SV_UPDATE_BACKUP );
 	memset( frames, 0, sizeof( client_frame_t ) * SV_UPDATE_BACKUP );
 	SV_ClearResourceLists( newcl );
+	COM_ClearCustomizationList( &newcl->customdata, false );
+	Netchan_Clear( &newcl->netchan );
 
 	// a1ba: preserve physinfo and viewent as it's set by game logic before client connect!
 	{
@@ -1125,7 +1127,6 @@ void SV_RemoteCommand( netadr_t from, sizebuf_t *msg )
 
 	static char outputbuf[2048];
 	char remaining[1024];
-	char *p = remaining;
 
 	adr = NET_AdrToString( from );
 
@@ -1135,9 +1136,9 @@ void SV_RemoteCommand( netadr_t from, sizebuf_t *msg )
 	remaining[0] = 0;
 	for( int i = 2; i < Cmd_Argc(); i++ )
 	{
-		p += Q_strncpy( p, "\"", sizeof( remaining ) - ( p - remaining ));
-		p += Q_strncpy( p, Cmd_Argv( i ), sizeof( remaining ) - ( p - remaining ));
-		p += Q_strncpy( p, "\" ", sizeof( remaining ) - ( p - remaining ));
+		Q_strncat( remaining, "\"", sizeof( remaining ));
+		Q_strncat( remaining, Cmd_Argv( i ), sizeof( remaining ));
+		Q_strncat( remaining, "\" ", sizeof( remaining ));
 	}
 
 	SV_BeginRedirect( &host.rd, from, RD_PACKET, outputbuf, sizeof( outputbuf ) - 16, SV_FlushRedirect );
@@ -1911,7 +1912,13 @@ static void SV_UserinfoChanged( sv_client_t *cl )
 		{
 			// dup name
 			Q_snprintf( name2, sizeof( name2 ), "%s (%u)", name1, dupc++ );
-			Info_SetValueForKey( cl->userinfo, "name", name2, sizeof( cl->userinfo ));
+
+			if( !Info_SetValueForKey( cl->userinfo, "name", name2, sizeof( cl->userinfo )))
+			{
+				Q_strncpy( name1, "unnamed", sizeof( name1 ));
+				continue;
+			}
+
 			val = Info_ValueForKey( cl->userinfo, "name" );
 			Q_strncpy( cl->name, name2, sizeof( cl->name ));
 		}
@@ -2132,9 +2139,14 @@ static qboolean SV_DownloadFile_f( sv_client_t *cl )
 				const char *cmpname = name;
 
 				if( sv.resources[i].type == t_sound )
-					cmpname += sizeof( DEFAULT_SOUNDPATH ) - 1; // cut "sound/" off
+				{
+					if( Q_strnicmp( name, DEFAULT_SOUNDPATH, sizeof( DEFAULT_SOUNDPATH ) - 1 ))
+						continue;
 
-				if( !Q_strncmp( sv.resources[i].szFileName, cmpname, 64 ) )
+					cmpname += sizeof( DEFAULT_SOUNDPATH ) - 1; // cut "sound/" off
+				}
+
+				if( !Q_strcmp( sv.resources[i].szFileName, cmpname ))
 					break;
 			}
 
@@ -3392,6 +3404,13 @@ static void SV_ParseClientMove( sv_client_t *cl, sizebuf_t *msg )
 	{
 		// if the checksum fails, ignore the rest of the packet
 		int size = MSG_GetRealBytesRead( msg ) - key - 1;
+
+		if( size < 0 )
+		{
+			Con_Reportf( S_ERROR "%s: truncated command packet from %s\n", __func__, cl->name );
+			return;
+		}
+
 		int checksum2 = CRC32_BlockSequence( msg->pData + key + 1, size, cl->netchan.incoming_sequence );
 
 		if( checksum2 != checksum1 )
@@ -3491,6 +3510,15 @@ static void SV_ParseResourceList( sv_client_t *cl, sizebuf_t *msg )
 	SV_ClearResourceList( &cl->resourcesneeded );
 	SV_ClearResourceList( &cl->resourcesonhand );
 
+	// the only custom resource a client has is the spray logo
+	// a1ba: remove when we will be able to process something more than just spray logos
+	if( total > 1 )
+	{
+		Con_Reportf( S_ERROR "%s: %s sent too many resources (%d)\n", __func__, cl->name, total );
+		SV_DropClient( cl, false );
+		return;
+	}
+
 	for( int i = 0; i < total; i++ )
 	{
 		resource_t *resource = Z_Calloc( sizeof( resource_t ) );
@@ -3506,8 +3534,9 @@ static void SV_ParseResourceList( sv_client_t *cl, sizebuf_t *msg )
 		if( FBitSet( resource->ucFlags, RES_CUSTOM ))
 			MSG_ReadBytes( msg, resource->rgucMD5_hash, sizeof( resource->rgucMD5_hash ), 16 );
 
-		if( !COM_ResourceTypeSupported( resource->type ) || resource->nDownloadSize > 1024 * 1024 * 1024 )
+		if( !COM_IsCustomDecalResource( resource ))
 		{
+			Con_Reportf( S_ERROR "%s: %s sent non-decal customization %s\n", __func__, cl->name, resource->szFileName );
 			Mem_Free( resource );
 			SV_ClearResourceList( &cl->resourcesneeded );
 			SV_ClearResourceList( &cl->resourcesonhand );

@@ -678,9 +678,7 @@ return soundname from index
 */
 static const char *CL_SoundFromIndex( int index )
 {
-	// make sure what we in-bounds
-	index = bound( 0, index, MAX_SOUNDS );
-	int hSound = cl.sound_index[index];
+	int hSound = CL_SoundHandle( index );
 
 	if( !hSound )
 	{
@@ -1892,9 +1890,7 @@ pfnPlaySoundByIndex
 */
 static void GAME_EXPORT pfnPlaySoundByIndex( int iSound, float volume )
 {
-	// make sure what we in-bounds
-	iSound = bound( 0, iSound, MAX_SOUNDS );
-	int hSound = cl.sound_index[iSound];
+	int hSound = CL_SoundHandle( iSound );
 	if( !hSound ) return;
 
 	S_StartSound( NULL, cl.viewentity, CHAN_ITEM, hSound, volume, ATTN_NORM, PITCH_NORM, SND_STOP_LOOPING );

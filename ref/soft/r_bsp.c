@@ -369,6 +369,9 @@ void R_DrawSolidClippedSubmodelPolygons( model_t *pmodel, mnode_t *topnode )
 		   || (( psurf->flags & SURF_PLANEBACK ) && ( dot > BACKFACE_EPSILON )))
 			continue;
 
+		if( psurf->numedges <= 0 || psurf->numedges > MAX_BMODEL_EDGES )
+			continue;
+
 		// FIXME: use bounding-box-based frustum clipping info?
 
 		// copy the edges to bedges, flipping if necessary so always

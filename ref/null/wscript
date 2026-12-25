@@ -10,10 +10,10 @@ def configure(conf):
 
 def build(bld):
 	bld.shlib(
-		source   = 'r_context.c',
+		source   = bld.path.ant_glob('*.c'),
 		target   = 'ref_null',
 		defines  = 'REF_DLL',
 		features = 'format',
-		use      = 'engine_includes sdk_includes werror yy_thunks',
+		use      = 'engine_includes sdk_includes public werror yy_thunks',
 		install_path = bld.env.LIBDIR
 	)

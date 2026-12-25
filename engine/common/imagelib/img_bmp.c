@@ -94,6 +94,13 @@ qboolean Image_LoadBMP( const char *name, const byte *buffer, fs_offset_t filesi
 		}
 	}
 
+	// image state keeps dimensions in 16 bits
+	if( bhdr.width <= 0 || bhdr.width > IMAGE_MAXWIDTH || bhdr.height < -IMAGE_MAXHEIGHT || bhdr.height > IMAGE_MAXHEIGHT )
+	{
+		Con_DPrintf( S_ERROR "%s: %s dims out of range [%dx%d]\n", __func__, name, bhdr.width, bhdr.height );
+		return false;
+	}
+
 	image.width = columns = bhdr.width;
 	image.height = rows = abs( bhdr.height );
 
@@ -129,6 +136,10 @@ qboolean Image_LoadBMP( const char *name, const byte *buffer, fs_offset_t filesi
 			}
 			cbPalBytes = bhdr.colors * sizeof( rgba_t );
 		}
+	}
+	else
+	{
+		bhdr.colors = 0;
 	}
 
 	fs_offset_t estimatedSize = ( buf_p - buffer ) + cbPalBytes;
@@ -189,9 +200,11 @@ qboolean Image_LoadBMP( const char *name, const byte *buffer, fs_offset_t filesi
 	switch( bhdr.bitsPerPixel )
 	{
 	case 1:
+		bps = ( image.width + 7 ) / 8;
 		padSize = (( 32 - ( bhdr.width % 32 )) / 8 ) % 4;
 		break;
 	case 4:
+		bps = ( image.width + 1 ) / 2;
 		padSize = (( 8 - ( bhdr.width % 8 )) / 2 ) % 4;
 		break;
 	case 16:
@@ -203,7 +216,8 @@ qboolean Image_LoadBMP( const char *name, const byte *buffer, fs_offset_t filesi
 		break;
 	}
 
-	estimatedSize = ( buf_p - buffer ) + image.width * image.height * ( bhdr.bitsPerPixel >> 3 );
+	// padding of the last row is never read
+	estimatedSize = ( buf_p - buffer ) + (fs_offset_t)( bps + padSize ) * ( image.height - 1 ) + bps;
 	if( filesize < estimatedSize )
 	{
 		if( image.palette )

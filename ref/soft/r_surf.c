@@ -361,8 +361,8 @@ void R_DrawSurface( void )
 	// glitchy and slow way to draw some lightmap
 	if( r_drawsurf.surf->texinfo->flags & TEX_WORLD_LUXELS )
 	{
-		worldlux_s = r_drawsurf.surf->extents[0] / r_drawsurf.surf->info->lightextents[0];
-		worldlux_t = r_drawsurf.surf->extents[1] / r_drawsurf.surf->info->lightextents[1];
+		worldlux_s = r_drawsurf.surf->extents[0] / Q_max( r_drawsurf.surf->info->lightextents[0], 1 );
+		worldlux_t = r_drawsurf.surf->extents[1] / Q_max( r_drawsurf.surf->info->lightextents[1], 1 );
 		if( worldlux_s == 0 )
 			worldlux_s = 1;
 		if( worldlux_t == 0 )
@@ -1045,9 +1045,24 @@ static void R_DrawSurfaceDecals( void )
 
 }
 
+static qboolean R_LightMapFits( const msurface_t *surf )
+{
+	const mextrasurf_t *info = surf->info;
+	const int sample_size = gEngfuncs.Mod_SampleSizeForFace( surf );
+	const int tmax = ( info->lightextents[1] / sample_size ) + 1;
+	int smax = ( info->lightextents[0] / sample_size ) + 1;
+
+	if( FBitSet( surf->flags, SURF_CONVEYOR ))
+		smax = ( info->lightextents[0] * 3 / sample_size ) + 1;
+
+	return smax > 0 && tmax > 0 && smax <= ARRAYSIZE( blocklights ) / tmax;
+}
+
 /*
 ================
 D_CacheSurface
+
+returns NULL for surfaces that can't be lit through blocklights
 ================
 */
 surfcache_t *D_CacheSurface( msurface_t *surface, int miplevel )
@@ -1113,6 +1128,9 @@ surfcache_t *D_CacheSurface( msurface_t *surface, int miplevel )
 				CACHESPOT( surface )[i]->image = NULL;
 		}
 	}
+
+	if( !R_LightMapFits( surface ))
+		return NULL;
 //
 // determine shape of surface
 //

@@ -47,7 +47,12 @@ GL_Bind
 */
 void GAME_EXPORT GL_Bind( int tmu, unsigned int texnum )
 {
-	image_t *image = &r_images[texnum];
+	image_t *image;
+
+	if( texnum >= MAX_TEXTURES )
+		texnum = tr.defaultTexture;
+
+	image = &r_images[texnum];
 
 	if( vid.rendermode == kRenderNormal )
 	{

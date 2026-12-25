@@ -47,9 +47,10 @@ char *GAME_EXPORT Q_memfgets( byte *data, int data_len, int *data_offset, char *
 
 void Q_strnlwr( const char *in, char *out, size_t size_out )
 {
-	size_t len = Q_strncpy( out, in, size_out );
+	if( !Q_strncpy( out, in, size_out ))
+		return;
 
-	for( size_t i = 0; i < len; i++ )
+	for( size_t i = 0; out[i]; i++ )
 		out[i] = Q_tolower( out[i] );
 }
 
@@ -274,8 +275,11 @@ const byte *Q_memmem( const byte *haystack, size_t haystacklen, const byte *need
 {
 	const byte *i;
 
+	if( !needlelen )
+		return haystack;
+
 	// quickly find first matching symbol
-	while( haystacklen && ( i = memchr( haystack, needle[0], haystacklen )))
+	while( haystacklen >= needlelen && ( i = memchr( haystack, needle[0], haystacklen - needlelen + 1 )))
 	{
 		if( !memcmp( i, needle, needlelen ))
 			return i;
@@ -441,6 +445,22 @@ void COM_StripControlChars( char *dst, const char *src, size_t size )
 	}
 
 	dst[len] = '\0';
+}
+
+void COM_SanitizeFileName( char *name )
+{
+	for( size_t i = 0; name[i]; i++ )
+	{
+		byte c = name[i];
+
+		if( c >= 0x80 || c == '-' || c == '_' )
+			continue;
+
+		if(( c >= '0' && c <= '9' ) || ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ))
+			continue;
+
+		name[i] = '_';
+	}
 }
 
 char *Q_pretifymem( float value, int digitsafterdecimal )

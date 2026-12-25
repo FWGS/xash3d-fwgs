@@ -809,6 +809,24 @@ void CL_Init( void );
 void CL_Disconnect_f( void );
 void CL_ProcessFile( qboolean successfully_received, const char *filename );
 void CL_SetupNetchanForProtocol( connprotocol_t proto );
+static inline int CL_GetProtocolVersion( connprotocol_t proto )
+{
+	switch( proto )
+	{
+	case PROTO_CURRENT:
+		return PROTOCOL_VERSION;
+	case PROTO_QUAKE:
+		return PROTOCOL_VERSION_QUAKE;
+	case PROTO_GOLDSRC_STEAM:
+		return PROTOCOL_GOLDSRC_STEAM_VERSION;
+	case PROTO_GOLDSRC_WON46:
+		return PROTOCOL_GOLDSRC_WON46_VERSION;
+	case PROTO_GOLDSRC_WON45:
+		return PROTOCOL_GOLDSRC_WON45_VERSION;
+	}
+
+	return PROTOCOL_VERSION;
+}
 qboolean CL_PrecacheResources( void );
 void CL_SetupOverviewParams( void );
 void CL_UpdateFrameLerp( void );
@@ -816,7 +834,7 @@ int CL_IsDevOverviewMode( void );
 void CL_SignonReply( connprotocol_t proto );
 void CL_ClearState( void );
 void CL_SetCheatState( qboolean multiplayer, qboolean allow_cheats );
-void CL_SendGoldSrcConnectPacket( netadr_t adr, int challenge, const void *ticket, size_t ticketlen );
+void CL_SendGoldSrcConnectPacket( connprotocol_t proto, netadr_t adr, int challenge, const void *ticket, size_t ticketlen );
 void CL_NotifyServerListResponse( void );
 void CL_ServerQueryTrack( netadr_t adr );
 qboolean CL_NetRequestSend( net_request_t *nr );
@@ -951,6 +969,11 @@ static inline cl_entity_t *CL_GetEntityByIndex( int index )
 static inline model_t *CL_ModelHandle( int modelindex )
 {
 	return likely( modelindex >= 0 && modelindex < MAX_MODELS ) ? cl.models[modelindex] : NULL;
+}
+
+static inline int CL_SoundHandle( int soundindex )
+{
+	return likely( soundindex >= 0 && soundindex < MAX_SOUNDS ) ? cl.sound_index[soundindex] : 0;
 }
 
 static inline qboolean CL_IsThirdPerson( void )

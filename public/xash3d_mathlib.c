@@ -442,7 +442,7 @@ void R_StudioCalcBones( int frame, float s, const mstudiobone_t *pbone, const ms
 		int j = frame;
 		float fadj = 0.0f;
 
-		if( pbone->bonecontroller[i] >= 0 && adj != NULL )
+		if( pbone->bonecontroller[i] >= 0 && pbone->bonecontroller[i] < MAXSTUDIOCONTROLLERS && adj != NULL )
 			fadj = adj[pbone->bonecontroller[i]];
 
 		if( panim->offset[i] == 0 )

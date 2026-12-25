@@ -87,6 +87,12 @@ static qboolean Sound_ParseID3Frame( const did3v2_frame_t *frame, const byte *bu
 		string key, value;
 		int32_t key_len, value_len;
 
+		if( frame_length < 2 || !memchr( &buffer[1], 0, frame_length - 1 ))
+		{
+			Con_Printf( S_ERROR "%s: TXXX description is not terminated, possibly broken file.\n", __func__ );
+			return false;
+		}
+
 		if( buffer[0] == 0x00 || buffer[0] == 0x03 )
 		{
 			key_len = Q_strncpy( key, &buffer[1], sizeof( key ));
@@ -98,7 +104,7 @@ static qboolean Sound_ParseID3Frame( const did3v2_frame_t *frame, const byte *bu
 			}
 
 			memcpy( value, &buffer[1 + key_len + 1], value_len );
-			value[value_len + 1] = 0;
+			value[value_len] = 0;
 
 			Sound_HandleCustomID3Comment( key, value );
 		}
@@ -119,6 +125,7 @@ static qboolean Sound_ParseID3Tag( const byte *buffer, fs_offset_t filesize )
 {
 	const did3v2_header_t *header = (const did3v2_header_t *)buffer;
 	const byte *buffer_begin = buffer;
+	const byte *tag_end;
 	uint32_t tag_length;
 
 	if( filesize < sizeof( *header ))
@@ -150,10 +157,19 @@ static qboolean Sound_ParseID3Tag( const byte *buffer, fs_offset_t filesize )
 		return false;
 	}
 
+	tag_end = buffer + tag_length;
+
 	// just skip extended header
 	if( FBitSet( header->flags, ID3V2_HEADER_EXTENDED_HEADER ))
 	{
 		const did3v2_extended_header_t *ext_header = (const did3v2_extended_header_t *)buffer;
+
+		if( tag_length < sizeof( *ext_header ))
+		{
+			Con_Printf( S_ERROR "%s: truncated extended header, possibly broken file.\n", __func__ );
+			return false;
+		}
+
 		uint32_t ext_length = Sound_ParseSynchInteger( ext_header->length );
 
 		if( ext_length > tag_length )
@@ -170,13 +186,13 @@ static qboolean Sound_ParseID3Tag( const byte *buffer, fs_offset_t filesize )
 		const did3v2_frame_t *frame = (const did3v2_frame_t *)buffer;
 		uint32_t frame_length = Sound_ParseSynchInteger( frame->length );
 
-		if( frame_length > tag_length )
+		buffer += sizeof( *frame );
+
+		if( frame_length > (size_t)( tag_end - buffer ))
 		{
 			Con_Printf( S_ERROR "%s: invalid frame length %u, possibly broken file.\n", __func__, frame_length );
 			return false;
 		}
-
-		buffer += sizeof( *frame );
 
 		// parse can fail, but it's ok to continue
 		Sound_ParseID3Frame( frame, buffer, frame_length );

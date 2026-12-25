@@ -31,7 +31,7 @@ GNU General Public License for more details.
 #define IDEMOHEADER   (( 'M' << 24 ) + ( 'E' << 16 ) + ( 'D' << 8 ) + 'I' ) // little-endian "IDEM"
 #define DEMO_PROTOCOL 3
 
-#define PROTOCOL_GOLDSRC_VERSION_DEMO ( PROTOCOL_GOLDSRC_VERSION | ( BIT( 7 ))) // should be 48, only to differentiate it from PROTOCOL_LEGACY_VERSION
+#define PROTOCOL_GOLDSRC_STEAM_VERSION_DEMO ( PROTOCOL_GOLDSRC_STEAM_VERSION | ( BIT( 7 ))) // should be 48, only to differentiate it from PROTOCOL_LEGACY_VERSION
 
 #pragma pack( push, 1 )
 typedef struct
@@ -246,7 +246,13 @@ static qboolean DEM_Xash_StartRecord( file_t *file, file_t *header )
 
 	demo.header.id = IDEMOHEADER;
 	demo.header.dem_protocol = DEMO_PROTOCOL;
-	demo.header.net_protocol = cls.net_protocol == PROTO_GOLDSRC ? PROTOCOL_GOLDSRC_VERSION_DEMO : PROTOCOL_VERSION;
+	if( cls.net_protocol == PROTO_GOLDSRC_STEAM )
+		demo.header.net_protocol = PROTOCOL_GOLDSRC_STEAM_VERSION_DEMO;
+	else if( COM_IsGoldSrcWONProtocol( cls.net_protocol ))
+		demo.header.net_protocol = CL_GetProtocolVersion( cls.net_protocol );
+	else
+		demo.header.net_protocol = PROTOCOL_VERSION;
+
 	// converted demos keep the framerate of the source demo
 	if( CL_IsConvertingDemo( ))
 		demo.header.host_fps = DEM_GetHostFPS();
@@ -578,10 +584,12 @@ static qboolean CL_ParseDemoHeader( const char *callee, const char *filename, fi
 		return false;
 	}
 
-	if( hdr->net_protocol != PROTOCOL_VERSION && hdr->net_protocol != PROTOCOL_GOLDSRC_VERSION_DEMO )
+	if( hdr->net_protocol != PROTOCOL_VERSION
+		&& hdr->net_protocol != PROTOCOL_GOLDSRC_STEAM_VERSION_DEMO
+		&& hdr->net_protocol != PROTOCOL_GOLDSRC_WON46_VERSION
+		&& hdr->net_protocol != PROTOCOL_GOLDSRC_WON45_VERSION )
 	{
-		Con_Printf( S_ERROR "%s: net protocol outdated (%i should be %i or %i)\n",
-			callee, hdr->net_protocol, PROTOCOL_VERSION, PROTOCOL_GOLDSRC_VERSION );
+		Con_Printf( S_ERROR "%s: net protocol outdated (%i should be %i, %i, %i or %i)\n", callee, hdr->net_protocol, PROTOCOL_VERSION, PROTOCOL_GOLDSRC_STEAM_VERSION, PROTOCOL_GOLDSRC_WON46_VERSION, PROTOCOL_GOLDSRC_WON45_VERSION );
 		return false;
 	}
 
@@ -663,7 +671,21 @@ static qboolean DEM_Xash_StartPlayback( file_t *file )
 	demo.readahead = false;
 
 	// must be after DemoStartPlayback, as CL_Disconnect_f resets the protocol
-	cls.net_protocol = demo.header.net_protocol == PROTOCOL_GOLDSRC_VERSION_DEMO ? PROTO_GOLDSRC : PROTO_CURRENT;
+	switch( demo.header.net_protocol )
+	{
+	case PROTOCOL_GOLDSRC_STEAM_VERSION_DEMO:
+		cls.net_protocol = PROTO_GOLDSRC_STEAM;
+		break;
+	case PROTOCOL_GOLDSRC_WON46_VERSION:
+		cls.net_protocol = PROTO_GOLDSRC_WON46;
+		break;
+	case PROTOCOL_GOLDSRC_WON45_VERSION:
+		cls.net_protocol = PROTO_GOLDSRC_WON45;
+		break;
+	default:
+		cls.net_protocol = PROTO_CURRENT;
+		break;
+	}
 
 	// g-cont. is this need?
 	Q_strncpy( cls.servername, cls.demoname, sizeof( cls.servername ));

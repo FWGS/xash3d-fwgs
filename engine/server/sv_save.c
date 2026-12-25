@@ -428,7 +428,7 @@ get edict from table
 */
 static edict_t *EdictFromTable( SAVERESTOREDATA *pSaveData, int entityIndex )
 {
-	if( pSaveData && pSaveData->pTable )
+	if( pSaveData && pSaveData->pTable && pSaveData->tableCount > 0 )
 	{
 		entityIndex = bound( 0, entityIndex, pSaveData->tableCount - 1 );
 		return pSaveData->pTable[entityIndex].pent;
@@ -676,8 +676,13 @@ static qboolean DirectoryExtract( file_t *pFile, int fileCount )
 		file_t	*pCopy;
 
 		// filename can only be as long as a map name + extension
-		FS_Read( pFile, szName, MAX_OSPATH );
-		FS_Read( pFile, &fileSize, sizeof( int ));
+		if( FS_Read( pFile, szName, MAX_OSPATH ) != MAX_OSPATH || FS_Read( pFile, &fileSize, sizeof( int )) != sizeof( int ) || fileSize < 0 )
+		{
+			Con_Printf( S_ERROR "%s: unexpected end of file\n", __func__ );
+			return false;
+		}
+
+		szName[MAX_OSPATH - 1] = 0;
 		Q_snprintf( fileName, sizeof( fileName ), DEFAULT_SAVE_DIRECTORY "%s", szName );
 		COM_FixSlashes( fileName );
 
@@ -724,6 +729,21 @@ static SAVERESTOREDATA *SaveInit( int size, int tokenCount )
 
 /*
 =============
+SaveRebase
+
+game dlls count bufferSize from pBaseData
+=============
+*/
+static void SaveRebase( SAVERESTOREDATA *pSaveData, char *pBaseData )
+{
+	pSaveData->bufferSize -= pBaseData - pSaveData->pBaseData;
+	pSaveData->pBaseData = pBaseData;
+	pSaveData->pCurrentData = pBaseData;
+	pSaveData->size = 0;
+}
+
+/*
+=============
 SaveClear
 
 clearing buffer for reuse
@@ -733,11 +753,9 @@ static void SaveClear( SAVERESTOREDATA *pSaveData )
 {
 	memset( pSaveData->pTokens, 0, pSaveData->tokenCount * sizeof( char* ));
 
-	pSaveData->pBaseData = (char *)(pSaveData + 1); // skip the save structure);
-	pSaveData->pCurrentData = pSaveData->pBaseData; // reset the pointer
+	SaveRebase( pSaveData, (char *)( pSaveData + 1 )); // skip the save structure
 	pSaveData->time = svgame.globals->time;	// Use DLL time
 	pSaveData->tokenSize = 0;	// reset the hashtable
-	pSaveData->size = 0;	// reset the pointer
 
 	// shared with dlls
 	svgame.globals->pSaveData = pSaveData;
@@ -830,8 +848,7 @@ static void BuildHashTable( SAVERESTOREDATA *pSaveData, file_t *pFile )
 	}
 
 	// rebase the data pointer
-	pSaveData->pBaseData = pszTokenList;	// pszTokenList now points after token data
-	pSaveData->pCurrentData = pSaveData->pBaseData;
+	SaveRebase( pSaveData, pszTokenList );	// pszTokenList now points after token data
 }
 
 /*
@@ -984,7 +1001,6 @@ reading global data, setup ETABLE's
 */
 static void ParseSaveTables( SAVERESTOREDATA *pSaveData, SAVE_HEADER *pHeader, int updateGlobals )
 {
-	SAVE_LIGHTSTYLE	light;
 	int		i;
 
 	// Re-base the savedata since we re-ordered the entity/table / restore fields
@@ -996,28 +1012,55 @@ static void ParseSaveTables( SAVERESTOREDATA *pSaveData, SAVE_HEADER *pHeader, i
 		pSaveData->pTable[i].pent = NULL;
 	}
 
-	pSaveData->pBaseData = pSaveData->pCurrentData;
-	pSaveData->size = 0;
+	SaveRebase( pSaveData, pSaveData->pCurrentData );
+
+	for( i = 0; i < pSaveData->tableCount; i++ )
+	{
+		ENTITYTABLE *pTable = &pSaveData->pTable[i];
+
+		if( pTable->location < 0 || pTable->location > pSaveData->bufferSize || pTable->size < 0 || pTable->size > pSaveData->bufferSize - pTable->location )
+		{
+			Con_Printf( S_ERROR "%s: entity %d data is out of bounds, ignored\n", __func__, i );
+			pTable->location = pTable->size = 0;
+			pTable->classname = 0;
+		}
+	}
 
 	// process SAVE_HEADER
+	memset( pHeader, 0, sizeof( *pHeader ));
 	svgame.dllFuncs.pfnSaveReadFields( pSaveData, "Save Header", pHeader, gSaveHeader, ARRAYSIZE( gSaveHeader ));
+	pHeader->mapName[sizeof( pHeader->mapName ) - 1] = 0;
+	pHeader->skyName[sizeof( pHeader->skyName ) - 1] = 0;
 
-	pSaveData->connectionCount = pHeader->connectionCount;
+	pSaveData->connectionCount = bound( 0, pHeader->connectionCount, MAX_LEVEL_CONNECTIONS );
 	VectorClear( pSaveData->vecLandmarkOffset );
 	pSaveData->time = pHeader->time;
 	pSaveData->fUseLandmark = true;
 
 	// read adjacency list
 	for( i = 0; i < pSaveData->connectionCount; i++ )
-		svgame.dllFuncs.pfnSaveReadFields( pSaveData, "ADJACENCY", &pSaveData->levelList[i], gAdjacency, ARRAYSIZE( gAdjacency ));
+	{
+		LEVELLIST *pList = &pSaveData->levelList[i];
+
+		svgame.dllFuncs.pfnSaveReadFields( pSaveData, "ADJACENCY", pList, gAdjacency, ARRAYSIZE( gAdjacency ));
+		pList->mapName[sizeof( pList->mapName ) - 1] = 0;
+		pList->landmarkName[sizeof( pList->landmarkName ) - 1] = 0;
+	}
 
 	if( updateGlobals )
 		memset( sv.lightstyles, 0, sizeof( sv.lightstyles ));
 
-	for( i = 0; i < pHeader->lightStyleCount; i++ )
+	int lightStyleCount = bound( 0, pHeader->lightStyleCount, MAX_LIGHTSTYLES );
+
+	for( i = 0; i < lightStyleCount; i++ )
 	{
+		SAVE_LIGHTSTYLE light = { 0 };
+
 		svgame.dllFuncs.pfnSaveReadFields( pSaveData, "LIGHTSTYLE", &light, gLightStyle, ARRAYSIZE( gLightStyle ));
-		if( updateGlobals ) SV_SetLightStyle( light.index, light.style, light.time );
+		light.style[sizeof( light.style ) - 1] = 0;
+
+		if( updateGlobals )
+			SV_SetLightStyle( light.index, light.style, light.time );
 	}
 }
 
@@ -1074,7 +1117,7 @@ read the list of entities that are no longer in the save file for this level
 static void EntityPatchRead( SAVERESTOREDATA *pSaveData, const char *level )
 {
 	char	name[MAX_QPATH];
-	int	size;
+	int	size = 0;
 	file_t	*pFile;
 
 	Q_snprintf( name, sizeof( name ), DEFAULT_SAVE_DIRECTORY "%s.HL3", level );
@@ -1089,7 +1132,15 @@ static void EntityPatchRead( SAVERESTOREDATA *pSaveData, const char *level )
 	{
 		int	entityId;
 
-		FS_Read( pFile, &entityId, sizeof( int ));
+		if( FS_Read( pFile, &entityId, sizeof( int )) != sizeof( int ))
+			break;
+
+		if( entityId < 0 || entityId >= pSaveData->tableCount )
+		{
+			Con_Printf( S_ERROR "%s: %s has invalid entity index %d\n", __func__, name, entityId );
+			continue;
+		}
+
 		pSaveData->pTable[entityId].flags = FENTTABLE_REMOVED;
 	}
 
@@ -1314,9 +1365,9 @@ static void LoadClientState( SAVERESTOREDATA *pSaveData, const char *level, qboo
 	int		i, size, id, version;
 	sv_client_t	*cl = svs.clients;
 	char		name[MAX_QPATH];
-	soundlist_t	soundEntry;
-	decallist_t	decalEntry;
-	SAVE_CLIENT	header;
+	soundlist_t	soundEntry = { 0 };
+	decallist_t	decalEntry = { 0 };
+	SAVE_CLIENT	header = { 0 };
 	file_t		*pFile;
 
 	Q_snprintf( name, sizeof( name ), DEFAULT_SAVE_DIRECTORY "%s.HL2", level );
@@ -1342,6 +1393,9 @@ static void LoadClientState( SAVERESTOREDATA *pSaveData, const char *level, qboo
 	FS_Read( pFile, &tokenCount, sizeof( int ));
 	FS_Read( pFile, &tokenSize, sizeof( int ));
 
+	// clearing the restore buffer to reuse
+	SaveClear( pSaveData );
+
 	if( !SaveSizesValid( pFile, size, tokenCount, tokenSize ) || tokenCount > pSaveData->tokenCount || (int64_t)size + tokenSize > pSaveData->bufferSize )
 	{
 		Con_Printf( S_ERROR "%s: %s is corrupted\n", __func__, name );
@@ -1349,8 +1403,6 @@ static void LoadClientState( SAVERESTOREDATA *pSaveData, const char *level, qboo
 		return;
 	}
 
-	// clearing the restore buffer to reuse
-	SaveClear( pSaveData );
 	pSaveData->tokenCount = tokenCount;
 	pSaveData->tokenSize = tokenSize;
 
@@ -1362,11 +1414,17 @@ static void LoadClientState( SAVERESTOREDATA *pSaveData, const char *level, qboo
 
 	// Read the client header
 	svgame.dllFuncs.pfnSaveReadFields( pSaveData, "ClientHeader", &header, gSaveClient, ARRAYSIZE( gSaveClient ));
+	header.introTrack[sizeof( header.introTrack ) - 1] = 0;
+	header.mainTrack[sizeof( header.mainTrack ) - 1] = 0;
+	header.decalCount = bound( 0, header.decalCount, MAX_RENDER_DECALS * 2 );
+	header.entityCount = bound( 0, header.entityCount, MAX_STATIC_ENTITIES );
+	header.soundCount = bound( 0, header.soundCount, MAX_CHANNELS );
 
 	// restore decals
 	for( i = 0; i < header.decalCount; i++ )
 	{
 		svgame.dllFuncs.pfnSaveReadFields( pSaveData, "DECALLIST", &decalEntry, gDecalEntry, ARRAYSIZE( gDecalEntry ));
+		decalEntry.name[sizeof( decalEntry.name ) - 1] = 0;
 
 		// NOTE: apply landmark offset only for brush entities without origin brushes
 		if( pSaveData->fUseLandmark && FBitSet( decalEntry.flags, FDECAL_USE_LANDMARK ))
@@ -1396,6 +1454,7 @@ static void LoadClientState( SAVERESTOREDATA *pSaveData, const char *level, qboo
 	for( i = 0; i < header.soundCount; i++ )
 	{
 		svgame.dllFuncs.pfnSaveReadFields( pSaveData, "SOUNDLIST", &soundEntry, gSoundEntry, ARRAYSIZE( gSoundEntry ));
+		soundEntry.name[sizeof( soundEntry.name ) - 1] = 0;
 		if( adjacent ) continue; // sounds don't going across the levels
 
 		RestoreSound( pSaveData, &soundEntry );
@@ -1404,9 +1463,9 @@ static void LoadClientState( SAVERESTOREDATA *pSaveData, const char *level, qboo
 	if( !adjacent )
 	{
 		// restore camera view here
-		edict_t	*pent = pSaveData->pTable[bound( 0, (word)header.viewentity, pSaveData->tableCount )].pent;
+		edict_t	*pent = EdictFromTable( pSaveData, (word)header.viewentity );
 
-		if( !COM_StringEmpty( header.introTrack ))
+		if( !COM_StringEmpty( header.introTrack ) && !Q_strpbrk( header.introTrack, "\"\r\n" ) && !Q_strpbrk( header.mainTrack, "\"\r\n" ))
 		{
 			// NOTE: music is automatically goes across transition, never restore it on changelevel
 			MSG_BeginServerCmd( &sv.signon, svc_stufftext );
@@ -1835,7 +1894,10 @@ static int SaveReadHeader( file_t *pFile, GAME_HEADER *pHeader )
 
 	FS_Read( pFile, pSaveData->pBaseData, size );
 
+	memset( pHeader, 0, sizeof( *pHeader ));
 	svgame.dllFuncs.pfnSaveReadFields( pSaveData, "GameHeader", pHeader, gGameHeader, ARRAYSIZE( gGameHeader ));
+	pHeader->mapName[sizeof( pHeader->mapName ) - 1] = 0;
+	pHeader->comment[sizeof( pHeader->comment ) - 1] = 0;
 
 	svgame.dllFuncs.pfnRestoreGlobalState( pSaveData );
 
@@ -1875,7 +1937,7 @@ static int CreateEntityTransitionList( SAVERESTOREDATA *pSaveData, int levelMask
 		{
 			if( FBitSet( pTable->flags, FENTTABLE_GLOBAL ))
 			{
-				entvars_t	tmpVars;
+				entvars_t	tmpVars = { 0 };
 				edict_t	*pNewEnt;
 
 				// NOTE: we need to update table pointer so decals on the global entities with brush models can be
@@ -2312,6 +2374,33 @@ const char *SV_GetLatestSave( void )
 
 /*
 ==================
+SaveReadFieldHeader
+
+each field is a short (size), short (index of name), binary string of "size" bytes (data)
+==================
+*/
+static const char *SaveReadFieldHeader( const char *pData, const char *pEnd, char **pTokenList, int tokenCount, int *pSize, const char **pName )
+{
+	word size, token;
+
+	if( pEnd - pData < (ptrdiff_t)( sizeof( size ) + sizeof( token )))
+		return NULL;
+
+	memcpy( &size, pData, sizeof( size ));
+	memcpy( &token, pData + sizeof( size ), sizeof( token ));
+	pData += sizeof( size ) + sizeof( token );
+
+	if( size > pEnd - pData || token >= tokenCount || !pTokenList[token] )
+		return NULL;
+
+	*pSize = size;
+	*pName = pTokenList[token];
+
+	return pData;
+}
+
+/*
+==================
 SV_GetSaveComment
 
 check savegame for valid
@@ -2319,9 +2408,9 @@ check savegame for valid
 */
 int GAME_EXPORT SV_GetSaveComment( const char *savename, char *comment )
 {
-	int	i, tag, size, nNumberOfFields, nFieldSize, tokenSize, tokenCount;
-	char	*pData, *pSaveData, *pFieldName, **pTokenList;
-	string	mapName, description;
+	int	tag, size, nNumberOfFields, nFieldSize, tokenSize, tokenCount;
+	const char	*pFieldName;
+	string	mapName = { 0 }, description = { 0 };
 	file_t	*f;
 
 	if(( f = FS_Open( savename, "rb", true )) == NULL )
@@ -2364,89 +2453,83 @@ int GAME_EXPORT SV_GetSaveComment( const char *savename, char *comment )
 		return 0;
 	}
 
-	mapName[0] = '\0';
 	comment[0] = '\0';
 
 	FS_Read( f, &size, sizeof( int ));
 	FS_Read( f, &tokenCount, sizeof( int ));	// These two ints are the token list
 	FS_Read( f, &tokenSize, sizeof( int ));
-	size += tokenSize;
 
 	// sanity check.
-	if( tokenCount < 0 || tokenCount > SAVE_HASHSTRINGS )
+	if( !SaveSizesValid( f, size, tokenCount, tokenSize ) || tokenSize < 1 || tokenSize > SAVE_HEAPSIZE )
 	{
 		Q_strncpy( comment, "<corrupted hashtable>", MAX_STRING );
 		FS_Close( f );
 		return 0;
 	}
 
-	if( tokenSize < 0 || tokenSize > SAVE_HEAPSIZE )
+	size += tokenSize;
+
+	char *pSaveData = (char *)Mem_Malloc( host.mempool, size + 1 );
+	fs_offset_t readSize = FS_Read( f, pSaveData, size );
+	FS_Close( f );
+
+	if( readSize != size )
 	{
-		Q_strncpy( comment, "<corrupted hashtable>", MAX_STRING );
-		FS_Close( f );
+		Q_strncpy( comment, "<corrupted>", MAX_STRING );
+		Mem_Free( pSaveData );
 		return 0;
 	}
 
-	pSaveData = (char *)Mem_Malloc( host.mempool, size );
-	FS_Read( f, pSaveData, size );
-	pData = pSaveData;
+	const char *pData = pSaveData;
+	const char *pTokensEnd = pSaveData + tokenSize;
+	const char *pEnd = pSaveData + size;
+
+	pSaveData[tokenSize - 1] = '\0';
+	pSaveData[size] = '\0';
 
 	// allocate a table for the strings, and parse the table
-	if( tokenSize > 0 )
-	{
-		pTokenList = Mem_Calloc( host.mempool, tokenCount * sizeof( char* ));
+	char **pTokenList = Mem_Calloc( host.mempool, tokenCount * sizeof( char* ));
 
-		// make sure the token strings pointed to by the pToken hashtable.
-		for( i = 0; i < tokenCount; i++ )
-		{
-			pTokenList[i] = *pData ? pData : NULL;	// point to each string in the pToken table
-			while( *pData++ );			// find next token (after next null)
-		}
+	// make sure the token strings pointed to by the pToken hashtable.
+	for( int i = 0; i < tokenCount && pData < pTokensEnd; i++ )
+	{
+		pTokenList[i] = *pData ? (char *)pData : NULL;	// point to each string in the pToken table
+		while( *pData++ );			// find next token (after next null)
 	}
-	else pTokenList = NULL;
 
 	// short, short (size, index of field name)
-	nFieldSize = *(short *)pData;
-	pData += sizeof( short );
-	pFieldName = pTokenList[*(short *)pData];
+	pData = SaveReadFieldHeader( pData, pEnd, pTokenList, tokenCount, &nFieldSize, &pFieldName );
 
-	if( Q_stricmp( pFieldName, "GameHeader" ))
+	if( !pData || nFieldSize != sizeof( int ) || Q_stricmp( pFieldName, "GameHeader" ))
 	{
 		Q_strncpy( comment, "<missing GameHeader>", MAX_STRING );
-		if( pTokenList ) Mem_Free( pTokenList );
-		if( pSaveData ) Mem_Free( pSaveData );
-		FS_Close( f );
+		Mem_Free( pTokenList );
+		Mem_Free( pSaveData );
 		return 0;
 	}
 
 	// int (fieldcount)
-	pData += sizeof( short );
-	nNumberOfFields = (int)*pData;
+	memcpy( &nNumberOfFields, pData, sizeof( nNumberOfFields ));
 	pData += nFieldSize;
 
-	// each field is a short (size), short (index of name), binary string of "size" bytes (data)
-	for( i = 0; i < nNumberOfFields; i++ )
+	for( int i = 0; i < nNumberOfFields; i++ )
 	{
-		size_t size;
 		// Data order is:
 		// Size
 		// szName
 		// Actual Data
-		nFieldSize = *(short *)pData;
-		pData += sizeof( short );
+		pData = SaveReadFieldHeader( pData, pEnd, pTokenList, tokenCount, &nFieldSize, &pFieldName );
 
-		pFieldName = pTokenList[*(short *)pData];
-		pData += sizeof( short );
-
-		size = Q_min( nFieldSize, MAX_STRING );
+		if( !pData )
+			break;
 
 		if( !Q_stricmp( pFieldName, "comment" ))
 		{
-			Q_strncpy( description, pData, size );
+			Q_strncpy( description, pData, Q_min( nFieldSize, MAX_STRING ));
 		}
 		else if( !Q_stricmp( pFieldName, "mapName" ))
 		{
-			Q_strncpy( mapName, pData, size );
+			Q_strncpy( mapName, pData, Q_min( nFieldSize, MAX_STRING ));
 		}
 
 		// move to start of next field.
@@ -2454,9 +2537,8 @@ int GAME_EXPORT SV_GetSaveComment( const char *savename, char *comment )
 	}
 
 	// delete the string table we allocated
-	if( pTokenList ) Mem_Free( pTokenList );
-	if( pSaveData ) Mem_Free( pSaveData );
-	FS_Close( f );
+	Mem_Free( pTokenList );
+	Mem_Free( pSaveData );
 
 	// at least mapname should be filled
 	if( !COM_StringEmpty( mapName ))

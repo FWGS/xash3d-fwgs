@@ -242,10 +242,10 @@ static void Host_PrintBugcompUsage( const char *exename )
 
 	Host_MakeVersionString( version_str, sizeof( version_str ));
 
-	p += Q_snprintf( p, sizeof( usage_str ) - ( usage_str - p ), "Known bugcomp flags are:\n" );
+	p += Q_snprintf( p, sizeof( usage_str ) - ( p - usage_str ), "Known bugcomp flags are:\n" );
 	for( int i = 0; i < ARRAYSIZE( bugcomp_features ); i++ )
-		p += Q_snprintf( p, sizeof( usage_str ) - ( usage_str - p ), "   %s: %s\n", bugcomp_features[i].arg, bugcomp_features[i].msg );
-	p += Q_snprintf( p, sizeof( usage_str ) - ( usage_str - p ), "\nIt is possible to combine multiple flags with '+' characters.\nExample: -bugcomp flag1+flag2+flag3...\n" );
+		p += Q_snprintf( p, sizeof( usage_str ) - ( p - usage_str ), "   %s: %s\n", bugcomp_features[i].arg, bugcomp_features[i].msg );
+	p += Q_snprintf( p, sizeof( usage_str ) - ( p - usage_str ), "\nIt is possible to combine multiple flags with '+' characters.\nExample: -bugcomp flag1+flag2+flag3...\n" );
 
 	// HACKHACK: pretty output in dedicated
 #if XASH_MESSAGEBOX != MSGBOX_STDERR
@@ -516,7 +516,7 @@ static double Host_CalcFPS( void )
 		// ignore it, so never let the game run completely unlimited
 		fps = gl_vsync.value ? MAX_FPS_HARD : host_maxfps.value;
 	}
-	else if( !SV_Active() && CL_Protocol() == PROTO_GOLDSRC && cls.state != ca_disconnected && cls.state < ca_validate )
+	else if( !SV_Active() && COM_IsGoldSrcProtocol( CL_Protocol( )) && cls.state != ca_disconnected && cls.state < ca_validate )
 	{
 		return 31.0;
 	}

@@ -97,7 +97,7 @@ static void CL_ParseSoundPacket( sizebuf_t *msg, qboolean restore )
 
 		handle = S_RegisterSound( sentenceName );
 	}
-	else handle = cl.sound_index[sound];	// see precached sound
+	else handle = CL_SoundHandle( sound );	// see precached sound
 
 	uint wordIndex = 0;
 	double samplePos = 0, forcedEnd = 0;
@@ -223,7 +223,7 @@ static void CL_ParseParticles( sizebuf_t *msg, connprotocol_t proto )
 		count = 1024;
 
 	float life;
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 		life = 0.0f;
 	else life = MSG_ReadByte( msg ) * 0.125f;
 
@@ -618,15 +618,22 @@ static void CL_ParseCustomization( sizebuf_t *msg )
 	Q_strncpy( pRes->szFileName, MSG_ReadString( msg ), sizeof( pRes->szFileName ));
 	pRes->nIndex = MSG_ReadShort( msg );
 	pRes->nDownloadSize = MSG_ReadLong( msg );
-	pRes->ucFlags = MSG_ReadByte( msg ) & ~RES_WASMISSING;
+	pRes->ucFlags = MSG_ReadByte( msg );
 	pRes->pNext = pRes->pPrev = NULL;
 
 	if( FBitSet( pRes->ucFlags, RES_CUSTOM ))
 		MSG_ReadBytes( msg, pRes->rgucMD5_hash, sizeof( pRes->rgucMD5_hash ), 16 );
 	pRes->playernum = i;
 
-	if( !CL_CheckResourceType( pRes ))
+	if( !COM_IsCustomDecalResource( pRes ))
+	{
+		Con_Printf( S_WARN "Ignoring customization %s for player %i: not a custom decal\n", pRes->szFileName, i );
+		Mem_Free( pRes );
 		return;
+	}
+
+	// the rest of the flags is our own download state, never trust the server with it
+	pRes->ucFlags = RES_CUSTOM;
 
 	if( !cl_allow_download.value )
 	{
@@ -792,8 +799,10 @@ static void CL_ParseServerData( sizebuf_t *msg, connprotocol_t proto )
 
 	switch( proto )
 	{
-	case PROTO_GOLDSRC:
-		required_version = PROTOCOL_GOLDSRC_VERSION;
+	case PROTO_GOLDSRC_STEAM:
+	case PROTO_GOLDSRC_WON46:
+	case PROTO_GOLDSRC_WON45:
+		required_version = CL_GetProtocolVersion( proto );
 		Con_Reportf( "GoldSrc serverdata packet received.\n" );
 		break;
 	default:
@@ -816,12 +825,12 @@ static void CL_ParseServerData( sizebuf_t *msg, connprotocol_t proto )
 
 	// parse protocol version number
 	i = MSG_ReadLong( msg );
-	if( i != required_version ) // GoldSrc protocol version is 48, same as Xash3D 48
+	if( i != required_version )
 		Host_Error( "Server use invalid protocol (%i should be %i)\n", i, required_version );
 
 	cl.servercount = MSG_ReadLong( msg );
 	cl.checksum = MSG_ReadLong( msg );
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		byte clientdllmd5[16];
 		const char *s;
@@ -843,12 +852,15 @@ static void CL_ParseServerData( sizebuf_t *msg, connprotocol_t proto )
 		Q_strncpy( clgame.mapname, s, sizeof( clgame.mapname ));
 		COM_StripExtension( clgame.mapname );
 
-		s = MSG_ReadString( msg );
-		if( !COM_StringEmpty( s ))
-			Con_Printf( "Server map cycle: %s\n", s ); // VALVEWHY?
+		if( proto != PROTO_GOLDSRC_WON45 )
+		{
+			s = MSG_ReadString( msg );
+			if( !COM_StringEmpty( s ))
+				Con_Printf( "Server map cycle: %s\n", s ); // VALVEWHY?
 
-		if( MSG_ReadByte( msg ))
-			Con_Printf( "Uh, server says it's VAC2 secured.\n" );
+			if( MSG_ReadByte( msg ))
+				Con_Printf( "Uh, server says it's VAC2 secured.\n" );
+		}
 
 		background = false;
 		clgame.maxEntities = GI->max_edicts + (( cl.maxclients - 1 ) * 15 );
@@ -892,7 +904,7 @@ static void CL_ParseServerData( sizebuf_t *msg, connprotocol_t proto )
 	if( CRC32_MapFile( &cl.worldmapCRC, mapfile, cl.maxclients > 1 ))
 	{
 		// validate map checksum
-		if( cl.worldmapCRC != cl.checksum && ( proto != PROTO_GOLDSRC || cl.maxclients > 1 ))
+		if( cl.worldmapCRC != cl.checksum && ( !COM_IsGoldSrcProtocol( proto ) || cl.maxclients > 1 ))
 		{
 			Con_Printf( S_ERROR "Your map [%s] differs from the server's.\n", clgame.mapname );
 			CL_Disconnect_f(); // for local game, call EndGame
@@ -925,7 +937,7 @@ static void CL_ParseServerData( sizebuf_t *msg, connprotocol_t proto )
 	else Cvar_DirectSet( &r_decals, NULL );
 
 	// for GoldSrc, it's handled by svc_goldsrc_sendextrainfo
-	if( proto != PROTO_GOLDSRC )
+	if( !COM_IsGoldSrcProtocol( proto ))
 		CL_SetCheatState( cl.maxclients > 1, cls.allow_cheats );
 
 	// set the background state
@@ -978,9 +990,10 @@ static void CL_ParseServerData( sizebuf_t *msg, connprotocol_t proto )
 	cl.num_sent_resources = 0;
 
 	// request resources from server
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
-		CL_ServerCommand( true, "sendres" );
+		if( proto != PROTO_GOLDSRC_WON45 )
+			CL_ServerCommand( true, "sendres" );
 	}
 	else
 	{
@@ -1133,19 +1146,21 @@ void CL_ParseClientData( sizebuf_t *msg, connprotocol_t proto )
 		from_wd = nullwd;
 	}
 
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 		Delta_ReadGSFields( msg, DT_CLIENTDATA_T, from_cd, to_cd, cl.mtime[0] );
 	else MSG_ReadClientData( msg, from_cd, to_cd, cl.mtime[0] );
 
-	for( i = 0; i < 64; i++ )
+	const int weapon_bits = COM_IsGoldSrcWONProtocol( proto ) ? MAX_GOLDSRC_WON_WEAPON_BITS : MAX_WEAPON_BITS;
+
+	for( uint k = 0; k < BIT( weapon_bits ); k++ )
 	{
 		// check for end of weapondata (and clientdata_t message)
 		if( !MSG_ReadOneBit( msg )) break;
 
 		// read the weapon idx
-		idx = MSG_ReadUBitLong( msg, MAX_WEAPON_BITS );
+		idx = MSG_ReadUBitLong( msg, weapon_bits );
 
-		if( proto == PROTO_GOLDSRC )
+		if( COM_IsGoldSrcProtocol( proto ))
 			Delta_ReadGSFields( msg, DT_WEAPONDATA_T, &from_wd[idx], &to_wd[idx], cl.mtime[0] );
 		else MSG_ReadWeaponData( msg, &from_wd[idx], &to_wd[idx], cl.mtime[0] );
 	}
@@ -1176,7 +1191,7 @@ void CL_ParseBaseline( sizebuf_t *msg, connprotocol_t proto )
 		qboolean player;
 		int newnum;
 
-		if( proto == PROTO_GOLDSRC )
+		if( COM_IsGoldSrcProtocol( proto ))
 		{
 			uint value = MSG_ReadWord( msg );
 
@@ -1200,7 +1215,7 @@ void CL_ParseBaseline( sizebuf_t *msg, connprotocol_t proto )
 		ent->prevstate = nullstate;
 		ent->index = newnum;
 
-		if( proto == PROTO_GOLDSRC )
+		if( COM_IsGoldSrcProtocol( proto ))
 		{
 			int type = MSG_ReadUBitLong( msg, 2 );
 			int delta_type;
@@ -1215,11 +1230,16 @@ void CL_ParseBaseline( sizebuf_t *msg, connprotocol_t proto )
 		else MSG_ReadDeltaEntity( msg, &nullstate, &ent->baseline, newnum, player, 1.0f );
 	}
 
-	cl.instanced_baseline_count = MSG_ReadUBitLong( msg, 6 );
+	int count = MSG_ReadUBitLong( msg, 6 );
+
+	if( count > ARRAYSIZE( cl.instanced_baseline ))
+		Host_Error( "%s: too many instanced baselines (%d)\n", __func__, count );
+
+	cl.instanced_baseline_count = count;
 
 	for( int i = 0; i < cl.instanced_baseline_count; i++ )
 	{
-		if( proto == PROTO_GOLDSRC )
+		if( COM_IsGoldSrcProtocol( proto ))
 			Delta_ReadGSFields( msg, DT_ENTITY_STATE_T, &nullstate, &cl.instanced_baseline[i], 1.0f );
 		else
 		{
@@ -1240,7 +1260,7 @@ static void CL_ParseLightStyle( sizebuf_t *msg, connprotocol_t proto )
 
 	int style = MSG_ReadByte( msg );
 	const char *s = MSG_ReadString( msg );
-	if( proto != PROTO_GOLDSRC && proto != PROTO_QUAKE )
+	if( !COM_IsGoldSrcProtocol( proto ) && proto != PROTO_QUAKE )
 		f = MSG_ReadFloat( msg );
 
 	CL_SetLightstyle( style, s, f );
@@ -1336,7 +1356,7 @@ static void CL_RegisterUserMessage( sizebuf_t *msg, connprotocol_t proto )
 	int svc_num = MSG_ReadByte( msg );
 	int size;
 
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		size = MSG_ReadByte( msg );
 		if( size == UINT8_MAX )
@@ -1350,7 +1370,7 @@ static void CL_RegisterUserMessage( sizebuf_t *msg, connprotocol_t proto )
 	}
 
 	char *pszName;
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		MSG_ReadBytes( msg, szName, sizeof( szName ), sizeof( szName ) - 1 );
 		szName[16] = 0;
@@ -1373,7 +1393,7 @@ static void CL_UpdateUserinfo( sizebuf_t *msg, connprotocol_t proto )
 	int slot, id;
 	qboolean active;
 
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		slot = MSG_ReadByte( msg );
 		id = MSG_ReadLong( msg );
@@ -1401,7 +1421,7 @@ static void CL_UpdateUserinfo( sizebuf_t *msg, connprotocol_t proto )
 		player->spectator = Q_atoi( Info_ValueForKey( player->userinfo, "*hltv" ));
 		MSG_ReadBytes( msg, player->hashedcdkey, sizeof( player->hashedcdkey ), sizeof( player->hashedcdkey ));
 
-		if( proto == PROTO_GOLDSRC && ( COM_StringEmpty( player->userinfo ) || COM_StringEmpty( player->name )))
+		if( COM_IsGoldSrcProtocol( proto ) && ( COM_StringEmpty( player->userinfo ) || COM_StringEmpty( player->name )))
 			active = false;
 
 		if( active && slot == cl.playernum )
@@ -1537,7 +1557,7 @@ static void CL_SendConsistencyInfo( sizebuf_t *msg, connprotocol_t proto )
 
 	MSG_BeginClientCmd( msg, clc_fileconsistency );
 	int pos = MSG_GetNumBytesWritten( msg );
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		MSG_WriteShort( msg, 0 );
 		MSG_StartBitWriting( msg );
@@ -1629,7 +1649,7 @@ static void CL_SendConsistencyInfo( sizebuf_t *msg, connprotocol_t proto )
 
 	MSG_WriteOneBit( msg, 0 );
 
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		MSG_EndBitWriting( msg );
 
@@ -1751,7 +1771,7 @@ void CL_RegisterResources( sizebuf_t *msg, connprotocol_t proto )
 			// done with all resources, issue prespawn command.
 			// Include server count in case server disconnects and changes level during d/l
 			MSG_BeginClientCmd( msg, clc_stringcmd );
-			if( proto == PROTO_GOLDSRC )
+			if( COM_IsGoldSrcProtocol( proto ))
 			{
 				int32_t crc = cl.worldmapCRC;
 				COM_Munge2((byte*)&crc, sizeof( crc ), ( 0xff - cl.servercount ) & 0xff );
@@ -1797,7 +1817,7 @@ static void CL_ParseConsistencyInfo( sizebuf_t *msg, connprotocol_t proto )
 		int delta;
 
 		if( isdelta ) delta = MSG_ReadUBitLong( msg, 5 ) + lastcheck;
-		else delta = MSG_ReadUBitLong( msg, proto == PROTO_GOLDSRC ? MAX_GOLDSRC_MODEL_BITS : MAX_MODEL_BITS );
+		else delta = MSG_ReadUBitLong( msg, COM_IsGoldSrcProtocol( proto ) ? MAX_GOLDSRC_MODEL_BITS : MAX_MODEL_BITS );
 
 		int skip = delta - lastcheck;
 
@@ -1828,7 +1848,7 @@ static void CL_ParseConsistencyInfo( sizebuf_t *msg, connprotocol_t proto )
 
 		if( pResource->type == t_model && memcmp( nullbuffer, pResource->rguc_reserved, 32 ))
 		{
-			if( proto == PROTO_GOLDSRC )
+			if( COM_IsGoldSrcProtocol( proto ))
 				COM_UnMunge( pResource->rguc_reserved, sizeof( pResource->rguc_reserved ), cl.servercount );
 			pc->check_type = pResource->rguc_reserved[0];
 		}
@@ -1849,7 +1869,7 @@ CL_ParseResourceList
 */
 void CL_ParseResourceList( sizebuf_t *msg, connprotocol_t proto )
 {
-	int total = MSG_ReadUBitLong( msg, proto == PROTO_GOLDSRC ? MAX_GOLDSRC_RESOURCE_BITS : MAX_RESOURCE_BITS );
+	int total = MSG_ReadUBitLong( msg, COM_IsGoldSrcProtocol( proto ) ? MAX_GOLDSRC_RESOURCE_BITS : MAX_RESOURCE_BITS );
 
 	for( int i = 0; i < total; i++ )
 	{
@@ -1858,7 +1878,7 @@ void CL_ParseResourceList( sizebuf_t *msg, connprotocol_t proto )
 
 		Q_strncpy( pResource->szFileName, MSG_ReadString( msg ), sizeof( pResource->szFileName ));
 		pResource->nIndex = MSG_ReadUBitLong( msg, MAX_MODEL_BITS );
-		pResource->nDownloadSize = MSG_ReadBitLong( msg, 24, proto != PROTO_GOLDSRC );
+		pResource->nDownloadSize = MSG_ReadBitLong( msg, 24, !COM_IsGoldSrcProtocol( proto ));
 		pResource->ucFlags = MSG_ReadUBitLong( msg, 3 ) & ~RES_WASMISSING;
 
 		if( FBitSet( pResource->ucFlags, RES_CUSTOM ))
@@ -1884,10 +1904,13 @@ CL_ParseVoiceInit
 
 ==================
 */
-static void CL_ParseVoiceInit( sizebuf_t *msg )
+static void CL_ParseVoiceInit( sizebuf_t *msg, connprotocol_t proto )
 {
 	char *pszCodec = MSG_ReadString( msg );
-	int quality = MSG_ReadByte( msg );
+	int quality = 0;
+
+	if( !COM_IsGoldSrcWONProtocol( proto ))
+		quality = MSG_ReadByte( msg );
 
 	Voice_Init( pszCodec, quality, false ); // init requested codec and the device
 }
@@ -1912,7 +1935,7 @@ static void CL_ParseVoiceData( sizebuf_t *msg, connprotocol_t proto )
 	if( idx == cl.playernum + 1 )
 		Voice_LoopbackAck();
 
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		size = MSG_ReadShort( msg );
 		if( size > VOICE_MAX_GS_DATA_SIZE )
@@ -2114,7 +2137,7 @@ static void CL_ParseCvarValue( sizebuf_t *msg, const qboolean ext, const connpro
 
 	cvarName = MSG_ReadString( msg );
 
-	if( proto == PROTO_GOLDSRC )
+	if( proto == PROTO_GOLDSRC_STEAM )
 	{
 		if( !Q_stricmp( cvarName, "sv_version" ))
 			response = "1.1.2.2/Stdio,48,10211";
@@ -2143,7 +2166,7 @@ static void CL_ParseCvarValue( sizebuf_t *msg, const qboolean ext, const connpro
 
 	if( ext )
 	{
-		int clc_msg = proto == PROTO_GOLDSRC ? clc_goldsrc_requestcvarvalue2 : clc_requestcvarvalue2;
+		int clc_msg = COM_IsGoldSrcProtocol( proto ) ? clc_goldsrc_requestcvarvalue2 : clc_requestcvarvalue2;
 
 		MSG_BeginClientCmd( &cls.netchan.message, clc_msg );
 		MSG_WriteLong( &cls.netchan.message, requestID );
@@ -2151,7 +2174,7 @@ static void CL_ParseCvarValue( sizebuf_t *msg, const qboolean ext, const connpro
 	}
 	else
 	{
-		int clc_msg = proto == PROTO_GOLDSRC ? clc_goldsrc_requestcvarvalue : clc_requestcvarvalue;
+		int clc_msg = COM_IsGoldSrcProtocol( proto ) ? clc_goldsrc_requestcvarvalue : clc_requestcvarvalue;
 
 		MSG_BeginClientCmd( &cls.netchan.message, clc_msg );
 	}
@@ -2197,6 +2220,7 @@ static void CL_ParseExec( sizebuf_t *msg )
 		Cbuf_AddText( "exec mapdefault.cfg\n" );
 
 		COM_FileBase( clgame.mapname, mapname, sizeof( mapname ));
+		COM_SanitizeFileName( mapname );
 
 		if( !COM_StringEmptyOrNULL( mapname ) )
 			Cbuf_AddTextf( "exec %s.cfg\n", mapname );
@@ -2289,7 +2313,7 @@ void CL_ParseUserMessage( sizebuf_t *msg, int svc_num, connprotocol_t proto )
 	// message with variable sizes receive an actual size as first byte
 	if( iSize == -1 )
 	{
-		if( proto == PROTO_GOLDSRC )
+		if( COM_IsGoldSrcProtocol( proto ))
 			iSize = MSG_ReadByte( msg );
 		else iSize = MSG_ReadWord( msg );
 	}
@@ -2527,7 +2551,7 @@ qboolean CL_ParseCommonHLMessage( sizebuf_t *msg, connprotocol_t proto, int svc_
 		CL_ParseDirector( msg );
 		break;
 	case svc_voiceinit:
-		CL_ParseVoiceInit( msg );
+		CL_ParseVoiceInit( msg, proto );
 		break;
 	case svc_voicedata:
 		CL_ParseVoiceData( msg, proto );

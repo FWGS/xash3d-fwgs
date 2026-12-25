@@ -235,6 +235,9 @@ static void SubdividePolygon_r( model_t *loadmodel, msurface_t *warpface, int nu
 		v = verts;
 		for( j = 0; j < numverts; j++, v += 3 )
 		{
+			if( f > SUBDIVIDE_SIZE - 4 || b > SUBDIVIDE_SIZE - 4 )
+				gEngfuncs.Host_Error( "%s: too many vertexes on face ( %i )\n", __func__, Q_max( f, b ));
+
 			if( dist[j] >= 0 )
 			{
 				VectorCopy( v, front[f] );
@@ -362,6 +365,9 @@ void GL_SubdivideSurface( model_t *loadmodel, msurface_t *fa )
 {
 	vec3_t	verts[SUBDIVIDE_SIZE];
 
+	if( fa->numedges > ( SUBDIVIDE_SIZE - 4 ))
+		gEngfuncs.Host_Error( "%s: too many vertexes on face ( %i )\n", __func__, fa->numedges );
+
 	// convert edges back to a normal polygon
 	for( int i = 0; i < fa->numedges; i++ )
 		R_GetEdgePosition( loadmodel, fa, i, verts[i] );
@@ -421,7 +427,7 @@ static int GL_BuildPolygonFromSurface( model_t *mod, msurface_t *fa )
 	// remove co-linear points - Ed
 	if( !gl_keeptjunctions.value && !FBitSet( fa->flags, SURF_UNDERWATER ))
 	{
-		for( int i = 0; i < lnumverts; i++ )
+		for( int i = 0; i < lnumverts && lnumverts > 3; i++ )
 		{
 			vec3_t	v1, v2;
 

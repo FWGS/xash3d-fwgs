@@ -205,6 +205,13 @@ void FS_AddGameDirectory( const char *dir, uint flags )
 				continue;
 
 			Q_snprintf( fullpath, sizeof( fullpath ), "%s%s", dir, list.strings[i] );
+
+			if( FBitSet( flags, FS_UNTRUSTED_PATH ) && g_archives[j].type != SEARCHPATH_WAD )
+			{
+				Con_Printf( S_WARN "%s: not mounting %s, only WAD archives are allowed in %s\n", __func__, fullpath, dir );
+				continue;
+			}
+
 			FS_AddArchive_Fullpath( &g_archives[j], fullpath, flags );
 		}
 	}
@@ -371,10 +378,10 @@ void FS_AddGameHierarchy( const char *dir, uint flags )
 		FS_AllowDirectPaths( false );
 	}
 
-	if( is_game_dir )
+	if( is_game_dir && FBitSet( mount_flags, FS_MOUNT_DOWNLOADS ))
 	{
 		Q_snprintf( buf, sizeof( buf ), "%s" DEFAULT_DOWNLOADED_DIRECTORY_SUFFIX "/", dir );
-		FS_AddGameDirectory( buf, flags | FS_NOWRITE_PATH | FS_CUSTOM_PATH );
+		FS_AddGameDirectory( buf, flags | FS_NOWRITE_PATH | FS_CUSTOM_PATH | FS_UNTRUSTED_PATH );
 	}
 
 	Q_snprintf( buf, sizeof( buf ), "%s/", dir );
@@ -544,24 +551,12 @@ static qboolean FS_CheckForCrypt( const char *dllname )
 	return ( key == LittleLong( 0x12345678 )) ? true : false;
 }
 
-static int FS_StripIdiotRelativePath( const char *dllname, const char *gamefolder )
+static const char *FS_StripIdiotRelativePath( const char *dllname )
 {
-	string idiot_relpath;
-	int len = Q_snprintf( idiot_relpath, sizeof( idiot_relpath ), "../%s/", gamefolder );
+	if( dllname[0] == '.' && dllname[1] == '.' && ( dllname[2] == '/' || dllname[2] == '\\' ))
+		return dllname + 3;
 
-	if( len >= 4 )
-	{
-		if( !Q_strnicmp( dllname, idiot_relpath, len ))
-			return len;
-
-		// try backslashes
-		idiot_relpath[1] = '\\';
-		idiot_relpath[len - 1] = '\\';
-		if( !Q_strnicmp( dllname, idiot_relpath, len ))
-			return len;
-	}
-
-	return 0;
+	return dllname;
 }
 
 static void FS_ValidateDirectories( const char *path, qboolean *has_base_dir, qboolean *has_game_dir )
@@ -574,7 +569,10 @@ static void FS_ValidateDirectories( const char *path, qboolean *has_base_dir, qb
 
 	for( int i = 0; i < dirs.numstrings; i++ )
 	{
-		if( !FS_SysFolderExists( dirs.strings[i] ))
+		char buf[MAX_SYSPATH];
+
+		Q_snprintf( buf, sizeof( buf ), "%s/%s", path, dirs.strings[i] );
+		if( !FS_SysFolderExists( buf ))
 			continue;
 
 		if( !Q_stricmp( fs_basedir, dirs.strings[i] ))
@@ -668,6 +666,9 @@ qboolean FS_InitStdio( qboolean unused_set_to_true, const char *rootdir, const c
 			if( !FS_SysFolderExists( buf ))
 				continue;
 
+			if( FI.numgames >= MAX_MODS )
+				break;
+
 			if( FI.games[FI.numgames] == NULL )
 				FI.games[FI.numgames] = Mem_Malloc( fs_mempool, sizeof( *FI.games[FI.numgames] ));
 
@@ -708,6 +709,9 @@ qboolean FS_InitStdio( qboolean unused_set_to_true, const char *rootdir, const c
 			}
 		}
 
+		if( FI.numgames >= MAX_MODS )
+			continue;
+
 		if( FI.games[FI.numgames] == NULL )
 			FI.games[FI.numgames] = Mem_Calloc( fs_mempool, sizeof( *FI.games[FI.numgames] ));
 
@@ -716,6 +720,9 @@ qboolean FS_InitStdio( qboolean unused_set_to_true, const char *rootdir, const c
 	}
 
 	stringlistfreecontents( &dirs );
+
+	if( FI.numgames >= MAX_MODS )
+		Con_Printf( S_WARN "%s: game list is full (%i), some games may be missing\n", __func__, MAX_MODS );
 
 	Con_Reportf( "%s: done\n", __func__ );
 
@@ -899,7 +906,7 @@ qboolean FS_FindLibrary( const char *dllname, qboolean directpath, fs_dllinfo_t 
 {
 	string fixedname;
 	searchpath_t *search;
-	int index, start = 0, len;
+	int index;
 
 	// check for bad exports
 	if( COM_StringEmptyOrNULL( dllname ))
@@ -907,18 +914,9 @@ qboolean FS_FindLibrary( const char *dllname, qboolean directpath, fs_dllinfo_t 
 
 	FS_AllowDirectPaths( directpath );
 
-	// HACKHACK remove relative path to game folder
-	if( !Q_strnicmp( dllname, "..", 2 ))
-	{
-		// some modders put relative path to themselves???
-		len = FS_StripIdiotRelativePath( dllname, GI->gamefolder );
-
-		if( len == 0 ) // or put relative path to Half-Life game libs
-			len = FS_StripIdiotRelativePath( dllname, "valve" );
-		start += len;
-	}
-
-	Q_strnlwr( &dllname[start], dllInfo->shortPath, sizeof( dllInfo->shortPath )); // always in lower case (why?)
+	// some modders put relative path to game libs, like ../valve/dlls/hl.dll or ../gearbox/dlls/opfor.dll
+	// it's relative to the game directory, so without ../ it's found in the root directories
+	Q_strnlwr( FS_StripIdiotRelativePath( dllname ), dllInfo->shortPath, sizeof( dllInfo->shortPath )); // always in lower case (why?)
 	COM_FixSlashes( dllInfo->shortPath ); // replace all backward slashes
 	COM_DefaultExtension( dllInfo->shortPath, "."OS_LIB_EXT, sizeof( dllInfo->shortPath ));	// apply ext if forget
 
@@ -1088,17 +1086,34 @@ qboolean FS_IsArchiveExtensionSupported( const char *ext, uint flags )
 	return false;
 }
 
-searchpath_t *FS_GetArchiveByName( const char *name, searchpath_t *prev )
+static searchpath_t *FS_FindArchiveByName( const char *name, searchpath_t *sp, qboolean untrusted )
 {
-	searchpath_t *sp = prev ? prev->next : fs_searchpaths;
-
 	for( ; sp; sp = sp->next )
 	{
+		if( FBitSet( sp->flags, FS_UNTRUSTED_PATH ) != ( untrusted ? FS_UNTRUSTED_PATH : 0 ))
+			continue;
+
 		if( !Q_stricmp( COM_FileWithoutPath( sp->filename ), name ))
 			return sp;
 	}
 
 	return NULL;
+}
+
+searchpath_t *FS_GetArchiveByName( const char *name, searchpath_t *prev )
+{
+	searchpath_t *sp = prev ? prev->next : fs_searchpaths;
+
+	// downloaded archives go after all others
+	if( prev && FBitSet( prev->flags, FS_UNTRUSTED_PATH ))
+		return FS_FindArchiveByName( name, sp, true );
+
+	searchpath_t *found = FS_FindArchiveByName( name, sp, false );
+
+	if( found )
+		return found;
+
+	return FS_FindArchiveByName( name, fs_searchpaths, true );
 }
 
 int FS_FindFileInArchive( searchpath_t *sp, const char *path, char *truepath, size_t len )

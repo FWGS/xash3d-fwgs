@@ -1343,7 +1343,7 @@ static void Cmd_WriteOpenGLCvar( const char *name, const char *string, const cha
 {
 	if( COM_StringEmptyOrNULL( desc ))
 		return; // ignore cvars without description (fantom variables)
-	FS_Printf( f, "%s \"%s\"\n", name, string );
+	Cvar_WriteVariable( f, name, string );
 }
 
 static void Cmd_WriteHelp(const char *name, const char *unused, const char *desc, void *f )

@@ -1002,6 +1002,9 @@ static void R_StudioBuildNormalTable( void )
 
 			for( ; i > 0; i--, ptricmds += 4 )
 			{
+				if( ptricmds[0] < 0 || ptricmds[0] >= m_pSubModel->numverts )
+					continue;
+
 				if( g_studio.normaltable[ptricmds[0]] < 0 )
 					g_studio.normaltable[ptricmds[0]] = ptricmds[1];
 			}
@@ -1159,7 +1162,7 @@ static void R_StudioCalcAttachments( void )
 	// calculate attachment points
 	mstudioattachment_t *pAtt = (mstudioattachment_t *)((byte *)m_pStudioHeader + m_pStudioHeader->attachmentindex);
 
-	for( int i = 0; i < Q_min( MAXSTUDIOATTACHMENTS, m_pStudioHeader->numattachments ); i++ )
+	for( int i = 0; i < Q_min( (int)ARRAYSIZE( RI.currententity->attachment ), m_pStudioHeader->numattachments ); i++ )
 	{
 		Matrix3x4_VectorTransform( g_studio.lighttransform[pAtt[i].bone], pAtt[i].org, RI.currententity->attachment[i] );
 	}
@@ -1173,13 +1176,15 @@ pfnStudioSetupModel
 */
 static void R_StudioSetupModel( int bodypart, void **ppbodypart, void **ppsubmodel )
 {
-	if( bodypart > m_pStudioHeader->numbodyparts )
+	if( bodypart < 0 || bodypart >= m_pStudioHeader->numbodyparts )
 		bodypart = 0;
 
 	m_pBodyPart = (mstudiobodyparts_t *)((byte *)m_pStudioHeader + m_pStudioHeader->bodypartindex) + bodypart;
 
-	int index = RI.currententity->curstate.body / m_pBodyPart->base;
-	index = index % m_pBodyPart->nummodels;
+	int index = 0;
+
+	if( m_pBodyPart->base > 0 && m_pBodyPart->nummodels > 0 )
+		index = RI.currententity->curstate.body / m_pBodyPart->base % m_pBodyPart->nummodels;
 
 	m_pSubModel = (mstudiomodel_t *)((byte *)m_pStudioHeader + m_pBodyPart->modelindex) + index;
 
@@ -1482,12 +1487,26 @@ static void R_StudioSetupSkin( studiohdr_t *ptexturehdr, int index )
 	if( ptexturehdr == NULL )
 		return;
 
+	int numtextures = ptexturehdr->numtextures;
+
 	// NOTE: user may ignore to call StudioRemapColors and remap_info will be unavailable
-	if( m_fDoRemap ) ptexture = gEngfuncs.CL_GetRemapInfoForEntity( RI.currententity )->ptexture;
+	if( m_fDoRemap )
+	{
+		const remap_info_t *info = gEngfuncs.CL_GetRemapInfoForEntity( RI.currententity );
+
+		if( info->ptexture )
+		{
+			ptexture = info->ptexture;
+			numtextures = info->numtextures;
+		}
+	}
+
 	if( !ptexture ) ptexture = (mstudiotexture_t *)((byte *)ptexturehdr + ptexturehdr->textureindex); // fallback
 
 	if( r_lightmap->value && !r_fullbright->value )
 		GL_Bind( XASH_TEXTURE0, tr.whiteTexture );
+	else if( index < 0 || index >= numtextures )
+		GL_Bind( XASH_TEXTURE0, tr.defaultTexture );
 	else GL_Bind( XASH_TEXTURE0, ptexture[index].index );
 }
 

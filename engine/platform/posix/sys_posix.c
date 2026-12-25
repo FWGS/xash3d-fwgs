@@ -87,6 +87,20 @@ void Posix_Daemonize( void )
 
 }
 
+/*
+=================
+Posix_IgnoreSigpipe
+
+send() to a TCP socket closed by the peer fails with EPIPE instead of killing the engine
+=================
+*/
+void Posix_IgnoreSigpipe( void )
+{
+#ifdef SIGPIPE
+	signal( SIGPIPE, SIG_IGN );
+#endif
+}
+
 static void Posix_SigtermCallback( int signal )
 {
 	string reason;

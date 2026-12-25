@@ -807,6 +807,11 @@ qboolean NET_IsReservedAdr( netadr_t a )
 		if( !memcmp( ip6, v4mapped_prefix, sizeof( v4mapped_prefix )))
 			return NET_IsReservedIPv4( &ip6[12] );
 
+		// Loopback, ::1/128
+		static const uint8_t s_loopback[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+		if( !memcmp( ip6, s_loopback, sizeof( s_loopback )))
+			return true;
+
 		// Private addresses, fc00::/7
 		if(( ip6[0] & 0xFE ) == 0xFC )
 			return true;
@@ -1225,7 +1230,7 @@ receive long packet from network
 */
 static qboolean NET_GetLong( byte *pData, size_t size, size_t *outSize, size_t splitsize, connprotocol_t proto )
 {
-	const size_t header_size = proto == PROTO_GOLDSRC ? sizeof( SPLITPACKETGS ) : sizeof( SPLITPACKET );
+	const size_t header_size = COM_IsGoldSrcProtocol( proto ) ? sizeof( SPLITPACKETGS ) : sizeof( SPLITPACKET );
 
 	if( splitsize < header_size )
 		return false;
@@ -1238,7 +1243,7 @@ static qboolean NET_GetLong( byte *pData, size_t size, size_t *outSize, size_t s
 
 	int sequence_number, packet_count, packet_number, max_splits;
 	unsigned short packet_id;
-	if( proto == PROTO_GOLDSRC )
+	if( COM_IsGoldSrcProtocol( proto ))
 	{
 		SPLITPACKETGS *pHeader = (SPLITPACKETGS *)pData;
 
@@ -1369,7 +1374,7 @@ static qboolean NET_QueuePacket( int net_socket, netsrc_t sock, netadr_t *from, 
 
 				// GoldSrc servers (e.g. ReUnion) can split large query responses
 				if( CL_HasActiveNetRequest( *from ))
-					return NET_GetLong( data, ret, length, 1400, PROTO_GOLDSRC );
+					return NET_GetLong( data, ret, length, 1400, PROTO_GOLDSRC_STEAM );
 
 				return false;
 			}
