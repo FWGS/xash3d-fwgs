@@ -1960,24 +1960,36 @@ R_StudioDrawPoints
 
 ===============
 */
-// every renderer draws player models through StudioDrawPoints
+// every renderer draws player models through StudioDrawPoints.
+// Saves five named bones: 0 head, 1 neck, 2 chest, 3 stomach, 4 pelvis
 static void R_StudioCapturePlayerBones( void )
 {
+	static const char *names[5] = { "Bip01 Head", "Bip01 Neck", "Bip01 Spine2", "Bip01 Spine", "Bip01 Pelvis" };
+	matrix3x4 parts[5];
+	int found[5] = { -1, -1, -1, -1, -1 };
 	mstudiobone_t *bones;
 
 	if( !gEngfuncs.CL_StoreStudioBones || !m_pStudioHeader || !RI.currententity || !RI.currententity->player )
 		return;
 
-	// held weapon models have no head bone, so they can't overwrite the player
 	bones = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex );
 	for( int i = 0; i < m_pStudioHeader->numbones; i++ )
 	{
-		if( !Q_stricmp( bones[i].name, "Bip01 Head" ))
+		for( int k = 0; k < 5; k++ )
 		{
-			gEngfuncs.CL_StoreStudioBones( RI.currententity, (const float (*)[3][4])g_studio.bonestransform, m_pStudioHeader->numbones );
-			return;
+			if( !Q_stricmp( bones[i].name, names[k] ))
+				found[k] = i;
 		}
 	}
+
+	// held weapon models have no head bone, so they can't overwrite the player
+	if( found[0] < 0 ) return;
+
+	for( int k = 0; k < 5; k++ )
+		Matrix3x4_Copy( parts[k], g_studio.bonestransform[found[k] < 0 ? found[0] : found[k]] );
+	parts[0][2][3] += 3.0f; // head bone sits at the base of the skull
+
+	gEngfuncs.CL_StoreStudioBones( RI.currententity, (const float (*)[3][4])parts, 5 );
 }
 
 static void R_StudioDrawPoints( void )
@@ -2358,9 +2370,7 @@ R_StudioSetRemapColors
 */
 static void R_StudioSetRemapColors( int newTop, int newBottom )
 {
-	// the game's own player renderer calls this after setting up bones
-	if( gEngfuncs.CL_StoreStudioBones && RI.currententity && RI.currententity->player && m_pStudioHeader )
-		gEngfuncs.CL_StoreStudioBones( RI.currententity, (const float (*)[3][4])g_studio.bonestransform, m_pStudioHeader->numbones );
+	R_StudioCapturePlayerBones(); // remap hook
 
 	if( gEngfuncs.CL_EntitySetRemapColors( RI.currententity, RI.currentmodel, newTop, newBottom ))
 		m_fDoRemap = true;
@@ -3073,8 +3083,7 @@ static int R_StudioDrawPlayer( int flags, entity_state_t *pplayer )
 	m_pPlayerInfo = pfnPlayerInfo( m_nPlayerIndex );
 	R_StudioSetupBones( RI.currententity );
 	R_StudioSaveBones( );
-	if( gEngfuncs.CL_StoreStudioBones && RI.currententity && m_pStudioHeader )
-		gEngfuncs.CL_StoreStudioBones( RI.currententity, (const float (*)[3][4])g_studio.bonestransform, m_pStudioHeader->numbones );
+	R_StudioCapturePlayerBones();
 
 	m_pPlayerInfo->renderframe = tr.realframecount;
 	m_pPlayerInfo = NULL;

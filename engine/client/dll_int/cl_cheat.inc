@@ -29,13 +29,13 @@ static CVAR_DEFINE_AUTO( z0h1xx3d_esp_names, "1", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_esp_distance, "1", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_esp_tags, "1", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_esp_teammates, "0", 0, "" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_aim_bone, "11", 0, "studio bone index (0-15)" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_aim_bone, "0", 0, "0 head, 1 neck, 2 chest, 3 stomach, 4 pelvis" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_prediction, "1", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_lead_ms, "80", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_fov_circle, "1", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_aim, "0", 0, "" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_fov, "30", 0, "" );
-static CVAR_DEFINE_AUTO( z0h1xx3d_silent_bone, "11", 0, "studio bone index (0-15)" );
+static CVAR_DEFINE_AUTO( z0h1xx3d_silent_bone, "0", 0, "0 head, 1 neck, 2 chest, 3 stomach, 4 pelvis" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_silent_rage, "0", 0, "silent aim rage mode" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_visible, "1", 0, "require a clear line of sight" );
 static CVAR_DEFINE_AUTO( z0h1xx3d_aim_target, "0", 0, "0 enemies, 1 teammates, 2 everyone" );
@@ -458,7 +458,7 @@ static float Cheat_Wrap( float a )
 static qboolean Cheat_AimPoint( int i, int bone, vec3_t out )
 {
 	if( bone < 0 ) bone = 0;
-	if( bone > 15 ) bone = 15;
+	if( bone > 4 ) bone = 4;
 	return CL_GetStudioBonePosition( i, bone, out ); // no bone, no aim
 }
 
@@ -475,6 +475,7 @@ static qboolean Cheat_Target( float fov, int bone, int targetMode, qboolean requ
 	if( targetMode < 0 || targetMode > 2 ) targetMode = 0;
 	localTeam = (float)Cheat_Team( self );
 	if( targetMode != 2 && localTeam == 0.0f ) return false;
+	fov *= 0.5f; // FOV 1 = 0.5 degrees
 	best = fov * fov;
 
 	for( int i = 1; i <= cl.maxclients; i++ )
@@ -561,7 +562,7 @@ static void Cheat_Circle( float fov, int bone, qboolean silent )
 	float dp, dy;
 	float half = ( cl.local.scr_fov > 1.0f ? cl.local.scr_fov : 90.0f ) * 0.5f;
 	float cx = refState.width * 0.5f, cy = refState.height * 0.5f;
-	float radius = fov >= 89.0f ? cy : tan( fov * M_PI / 180.0f ) / tan( half * M_PI / 180.0f ) * cx;
+	float radius = tan( fov * 0.5f * M_PI / 180.0f ) / tan( half * M_PI / 180.0f ) * cx;
 	radius = bound( 4.0f, radius, cy - 4.0f ); // wide cones stay visible
 	qboolean hit = silent
 		? Cheat_Target( fov, bone, (int)z0h1xx3d_silent_target.value, z0h1xx3d_silent_visible.value != 0.0f, &dp, &dy )
@@ -2565,7 +2566,7 @@ static void Cheat_Menu( void )
 {
 	static const char *nav_labels[] = { "Aimbot & Silent", "ESP", "Movement", "Misc" };
 	static const char *nav_cats[] = { "Combat", "Visuals", "Player", "General" };
-	static const char *bones[] = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15" };
+	static const char *bones[] = { "Head", "Neck", "Chest", "Stomach", "Pelvis" };
 	static const char *targets[] = { "Enemies", "Teammates", "Both" };
 	float W = refState.width, H = refState.height;
 	float sx, sy, cw, cx;
@@ -2674,7 +2675,7 @@ static void Cheat_Menu( void )
 		Menu_SliderCol( cx + 154.0f, r2y, 134.0f, "Smooth",  &z0h1xx3d_aim_smooth,  1.0f, 20.0f,  "",    1 );
 		Menu_SliderCol( cx + 308.0f, r2y, 134.0f, "Predict", &z0h1xx3d_aim_lead_ms, 0.0f, 250.0f, " ms", 2 );
 		Menu_ComboCol ( cx + 462.0f, r2y, 134.0f, "Target Mode", &z0h1xx3d_aim_target, targets, 3, 0 );
-		Menu_ComboCol ( cx + 0.0f, r2y + 48.0f, 134.0f, "Aim Bone", &z0h1xx3d_aim_bone, bones, 16, 3 );
+		Menu_ComboCol ( cx + 0.0f, r2y + 48.0f, 134.0f, "Aim Bone", &z0h1xx3d_aim_bone, bones, 5, 3 );
 
 		// Card 2: Silent Aim Configuration
 		float c2y = 358.0f;
@@ -2689,7 +2690,7 @@ static void Cheat_Menu( void )
 
 		Menu_SliderCol( cx + 0.0f,   s2y, 134.0f, "Silent FOV", &z0h1xx3d_silent_fov,  1.0f, 90.0f,  "",    10 );
 		Menu_SliderCol( cx + 154.0f, s2y, 134.0f, "Predict",    &z0h1xx3d_aim_lead_ms, 0.0f, 250.0f, " ms", 11 );
-		Menu_ComboCol ( cx + 308.0f, s2y, 134.0f, "Aim At",      &z0h1xx3d_silent_bone,   bones,  16, 4 );
+		Menu_ComboCol ( cx + 308.0f, s2y, 134.0f, "Aim At",      &z0h1xx3d_silent_bone,   bones,  5, 4 );
 		Menu_ComboCol ( cx + 462.0f, s2y, 134.0f, "Target Type", &z0h1xx3d_silent_target, targets, 3, 2 );
 	}
 	else if( menu.tab == 1 )
