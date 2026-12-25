@@ -290,12 +290,13 @@ def build(bld):
 
 	if bld.env.CLIENT:
 		defines = []
-		if bld.env.XASH_SDL:
-			libs += ['SDL%d' % bld.env.XASH_SDL]
-			source += bld.path.ant_glob(['platform/sdl%d/*.c' % bld.env.XASH_SDL])
-			defines += ['XASH_SDL=%d' % bld.env.XASH_SDL]
+		xash_sdl = 2 if bld.env.DEST_OS == 'android' else bld.env.XASH_SDL
+		if xash_sdl:
+			libs += ['SDL%d' % xash_sdl]
+			source += bld.path.ant_glob(['platform/sdl%d/*.c' % xash_sdl])
+			defines += ['XASH_SDL=%d' % xash_sdl]
 			if bld.env.DEST_OS == 'android':
-				includes += bld.env['INCLUDES_SDL%d' % bld.env.XASH_SDL]
+				includes += bld.env['INCLUDES_SDL%d' % xash_sdl]
 
 		# GPU device for the OpenGL layer in ref_gl, see ref/gl/gnm_shim
 		if bld.env.DEST_OS == 'ps4':
