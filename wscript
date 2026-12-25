@@ -144,6 +144,7 @@ SUBDIRS = [
 	Subproject('game_launch',           lambda x: x.env.LAUNCHER and not x.env.SAILFISH),
 	Subproject('sailfish',              lambda x: x.env.CLIENT and x.env.SAILFISH),
 	Subproject('engine'), # keep latest for static linking
+	Subproject('engine'), # keep latest for static linking
 
 	# enabled optionally
 	Subproject('utils/mdldec',            lambda x: x.env.ENABLE_UTILS),
