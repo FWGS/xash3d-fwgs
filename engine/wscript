@@ -296,7 +296,7 @@ def build(bld):
 			source += bld.path.ant_glob(['platform/sdl%d/*.c' % xash_sdl])
 			defines += ['XASH_SDL=%d' % xash_sdl]
 			if bld.env.DEST_OS == 'android':
-				includes += bld.env['INCLUDES_SDL%d' % xash_sdl]
+				includes += ['../3rdparty/SDL/include']
 
 		# GPU device for the OpenGL layer in ref_gl, see ref/gl/gnm_shim
 		if bld.env.DEST_OS == 'ps4':
