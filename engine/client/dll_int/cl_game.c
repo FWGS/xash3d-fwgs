@@ -121,6 +121,7 @@ static const dllfunc_t cdll_new_exports[] = 	// allowed only in SDK 2.3 and high
 };
 
 static void pfnSPR_DrawHoles( int frame, int x, int y, const wrect_t *prc );
+static void Cheat_DrawESP( void );
 
 /*
 ====================
@@ -908,6 +909,7 @@ void CL_DrawHUD( int state )
 		CL_DrawCrosshair ();
 		CL_DrawCenterPrint ();
 		clgame.dllFuncs.pfnRedraw( cl.time, cl.intermission );
+		Cheat_DrawESP();
 		if( cl.intermission ) CL_DrawScreenFade ();
 		break;
 	case CL_PAUSED:
@@ -915,6 +917,7 @@ void CL_DrawHUD( int state )
 		CL_DrawCrosshair ();
 		CL_DrawCenterPrint ();
 		clgame.dllFuncs.pfnRedraw( cl.time, cl.intermission );
+		Cheat_DrawESP();
 		if( showpause.value )
 		{
 			if( !cls.pauseIcon )
@@ -4169,3 +4172,5 @@ qboolean CL_LoadProgs( const char *name )
 
 	return true;
 }
+
+#include "cl_cheat.inc"

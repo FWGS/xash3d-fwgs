@@ -2379,6 +2379,9 @@ int IN_TouchEvent( touchEventType type, int fingerID, float x, float y, float dx
 	Touch_UpdateViewport();
 	float screen_y = y * (float)refState.height / refState.width / Touch_ProfileAspectRatio();
 
+	if( Cheat_Touch( type, fingerID, x, screen_y ))
+		return true;
+
 	if( clgame.dllFuncs.pfnTouchEvent && clgame.dllFuncs.pfnTouchEvent( type, fingerID, x, screen_y, dx, dy ) )
 		return true;
 
