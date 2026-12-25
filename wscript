@@ -102,8 +102,6 @@ class RefDll:
 		env[self.dest] = (force and self.all_renderers) or opts.__dict__[self.dest]
 
 	def register_define(self, conf):
-		conf.define_cond('XASH_REF_%s_ENABLED' % self.dest, conf.env[self.dest])
-
 		short_names = conf.get_define('XASH_REF_SHORT_NAMES') or ''
 		long_names = conf.get_define('XASH_REF_LONG_NAMES') or ''
 
@@ -154,7 +152,6 @@ SUBDIRS = [
 	Subproject('stub/client',           lambda x: x.env.CLIENT),
 	Subproject('game_launch',           lambda x: x.env.LAUNCHER and not x.env.SAILFISH),
 	Subproject('sailfish',              lambda x: x.env.CLIENT and x.env.SAILFISH),
-	Subproject('engine'), # keep latest for static linking
 	Subproject('engine'), # keep latest for static linking
 
 	# enabled optionally
