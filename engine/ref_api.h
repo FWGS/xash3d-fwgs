@@ -437,6 +437,7 @@ typedef struct ref_api_s
 
 	// remap
 	qboolean (*CL_EntitySetRemapColors)( cl_entity_t *e, model_t *mod, int top, int bottom );
+	void (*CL_StoreStudioBones)( int playerIndex, const float (*bones)[3][4], int count );
 	struct remap_info_s *(*CL_GetRemapInfoForEntity)( cl_entity_t *e );
 
 	// utils

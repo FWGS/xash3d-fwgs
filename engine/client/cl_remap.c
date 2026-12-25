@@ -17,6 +17,37 @@ GNU General Public License for more details.
 #include "client.h"
 #include "studio.h"
 
+static vec3_t cl_studio_bone_positions[MAX_CLIENTS + 1][MAXSTUDIOBONES];
+static qboolean cl_studio_bone_valid[MAX_CLIENTS + 1][MAXSTUDIOBONES];
+
+void CL_StoreStudioBones( int playerIndex, const float (*bones)[3][4], int count )
+{
+	if( !bones || playerIndex < 1 || playerIndex > MAX_CLIENTS )
+		return;
+
+	count = bound( 0, count, MAXSTUDIOBONES );
+	for( int i = 0; i < count; i++ )
+	{
+		cl_studio_bone_positions[playerIndex][i][0] = bones[i][0][3];
+		cl_studio_bone_positions[playerIndex][i][1] = bones[i][1][3];
+		cl_studio_bone_positions[playerIndex][i][2] = bones[i][2][3];
+		cl_studio_bone_valid[playerIndex][i] = true;
+	}
+	for( int i = count; i < MAXSTUDIOBONES; i++ )
+		cl_studio_bone_valid[playerIndex][i] = false;
+}
+
+qboolean CL_GetStudioBonePosition( int entityIndex, int bone, vec3_t out )
+{
+	if( !out || entityIndex < 1 || entityIndex > MAX_CLIENTS || bone < 0 || bone >= MAXSTUDIOBONES )
+		return false;
+	if( !cl_studio_bone_valid[entityIndex][bone] )
+		return false;
+
+	VectorCopy( cl_studio_bone_positions[entityIndex][bone], out );
+	return true;
+}
+
 /*
 ====================
 CL_GetRemapInfoForEntity

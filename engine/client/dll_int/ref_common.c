@@ -378,6 +378,7 @@ static const ref_api_t gEngfuncs =
 	pfnMod_Extradata,
 
 	CL_EntitySetRemapColors,
+	CL_StoreStudioBones,
 	CL_GetRemapInfoForEntity,
 
 	CL_ExtraUpdate,
