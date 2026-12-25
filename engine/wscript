@@ -186,8 +186,7 @@ def configure(conf):
 
 def build(bld):
 	# public includes for renderers and utils use
-	bld(name = 'engine_includes', export_includes = '. common common/imagelib',
-		export_defines = 'ENGINE_DLL=1', use = 'filesystem_includes')
+	bld(name = 'engine_includes', export_includes = '. common common/imagelib', use = 'filesystem_includes')
 
 	libs = ['engine_includes', 'public', 'zlib', 'werror', 'backtrace_custom', 'library_suffix', 'build_vcs', 'mbedtls', 'yy_thunks']
 	includes = ['server', 'client', 'client/vgui', 'common/soundlib', 'platform']
@@ -200,7 +199,7 @@ def build(bld):
 
 	# Android _is_ Linux based, after all
 	if bld.env.DEST_OS == 'android':
-		source += bld.path.ant_glob('platform/linux/*.c', excl='platform/linux/s_alsa.c')
+		source += bld.path.ant_glob('platform/linux/*.c')
 
 	# include common POSIX conformant code
 	if bld.env.DEST_OS == 'ps4':
@@ -290,13 +289,10 @@ def build(bld):
 
 	if bld.env.CLIENT:
 		defines = []
-		xash_sdl = 2 if bld.env.DEST_OS == 'android' else bld.env.XASH_SDL
-		if xash_sdl:
-			libs += ['SDL%d' % xash_sdl]
-			source += bld.path.ant_glob(['platform/sdl%d/*.c' % xash_sdl])
-			defines += ['XASH_SDL=%d' % xash_sdl]
-			if bld.env.DEST_OS == 'android':
-				includes += ['../3rdparty/SDL/include']
+		if bld.env.XASH_SDL:
+			libs += ['SDL%d' % bld.env.XASH_SDL]
+			source += bld.path.ant_glob(['platform/sdl%d/*.c' % bld.env.XASH_SDL])
+			defines += ['XASH_SDL=%d' % bld.env.XASH_SDL]
 
 		# GPU device for the OpenGL layer in ref_gl, see ref/gl/gnm_shim
 		if bld.env.DEST_OS == 'ps4':

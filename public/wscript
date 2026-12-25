@@ -141,7 +141,7 @@ def configure(conf):
 	del conf.env.DEFINES_export
 
 def build(bld):
-	includes = ['.', '../common', '../pm_shared', '../engine', '../filesystem']
+	includes = ['.', '../common', '../pm_shared', '../engine']
 
 	bld(name = 'sdk_includes',
 		export_includes = includes,

@@ -270,12 +270,6 @@ void Mod_LoadAliasModel( model_t *mod, const void *buffer, size_t buffersize, qb
 	if( pinmodel->numverts <= 0 || pinmodel->numtris <= 0 || pinmodel->numframes <= 0 )
 		return; // how is it possible to make that?
 
-	if( !Mod_AliasFits( &pinmodel[1], end, pinmodel->numframes, sizeof( daliasframetype_t ) + sizeof( daliasframe_t )))
-	{
-		Con_DPrintf( S_ERROR "%s: %s has too many frames\n", __func__, mod->name );
-		return;
-	}
-
 	char poolname[MAX_VA_STRING];
 	Q_snprintf( poolname, sizeof( poolname ), "^2%s^7", mod->name );
 	mod->mempool = Mem_AllocPool( poolname );
@@ -286,6 +280,12 @@ void Mod_LoadAliasModel( model_t *mod, const void *buffer, size_t buffersize, qb
 
 	// endian-adjust and copy the data, starting with the alias model header
 	m_pAliasHeader->numverts = pinmodel->numverts;
+
+	if( m_pAliasHeader->numverts > MAXALIASVERTS )
+	{
+		Con_DPrintf( S_ERROR "model %s has too many vertices\n", mod->name );
+		return;
+	}
 
 	mod->flags = pinmodel->flags; // share effects flags
 	m_pAliasHeader->boundingradius = pinmodel->boundingradius;
