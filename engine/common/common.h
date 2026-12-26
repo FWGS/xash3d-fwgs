@@ -453,6 +453,7 @@ void Cbuf_Clear( void );
 void Cbuf_AddText( const char *text );
 void Cbuf_AddTextf( const char *text, ... ) FORMAT_CHECK( 1 );
 void Cbuf_AddFilteredText( const char *text );
+void Cbuf_ClearFilteredText( void );
 void Cbuf_InsertText( const char *text );
 void Cbuf_ExecStuffCmds( void );
 void Cbuf_Execute( void );
@@ -764,6 +765,7 @@ qboolean CL_IsIntermission( void );
 qboolean CL_DisableVisibility( void );
 qboolean CL_IsRecordDemo( void );
 qboolean CL_IsPlaybackDemo( void );
+float CL_GetTimescale( void );
 qboolean CL_IsFileRequested( const char *filename );
 qboolean UI_CreditsActive( void );
 void *UI_GetMenuFactory( void );
@@ -776,6 +778,7 @@ static inline qboolean CL_IsIntermission( void ) { return false; }
 static inline qboolean CL_DisableVisibility( void ) { return false; }
 static inline qboolean CL_IsRecordDemo( void ) { return false; }
 static inline qboolean CL_IsPlaybackDemo( void ) { return false; }
+static inline float CL_GetTimescale( void ) { return 1.0f; }
 static inline qboolean CL_IsFileRequested( const char *filename ) { return false; }
 static inline qboolean UI_CreditsActive( void ) { return false; }
 static inline void *UI_GetMenuFactory( void ) { return NULL; }
@@ -789,6 +792,7 @@ struct cmd_s *Cmd_GetFirstFunctionHandle( void );
 struct cmd_s *Cmd_GetNextFunctionHandle( struct cmd_s *cmd );
 struct cmdalias_s *Cmd_AliasGetList( void );
 const char *Cmd_GetName( struct cmd_s *cmd );
+int Cmd_GetFlags( const struct cmd_s *cmd );
 void Log_Printf( const char *fmt, ... ) FORMAT_CHECK( 1 );
 void SV_BroadcastCommand( const char *fmt, ... ) FORMAT_CHECK( 1 );
 void SV_BroadcastPrintf( struct sv_client_s *ignore, const char *fmt, ... ) FORMAT_CHECK( 2 );
@@ -801,6 +805,7 @@ const char *CL_MsgInfo( int cmd );
 void SV_DrawDebugTriangles( void );
 void SV_DrawOrthoTriangles( void );
 double CL_GetDemoFramerate( void );
+double CL_GetDemoConvertFrametime( void );
 void CL_StopPlayback( void );
 qboolean SV_Initialized( void );
 void CL_ProcessFile( qboolean successfully_received, const char *filename );

@@ -214,6 +214,9 @@ typedef struct
 	qboolean		first_frame;		// first rendering frame
 	qboolean		proxy_redirect;		// spectator stuff
 	qboolean		skip_interp;		// skip interpolation this frame
+	float timescale; // set by the server for HLTV spectators and demo playback
+	qboolean demopaused; // demo playback is paused by the user, not by a pause that was recorded in it
+	qboolean democlientdata; // this level got client data from the demo, client.dll is only given that
 
 	uint		checksum;			// for catching cheater maps
 
@@ -654,8 +657,9 @@ typedef struct
 	double		demotime;			// recording time
 	qboolean		set_lastdemo;		// store name of last played demo into the cvar
 
-	file_t		*demofile;
-	file_t		*demoheader;		// contain demo startup info in case we record a demo on this level
+	file_t *demoplayfile;
+	file_t *demorecfile;
+	string demorecname;
 	qboolean internetservers_wait;    // internetservers is waiting for dns request
 	qboolean internetservers_pending; // if true, clean master server pings
 	qboolean internetservers_nat;
@@ -806,7 +810,6 @@ void CL_Particle( const vec3_t org, int color, float life, int zpos, int zvel );
 void CL_Init( void );
 void CL_Disconnect_f( void );
 void CL_ProcessFile( qboolean successfully_received, const char *filename );
-void CL_WriteUsercmd( connprotocol_t proto, sizebuf_t *msg, int from, int to );
 void CL_SetupNetchanForProtocol( connprotocol_t proto );
 static inline int CL_GetProtocolVersion( connprotocol_t proto )
 {
@@ -832,6 +835,7 @@ void CL_UpdateFrameLerp( void );
 int CL_IsDevOverviewMode( void );
 void CL_SignonReply( connprotocol_t proto );
 void CL_ClearState( void );
+void CL_DemoUpdateClientData( client_data_t *cdat );
 void CL_SetCheatState( qboolean multiplayer, qboolean allow_cheats );
 void CL_SendGoldSrcConnectPacket( connprotocol_t proto, netadr_t adr, int challenge, const void *ticket, size_t ticketlen );
 void CL_NotifyServerListResponse( void );
@@ -842,19 +846,14 @@ void CL_Escape_f( void );
 //
 // cl_demo.c
 //
-void CL_StartupDemoHeader( void );
 void CL_DrawDemoRecording( void );
-void CL_WriteDemoUserCmd( int cmdnumber );
-void CL_WriteDemoMessage( qboolean startup, int start, sizebuf_t *msg );
-void CL_WriteDemoUserMessage( int size, byte *buffer );
-qboolean CL_DemoReadMessage( byte *buffer, size_t *length );
-void CL_DemoInterpolateAngles( void );
-void CL_CheckStartupDemos( void );
-void CL_WriteDemoJumpTime( void );
-void CL_CloseDemoHeader( void );
 void CL_DemoCompleted( void );
+void CL_CheckStartupDemos( void );
 void CL_PlayDemo_f( void );
 void CL_TimeDemo_f( void );
+void CL_ConvertDemo_f( void );
+qboolean CL_IsConvertingDemo( void );
+void CL_RecordConvertedDemo( void );
 void CL_StartDemos_f( void );
 void CL_Demos_f( void );
 void CL_DeleteDemo_f( void );
@@ -862,6 +861,26 @@ void CL_Record_f( void );
 void CL_Stop_f( void );
 void CL_ListDemo_f( void );
 int CL_GetDemoComment( const char *demoname, char *comment );
+
+//
+// demo/demo.c
+//
+void DEM_StartupHeaders( void );
+void DEM_CloseHeaders( void );
+void DEM_RemoveHeaders( void );
+qboolean CL_DemoReadMessage( byte *buffer, size_t *length );
+void CL_DemoInterpolateAngles( void );
+qboolean CL_DemoHasUserCmds( void );
+void CL_WriteDemoMessage( qboolean startup, int start, sizebuf_t *msg );
+void CL_WriteDemoUserCmd( int sequence, const usercmd_t *cmd );
+void CL_WriteDemoUserMessage( int size, byte *buffer );
+void CL_WriteDemoJumpTime( void );
+void CL_WriteDemoClientData( const client_data_t *cdata );
+void CL_WriteDemoEvent( int flags, int idx, float delay, const event_args_t *args );
+void CL_WriteDemoSound( int channel, const char *sample, float vol, float attn, int flags, int pitch );
+void CL_WriteDemoAnim( int anim, int body );
+void CL_WriteDemoStringCmd( const char *cmd );
+void CL_DemoTrackButton( const char *name );
 
 //
 // cl_events.c
@@ -872,6 +891,7 @@ void CL_SetEventIndex( const char *szEvName, int ev_index );
 void CL_PlaybackEvent( int flags, const edict_t *pInvoker, word eventindex, float delay, float *origin,
 	float *angles, float fparam1, float fparam2, int iparam1, int iparam2, int bparam1, int bparam2 );
 void CL_RegisterEvent( int lastnum, const char *szEvName, pfnEventHook func );
+void CL_QueueEvent( int flags, int index, float delay, event_args_t *args );
 void CL_ResetEvent( event_info_t *ei );
 word CL_EventIndex( const char *name );
 void CL_FireEvents( void );
@@ -1045,6 +1065,7 @@ void V_Shutdown( void );
 qboolean V_PreRender( void );
 void V_PostRender( void );
 void V_RenderView( void );
+const ref_params_t *V_RefParams( void );
 
 //
 // cl_pmove.c
@@ -1053,6 +1074,7 @@ void CL_SetSolidEntities( void );
 void CL_SetSolidPlayers( int playernum );
 void CL_InitClientMove( void );
 void CL_PredictMovement( qboolean repredicting );
+qboolean CL_IsPredicted( void );
 void CL_CheckPredictionError( void );
 int CL_WaterEntity( const float *rgflPos );
 cl_entity_t *CL_GetWaterEntity( const float *rgflPos );

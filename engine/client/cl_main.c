@@ -149,6 +149,11 @@ qboolean CL_IsRecordDemo( void )
 	return cls.demorecording;
 }
 
+float CL_GetTimescale( void )
+{
+	return cl.timescale;
+}
+
 qboolean CL_DisableVisibility( void )
 {
 	return cls.envshot_disable_vis;
@@ -364,6 +369,8 @@ static void CL_CheckClientState( void )
 			COM_SanitizeFileName( mapname );
 			Cbuf_AddTextf( "record \"%s_%s\"\n", Q_timestamp( TIME_FILENAME ), mapname );
 		}
+
+		CL_RecordConvertedDemo();
 	}
 }
 
@@ -732,6 +739,10 @@ static void CL_UpdateClientData( void )
 	if( cls.state != ca_active )
 		return;
 
+	// comes from the demo, see CL_DemoUpdateClientData
+	if( cl.democlientdata )
+		return;
+
 	client_data_t	cdat =
 	{
 		.viewangles = Vec3( cl.viewangles ),
@@ -739,6 +750,7 @@ static void CL_UpdateClientData( void )
 		.iWeaponBits = cl.local.weapons,
 		.fov = cl.local.scr_fov,
 	};
+	client_data_t oldcdat = cdat;
 
 	if( clgame.dllFuncs.pfnUpdateClientData( &cdat, cl.time ))
 	{
@@ -746,6 +758,33 @@ static void CL_UpdateClientData( void )
 		VectorCopy( cdat.viewangles, cl.viewangles );
 		cl.local.scr_fov = cdat.fov;
 	}
+
+	CL_WriteDemoClientData( &oldcdat );
+}
+
+/*
+=================
+CL_DemoUpdateClientData
+
+Recorded client data is from before client.dll modified it, HLTV leaves the fov at zero
+=================
+*/
+void CL_DemoUpdateClientData( client_data_t *cdat )
+{
+	if( cls.state != ca_active )
+		return;
+
+	client_data_t oldcdat = *cdat;
+
+	cl.democlientdata = true;
+	clgame.dllFuncs.pfnUpdateClientData( cdat, cl.time );
+
+	// spectators look around on their own
+	if( !cls.spectator )
+		VectorCopy( cdat->viewangles, cl.viewangles );
+	cl.local.scr_fov = cdat->fov;
+
+	CL_WriteDemoClientData( &oldcdat );
 }
 
 /*
@@ -838,7 +877,7 @@ static void CL_CreateCmd( void )
 	CL_PredictMovement( false );
 }
 
-void CL_WriteUsercmd( connprotocol_t proto, sizebuf_t *msg, int from, int to )
+static void CL_WriteUsercmd( connprotocol_t proto, sizebuf_t *msg, int from, int to )
 {
 	const usercmd_t nullcmd = { 0 };
 	const usercmd_t	*f;
@@ -937,7 +976,7 @@ static void CL_WritePacket( void )
 
 	// immediately add it to the demo, regardless if we send the message or not
 	if( cls.demorecording )
-		CL_WriteDemoUserCmd( cls.netchan.outgoing_sequence & CL_UPDATE_MASK );
+		CL_WriteDemoUserCmd( cls.netchan.outgoing_sequence, &pcmd->cmd );
 
 	if( !pcmd->heldback )
 	{
@@ -1671,6 +1710,7 @@ void CL_ClearState( void )
 	Cvar_DirectFullSet( &cl_background, "0", FCVAR_READ_ONLY );
 	cl.maxclients = 1; // allow to drawing player in menu
 	cl.mtime[0] = cl.mtime[1] = 1.0f; // because level starts from 1.0f second
+	cl.timescale = 1.0f;
 	cls.signon = 0;
 
 	cl.resourcesneeded.pNext = cl.resourcesneeded.pPrev = &cl.resourcesneeded;
@@ -1806,7 +1846,7 @@ static void CL_Reconnect( qboolean setup_netchan )
 	cls.nextcmdtime = host.realtime;	// we can send a cmd right away
 	cl.last_command_ack = -1;
 
-	CL_StartupDemoHeader ();
+	DEM_StartupHeaders();
 }
 
 /*
@@ -1970,6 +2010,10 @@ The server is changing levels
 static void CL_Reconnect_f( void )
 {
 	if( cls.state == ca_disconnected )
+		return;
+
+	// the demo has the messages of the next level
+	if( cls.demoplayback )
 		return;
 
 	S_StopAllSounds ( true );
@@ -3196,7 +3240,7 @@ static void CL_ParseNetMessage( sizebuf_t *msg, void (*parsefn)( sizebuf_t * ))
 
 	// we don't know if it is ok to save a demo message until
 	// after we have parsed the frame
-	if( !cls.demoplayback )
+	if( !cls.demoplayback || CL_IsConvertingDemo( ))
 	{
 		if( cls.state != ca_active )
 			CL_WriteDemoMessage( true, cls.starting_count, msg );
@@ -3708,6 +3752,17 @@ static qboolean CL_ShouldRescanFilesystem( void )
 	return retval;
 }
 
+/*
+=================
+CL_IsFatalIfMissing
+=================
+*/
+static qboolean CL_IsFatalIfMissing( const resource_t *pRes )
+{
+	// demo can't download anything, play it without the missing content
+	return FBitSet( pRes->ucFlags, RES_FATALIFMISSING ) && !cls.demoplayback;
+}
+
 qboolean CL_PrecacheResources( void )
 {
 	resource_t	*pRes;
@@ -3751,10 +3806,10 @@ qboolean CL_PrecacheResources( void )
 			{
 				Con_Printf( S_ERROR "submodel %s not found\n", pRes->szFileName );
 
-				if( FBitSet( pRes->ucFlags, RES_FATALIFMISSING ))
+				if( CL_IsFatalIfMissing( pRes ))
 				{
 					CL_Disconnect_f();
-					return false;
+					Host_AbortCurrentFrame();
 				}
 			}
 		}
@@ -3787,11 +3842,11 @@ qboolean CL_PrecacheResources( void )
 
 					if( !cl.sound_index[pRes->nIndex] )
 					{
-						if( FBitSet( pRes->ucFlags, RES_FATALIFMISSING ))
+						if( CL_IsFatalIfMissing( pRes ))
 						{
 							S_EndRegistration();
 							CL_Disconnect_f();
-							return false;
+							Host_AbortCurrentFrame();
 						}
 					}
 				}
@@ -3816,11 +3871,11 @@ qboolean CL_PrecacheResources( void )
 
 						if( cl.models[pRes->nIndex] == NULL )
 						{
-							if( FBitSet( pRes->ucFlags, RES_FATALIFMISSING ))
+							if( CL_IsFatalIfMissing( pRes ))
 							{
 								S_EndRegistration();
 								CL_Disconnect_f();
-								return false;
+								Host_AbortCurrentFrame();
 							}
 						}
 					}
@@ -4049,6 +4104,7 @@ static void CL_InitLocal( void )
 	Cmd_AddRestrictedCommand( "record", CL_Record_f, "record a demo" );
 	Cmd_AddRestrictedCommand( "playdemo", CL_PlayDemo_f, "play a demo" );
 	Cmd_AddRestrictedCommand( "timedemo", CL_TimeDemo_f, "demo benchmark" );
+	Cmd_AddRestrictedCommand( "convertdemo", CL_ConvertDemo_f, "convert a demo to another format" );
 	Cmd_AddRestrictedCommand( "killdemo", CL_DeleteDemo_f, "delete a specified demo file" );
 	Cmd_AddRestrictedCommand( "startdemos", CL_StartDemos_f, "start playing back the selected demos sequentially" );
 	Cmd_AddRestrictedCommand( "demos", CL_Demos_f, "restart looping demos defined by the last startdemos command" );
@@ -4253,6 +4309,7 @@ void CL_Init( void )
 	cls.build_num = 0;
 	cls.initialized = true;
 	cl.maxclients = 1; // allow to drawing player in menu
+	cl.timescale = 1.0f;
 	cls.olddemonum = -1;
 	cls.demonum = -1;
 }
@@ -4275,7 +4332,7 @@ void CL_Shutdown( void )
 	}
 
 	Joy_Shutdown ();
-	CL_CloseDemoHeader ();
+	DEM_CloseHeaders();
 	IN_Shutdown ();
 	Mobile_Shutdown ();
 	SCR_Shutdown ();
@@ -4286,7 +4343,7 @@ void CL_Shutdown( void )
 	VGui_Shutdown();
 
 	if( g_fsapi.Delete )
-		g_fsapi.Delete( "demoheader.tmp" ); // remove tmp file
+		DEM_RemoveHeaders();
 	SCR_FreeCinematic (); // release AVI's *after* client.dll because custom renderer may use them
 	S_Shutdown ();
 	R_Shutdown ();

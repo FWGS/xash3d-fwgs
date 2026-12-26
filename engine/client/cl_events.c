@@ -326,7 +326,7 @@ CL_QueueEvent
 
 =============
 */
-static void CL_QueueEvent( int flags, int index, float delay, event_args_t *args )
+void CL_QueueEvent( int flags, int index, float delay, event_args_t *args )
 {
 	event_info_t	*ei;
 
@@ -524,4 +524,5 @@ void GAME_EXPORT CL_PlaybackEvent( int flags, const edict_t *pInvoker, word even
 	};
 
 	CL_QueueEvent( flags, eventindex, delay, &args );
+	CL_WriteDemoEvent( flags, eventindex, delay, &args );
 }

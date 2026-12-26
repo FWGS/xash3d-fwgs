@@ -58,14 +58,18 @@ void GAME_EXPORT CL_PopPMStates( void )
 CL_IsPredicted
 ===============
 */
-static qboolean CL_IsPredicted( void )
+qboolean CL_IsPredicted( void )
 {
 	if( cl_nopred.value || cl.intermission )
 		return false;
 
-	// never predict the quake demos
-	if( cls.demoplayback == DEMO_QUAKE1 )
+	if( cls.demoplayback && !CL_DemoHasUserCmds( ))
 		return false;
+
+	// the server sent the movement sounds to a client that didn't predict them, so they're in the demo
+	if( cls.demoplayback && Q_atoi( Info_ValueForKey( cl.players[cl.playernum].userinfo, "cl_nopred" )))
+		return false;
+
 	return true;
 }
 
@@ -686,6 +690,7 @@ static void GAME_EXPORT pfnPlaySound( int channel, const char *sample, float vol
 	if( !clgame.pmove->runfuncs )
 		return;
 
+	CL_WriteDemoSound( channel, sample, volume, attenuation, fFlags, pitch );
 	S_StartSound( NULL, clgame.pmove->player_index + 1, channel, S_RegisterSound( sample ), volume, attenuation, pitch, fFlags );
 }
 

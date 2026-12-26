@@ -342,6 +342,15 @@ qboolean FS_FixFileCase( dir_t *dir, const char *path, char *dst, const size_t l
 		char entryname[MAX_SYSPATH];
 		int ret;
 
+		// the OS treats repeated slashes as one
+		if( next == prev )
+		{
+			if( next[1] == '\0' )
+				break;
+
+			continue;
+		}
+
 		if( dir->numentries == DIRENTRY_NOT_SCANNED )
 		{
 			// read directory first time
