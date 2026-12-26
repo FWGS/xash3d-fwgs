@@ -254,9 +254,11 @@ vidmode_t *R_GetVideoMode( int num )
 	return vidmodes + num;
 }
 
+static int VID_GetStartupDisplayIndex( void );
+
 static void R_InitVideoModes( void )
 {
-	int display_index = 0;
+	int display_index = VID_GetStartupDisplayIndex();
 
 	num_vidmodes = 0;
 	int modes = SDL_GetNumDisplayModes( display_index );
@@ -688,6 +690,27 @@ void VID_RestoreScreenResolution( window_mode_t window_mode )
 
 /*
 =================
+VID_GetStartupDisplayIndex
+
+the display the window is created on, saved in vid_display
+=================
+*/
+static int VID_GetStartupDisplayIndex( void )
+{
+	const int display_index = (int)vid_display.value;
+	const int num_displays = SDL_GetNumVideoDisplays();
+
+	if( display_index < 0 || display_index >= num_displays )
+	{
+		Con_Printf( S_WARN "%s: display %d is not connected, using display 0\n", __func__, display_index );
+		return 0;
+	}
+
+	return display_index;
+}
+
+/*
+=================
 VID_CreateWindow
 =================
 */
@@ -695,7 +718,8 @@ static rserr_t VID_CreateWindow( const int input_width, const int input_height, 
 {
 	rserr_t err;
 	Uint32 flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE;
-	SDL_Rect rect = { SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, input_width, input_height };
+	const int display_index = VID_GetStartupDisplayIndex();
+	SDL_Rect rect = { SDL_WINDOWPOS_CENTERED_DISPLAY( display_index ), SDL_WINDOWPOS_CENTERED_DISPLAY( display_index ), input_width, input_height };
 
 	// TODO: disabled for Windows for now
 #if !XASH_WIN32
