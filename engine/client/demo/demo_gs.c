@@ -38,7 +38,7 @@ GNU General Public License for more details.
 #define GS_STRINGCMD_SIZE 64
 
 #define DEM_EXT_SIGNATURE LittleFourCC( 'F', 'W', 'G', 'S' )
-#define DEM_EXT_VERSION   1
+#define DEM_EXT_VERSION   2
 
 #define DEM_EXT_BUFFER_USERCMD 1
 
@@ -119,9 +119,6 @@ static struct
 	double starttime;
 	float timestamp;
 	double fps;
-	qboolean hasext;
-	float ext_fps;
-	char ext_comment[MAX_STRING];
 	qboolean usercmds; // seen in the current section
 	qboolean readahead; // a network message was read, read on to the usercmd that was created after it
 	qboolean cmdread; // a usercmd was read, it's predicted before the next network message is read
@@ -290,6 +287,19 @@ static qboolean DEM_GS_CanRecord( void )
 	}
 }
 
+static void DEM_GS_WriteExtension( file_t *file )
+{
+	gs_demoext_t ext = { 0 };
+
+	ext.signature = DEM_EXT_SIGNATURE;
+	ext.version = DEM_EXT_VERSION;
+	ext.size = sizeof( ext );
+	ext.host_fps = demo.fps;
+	Q_strncpy( ext.comment, clgame.maptitle, sizeof( ext.comment ));
+
+	FS_Write( file, &ext, sizeof( ext ));
+}
+
 static void DEM_GS_StartRecord( file_t *file, file_t *header )
 {
 	memset( &demo.header, 0, sizeof( demo.header ));
@@ -307,10 +317,10 @@ static void DEM_GS_StartRecord( file_t *file, file_t *header )
 		demo.header.mapcrc = 0;
 	// converted demos keep the framerate of the source demo
 	demo.fps = CL_IsConvertingDemo() ? DEM_GetHostFPS() : DEM_GS_DefaultFPS();
-	Q_strncpy( demo.ext_comment, clgame.maptitle, sizeof( demo.ext_comment ));
 
 	// directory offset is written when recording is finished
 	FS_Write( file, &demo.header, sizeof( demo.header ));
+	DEM_GS_WriteExtension( file );
 
 	demo.numentries = 2;
 	demo.entries = Mem_Calloc( cls.mempool, sizeof( *demo.entries ) * demo.numentries );
@@ -348,19 +358,6 @@ static void DEM_GS_StartRecord( file_t *file, file_t *header )
 	DEM_GS_WriteDemoCmdHeader( GS_CMD_DEMO_START, file );
 }
 
-static void DEM_GS_WriteExtension( file_t *file )
-{
-	gs_demoext_t ext = { 0 };
-
-	ext.signature = DEM_EXT_SIGNATURE;
-	ext.version = DEM_EXT_VERSION;
-	ext.size = sizeof( ext );
-	ext.host_fps = demo.fps;
-	Q_strncpy( ext.comment, demo.ext_comment, sizeof( ext.comment ));
-
-	FS_Write( file, &ext, sizeof( ext ));
-}
-
 static void DEM_GS_StopRecord( file_t *file )
 {
 	DEM_GS_WriteDemoCmdHeader( GS_CMD_NEXT_SECTION, file );
@@ -373,7 +370,6 @@ static void DEM_GS_StopRecord( file_t *file )
 	// now write out the directory and free it and touch up the demo header
 	FS_Write( file, &demo.numentries, sizeof( int ));
 	FS_Write( file, demo.entries, sizeof( *demo.entries ) * demo.numentries );
-	DEM_GS_WriteExtension( file );
 
 	Mem_Free( demo.entries );
 	demo.entries = NULL;
@@ -473,24 +469,17 @@ static int DEM_GS_ReadDirectory( file_t *file, const gs_demoheader_t *hdr, gs_de
 =================
 DEM_GS_ReadExtension
 
-Reads the Xash3D block that follows the directory, absent or unreadable is not an error
+Size is set even if the version isn't supported, so the block can be skipped, and is zero if there is no block
 =================
 */
-static qboolean DEM_GS_ReadExtension( file_t *file, const gs_demoheader_t *hdr, int numentries, gs_demoext_t *ext )
+static qboolean DEM_GS_ReadExtension( file_t *file, gs_demoext_t *ext )
 {
-	int offset = hdr->directory_offset + (int)sizeof( int ) + numentries * (int)sizeof( gs_demoentry_t );
-
-	if( hdr->directory_offset < (int)sizeof( *hdr ) || numentries < 1 )
+	if( FS_Seek( file, sizeof( gs_demoheader_t ), SEEK_SET ) < 0 || FS_Read( file, ext, sizeof( *ext )) != sizeof( *ext )
+		|| ext->signature != DEM_EXT_SIGNATURE || ext->size < (int)sizeof( *ext ) || ext->size > FS_FileLength( file ))
+	{
+		memset( ext, 0, sizeof( *ext ));
 		return false;
-
-	if( FS_Seek( file, offset, SEEK_SET ) < 0 )
-		return false;
-
-	if( FS_Read( file, ext, sizeof( *ext )) != sizeof( *ext ))
-		return false;
-
-	if( ext->signature != DEM_EXT_SIGNATURE )
-		return false;
+	}
 
 	if( ext->version != DEM_EXT_VERSION )
 	{
@@ -519,9 +508,6 @@ static void DEM_GS_StopPlayback( void )
 	demo.entry = NULL;
 	demo.numentries = 0;
 	demo.framecount = 0;
-	demo.hasext = false;
-	demo.ext_fps = 0.0f;
-	demo.ext_comment[0] = '\0';
 	demo.usercmds = false;
 	demo.readahead = false;
 	demo.cmdread = false;
@@ -546,6 +532,9 @@ static qboolean DEM_GS_StartPlayback( file_t *file )
 			Con_Printf( S_WARN "%s was recorded on a different version of %s, playback may go out of sync\n", cls.demoname, demo.header.mapname );
 	}
 
+	gs_demoext_t ext;
+	qboolean hasext = DEM_GS_ReadExtension( file, &ext );
+
 	demo.numentries = DEM_GS_ReadDirectory( file, &demo.header, &demo.entries );
 	demo.nodirectory = demo.numentries == 0;
 
@@ -556,21 +545,7 @@ static qboolean DEM_GS_StartPlayback( file_t *file )
 		Con_Printf( S_WARN "%s has no directory, playing it sequentially\n", cls.demoname );
 		demo.numentries = 1;
 		demo.entries = Mem_Calloc( cls.mempool, sizeof( *demo.entries ));
-		demo.entries[0].offset = sizeof( demo.header );
-	}
-
-	demo.hasext = false;
-
-	if( !demo.nodirectory )
-	{
-		gs_demoext_t ext;
-
-		if( DEM_GS_ReadExtension( file, &demo.header, demo.numentries, &ext ))
-		{
-			demo.hasext = true;
-			demo.ext_fps = ext.host_fps;
-			Q_strncpy( demo.ext_comment, ext.comment, sizeof( demo.ext_comment ));
-		}
+		demo.entries[0].offset = sizeof( demo.header ) + ext.size;
 	}
 
 	demo.entryIndex = 0;
@@ -585,7 +560,7 @@ static qboolean DEM_GS_StartPlayback( file_t *file )
 	demo.readahead = false;
 	demo.cmdread = false;
 	// a per message frametime overrides this, HLTV and converted demos record neither
-	demo.fps = demo.hasext && demo.ext_fps > 0.0f ? demo.ext_fps : DEM_GS_DefaultFPS();
+	demo.fps = hasext && ext.host_fps > 0.0f ? ext.host_fps : DEM_GS_DefaultFPS();
 
 	// must be after DemoStartPlayback, as CL_Disconnect_f resets the protocol
 	switch( demo.header.net_protocol )
@@ -1067,6 +1042,11 @@ static void DEM_GS_ListDemo( file_t *file, const char *filename )
 		"\tGame: %s\n",
 		filename, demo_handler_gs.name, hdr.net_protocol, hdr.demo_protocol, hdr.mapname, hdr.mapcrc, hdr.gamedir );
 
+	gs_demoext_t ext;
+
+	if( DEM_GS_ReadExtension( file, &ext ))
+		Con_Printf( "\tXash3D extension: fps %g, comment \"%s\"\n", ext.host_fps, ext.comment );
+
 	int count = DEM_GS_ReadDirectory( file, &hdr, &entries );
 
 	if( !count )
@@ -1074,11 +1054,6 @@ static void DEM_GS_ListDemo( file_t *file, const char *filename )
 		Con_Printf( S_WARN "demo has no directory\n" );
 		return;
 	}
-
-	gs_demoext_t ext;
-
-	if( DEM_GS_ReadExtension( file, &hdr, count, &ext ))
-		Con_Printf( "\tXash3D extension: fps %g, comment \"%s\"\n", ext.host_fps, ext.comment );
 
 	for( int i = 0; i < count; i++ )
 	{
@@ -1120,7 +1095,7 @@ static qboolean DEM_GS_GetComment( file_t *file, char *comment )
 		playtime += entries[i].tracktime;
 
 	gs_demoext_t ext;
-	qboolean hasext = count > 0 && DEM_GS_ReadExtension( file, &hdr, count, &ext );
+	qboolean hasext = DEM_GS_ReadExtension( file, &ext );
 
 	if( entries )
 		Mem_Free( entries );

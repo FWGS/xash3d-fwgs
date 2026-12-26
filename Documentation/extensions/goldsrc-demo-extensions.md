@@ -7,21 +7,22 @@ All values are little-endian.
 
 ## Extension block
 
-Written after the directory, at `directory_offset + 4 + entries * 92`, by every demo the engine records.
+Written right after the demo header, at offset `544`, in every demo the engine records. The first section follows it.
 
 | Offset | Size | Field | Value |
 |---|---|---|---|
 | 0 | 4 | signature | `FWGS` |
-| 4 | 4 | version | `1` |
+| 4 | 4 | version | `2` |
 | 8 | 4 | size | size of the block, `84` |
 | 12 | 4 | flags | `0`, reserved |
 | 16 | 4 | host_fps | `float`, framerate the demo was recorded at |
 | 20 | 64 | comment | map title when recording started, NUL-terminated |
 
 A reader ignores the block if the signature or version doesn't match.
+A demo that wasn't finalized has no directory, so its first section is found by skipping the block by its size, whatever the version is.
 
-GoldSrc and HLTV find the directory through `directory_offset` and read only the entries it counts, so they never read the block.
-Keep in mind that of the GoldSrc demo editing commands, `swapdemo` and `setdemoinfo` keep the block, while `appenddemo` and `removedemo` drop it.
+GoldSrc and HLTV find the directory through `directory_offset` and the sections through the offsets in it, so they never read the block.
+Keep in mind that of the GoldSrc demo editing commands, `appenddemo`, `swapdemo` and `setdemoinfo` keep the block, while `removedemo` drops it.
 Nothing stored in the extension block may be required for playback.
 
 ## Engine demo buffers
