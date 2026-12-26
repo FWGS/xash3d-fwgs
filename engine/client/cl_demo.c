@@ -175,9 +175,10 @@ static void CL_StopRecord( void )
 {
 	if( !cls.demorecording ) return;
 
-	DEM_StopRecord( cls.demorecfile );
-
+	// client.dll may still write to the demo from here
 	if( clgame.hInstance ) clgame.dllFuncs.pfnReset();
+
+	DEM_StopRecord( cls.demorecfile );
 
 	FS_Close( cls.demorecfile );
 	cls.demorecfile = NULL;
