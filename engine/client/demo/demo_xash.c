@@ -785,9 +785,14 @@ static qboolean DEM_Xash_ReadMessage( byte *buffer, size_t *length )
 		case dem_usercmd:
 			CL_ReadDemoUserCmd( false );
 
-			// predict it before reading the next network message, as the client did
+			if( !cls.demoplayfile )
+				return false;
+
 			demo.readahead = false;
-			return false;
+
+			if( !CL_DemoPredictUserCmd( demo.timestamp, demo.starttime ))
+				return false;
+			break;
 		default:
 			swallowmessages = false;
 			break;

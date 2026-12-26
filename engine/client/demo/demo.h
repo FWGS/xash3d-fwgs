@@ -85,6 +85,7 @@ double DEM_GetHostFPS( void );
 float CL_GetDemoRecordClock( void );
 float CL_GetDemoPlaybackClock( void );
 qboolean CL_DemoPaused( void );
+qboolean CL_DemoPredictUserCmd( float timestamp, float starttime );
 void CL_DemoStartPlayback( int mode );
 void CL_DemoAborted( void );
 void CL_DemoFinished( void );

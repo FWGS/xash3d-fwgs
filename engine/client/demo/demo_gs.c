@@ -1003,12 +1003,13 @@ static qboolean DEM_GS_ReadMessage( byte *buffer, size_t *length )
 		if( !success )
 			return false;
 
-		// predict the usercmd before reading the next network message, as the client did
 		if( demo.cmdread )
 		{
 			demo.cmdread = false;
 			demo.readahead = false;
-			return false;
+
+			if( !CL_DemoPredictUserCmd( demo.timestamp, demo.starttime ))
+				return false;
 		}
 	}
 	while( swallowmessages );

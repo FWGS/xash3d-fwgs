@@ -131,6 +131,28 @@ qboolean CL_DemoPaused( void )
 
 /*
 ====================
+CL_DemoPredictUserCmd
+
+A usercmd must be predicted before the next network message is read, as the
+client did. Returns false to leave that to the current frame, or predicts it
+right away and returns true if playback is late and must read on to catch up
+====================
+*/
+qboolean CL_DemoPredictUserCmd( float timestamp, float starttime )
+{
+	float late = CL_GetDemoPlaybackClock() - starttime - timestamp;
+
+	if( cls.timedemo || CL_IsConvertingDemo() || late <= host.frametime )
+		return false;
+
+	CL_SetSolidEntities();
+	CL_PredictMovement( false );
+
+	return true;
+}
+
+/*
+====================
 CL_WriteDemoHeader
 
 Write demo header
