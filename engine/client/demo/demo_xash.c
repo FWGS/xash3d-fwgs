@@ -238,7 +238,7 @@ static void DEM_Xash_WriteUserMessage( int size, byte *buffer )
 	FS_Write( cls.demorecfile, buffer, size );
 }
 
-static qboolean DEM_Xash_StartRecord( file_t *file, file_t *header )
+static void DEM_Xash_StartRecord( file_t *file, file_t *header )
 {
 	double maxfps = fps_override.value ? MAX_FPS_HARD : MAX_FPS_SOFT;
 
@@ -307,8 +307,6 @@ static qboolean DEM_Xash_StartRecord( file_t *file, file_t *header )
 	// demo playback should read this as an incoming message.
 	// write the client's realtime value out so we can synchronize the reads.
 	CL_WriteDemoCmdHeader( dem_jumptime, file );
-
-	return true;
 }
 
 static void DEM_Xash_StopRecord( file_t *file )

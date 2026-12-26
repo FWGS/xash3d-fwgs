@@ -44,7 +44,8 @@ typedef struct demo_handler_s
 
 	// recording, NULL for playback-only formats
 	// header is the format's own spool of the connection startup messages
-	qboolean (*StartRecord)( file_t *file, file_t *header );
+	qboolean (*CanRecord)( void ); // NULL if there are no restrictions
+	void (*StartRecord)( file_t *file, file_t *header );
 	void (*StopRecord)( file_t *file );
 	// file is either cls.demorecfile or the header
 	void (*WriteNetPacket)( file_t *file, int start, sizebuf_t *msg );
@@ -69,7 +70,8 @@ const demo_handler_t *DEM_FindRecordHandler( const char *name );
 int DEM_GetRecordFormats( char *formats, size_t size );
 void DEM_PrintRecordUsage( void );
 qboolean DEM_CanConvert( file_t *file, const char *filename, const demo_handler_t *handler );
-qboolean DEM_StartRecord( const demo_handler_t *handler, file_t *file );
+qboolean DEM_CanRecord( const demo_handler_t *handler );
+void DEM_StartRecord( const demo_handler_t *handler, file_t *file );
 void DEM_StopRecord( file_t *file );
 qboolean DEM_StartPlayback( file_t *file );
 void DEM_StopPlayback( void );

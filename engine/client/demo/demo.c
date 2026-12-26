@@ -209,27 +209,32 @@ qboolean DEM_CanConvert( file_t *file, const char *filename, const demo_handler_
 	return true;
 }
 
-qboolean DEM_StartRecord( const demo_handler_t *handler, file_t *file )
+static file_t *DEM_GetHeader( const demo_handler_t *handler )
 {
-	file_t *header = NULL;
-
 	for( size_t i = 0; i < ARRAYSIZE( demo_handlers ); i++ )
 	{
 		if( demo_handlers[i] == handler )
-			header = demo_headers[i];
+			return demo_headers[i];
 	}
 
-	if( !header )
+	return NULL;
+}
+
+qboolean DEM_CanRecord( const demo_handler_t *handler )
+{
+	if( !DEM_GetHeader( handler ))
 	{
 		Con_Printf( S_ERROR "%s demo header wasn't spooled\n", handler->name );
 		return false;
 	}
 
-	if( !handler->StartRecord( file, header ))
-		return false;
+	return !handler->CanRecord || handler->CanRecord();
+}
 
+void DEM_StartRecord( const demo_handler_t *handler, file_t *file )
+{
+	handler->StartRecord( file, DEM_GetHeader( handler ));
 	demo_record = handler;
-	return true;
 }
 
 void DEM_StopRecord( file_t *file )

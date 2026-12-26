@@ -138,6 +138,13 @@ Write demo header
 */
 static qboolean CL_WriteDemoHeader( const char *name, const demo_handler_t *handler )
 {
+	// check it first to not lose the old demo
+	if( !DEM_CanRecord( handler ))
+		return false;
+
+	if( FS_FileExists( name, false ))
+		FS_Delete( name );
+
 	Con_Printf( "recording to %s.\n", name );
 	cls.demorecfile = FS_Open( name, "wb", false );
 	cls.demotime = 0.0;
@@ -148,13 +155,7 @@ static qboolean CL_WriteDemoHeader( const char *name, const demo_handler_t *hand
 		return false;
 	}
 
-	if( !DEM_StartRecord( handler, cls.demorecfile ))
-	{
-		FS_Close( cls.demorecfile );
-		FS_Delete( name );
-		cls.demorecfile = NULL;
-		return false;
-	}
+	DEM_StartRecord( handler, cls.demorecfile );
 
 	cls.demorecording = true;
 	cls.td_startframe = host.framecount;
@@ -621,10 +622,6 @@ void CL_Record_f( void )
 
 	// open the demo file
 	Q_snprintf( demopath, sizeof( demopath ), "%s.dem", demoname );
-
-	// make sure that old demo is removed
-	if( FS_FileExists( demopath, false ))
-		FS_Delete( demopath );
 
 	if( !CL_WriteDemoHeader( demopath, handler ))
 		return;

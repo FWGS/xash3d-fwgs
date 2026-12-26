@@ -274,12 +274,8 @@ static void DEM_GS_WriteUserCmd( int sequence, const usercmd_t *cmd )
 	DEM_GS_WriteUserMessage( MSG_GetNumBytesWritten( &buf ), data );
 }
 
-static qboolean DEM_GS_StartRecord( file_t *file, file_t *header )
+static qboolean DEM_GS_CanRecord( void )
 {
-	memset( &demo.header, 0, sizeof( demo.header ));
-	memcpy( demo.header.filestamp, gs_demo_signature, sizeof( demo.header.filestamp ));
-	demo.header.demo_protocol = GS_DEMO_PROTOCOL;
-
 	// Xash3D protocol in GoldSrc container can only be played back by Xash3D
 	switch( cls.net_protocol )
 	{
@@ -287,12 +283,19 @@ static qboolean DEM_GS_StartRecord( file_t *file, file_t *header )
 	case PROTO_GOLDSRC_STEAM:
 	case PROTO_GOLDSRC_WON46:
 	case PROTO_GOLDSRC_WON45:
-		demo.header.net_protocol = CL_GetProtocolVersion( cls.net_protocol );
-		break;
+		return true;
 	default:
 		Con_Printf( S_ERROR "%s demos can't be recorded with this protocol\n", demo_handler_gs.name );
 		return false;
 	}
+}
+
+static void DEM_GS_StartRecord( file_t *file, file_t *header )
+{
+	memset( &demo.header, 0, sizeof( demo.header ));
+	memcpy( demo.header.filestamp, gs_demo_signature, sizeof( demo.header.filestamp ));
+	demo.header.demo_protocol = GS_DEMO_PROTOCOL;
+	demo.header.net_protocol = CL_GetProtocolVersion( cls.net_protocol );
 
 	Q_strncpy( demo.header.mapname, clgame.mapname, sizeof( demo.header.mapname ));
 	Q_strncpy( demo.header.gamedir, FS_Gamedir(), sizeof( demo.header.gamedir ));
@@ -343,8 +346,6 @@ static qboolean DEM_GS_StartRecord( file_t *file, file_t *header )
 	demo.entry->offset = FS_Tell( file );
 
 	DEM_GS_WriteDemoCmdHeader( GS_CMD_DEMO_START, file );
-
-	return true;
 }
 
 static void DEM_GS_WriteExtension( file_t *file )
@@ -1147,6 +1148,7 @@ const demo_handler_t demo_handler_gs =
 	.ListDemo = DEM_GS_ListDemo,
 	.GetComment = DEM_GS_GetComment,
 
+	.CanRecord = DEM_GS_CanRecord,
 	.StartRecord = DEM_GS_StartRecord,
 	.StopRecord = DEM_GS_StopRecord,
 	.WriteNetPacket = DEM_GS_WriteNetPacket,
