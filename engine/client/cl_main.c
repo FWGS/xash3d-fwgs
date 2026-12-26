@@ -739,6 +739,10 @@ static void CL_UpdateClientData( void )
 	if( cls.state != ca_active )
 		return;
 
+	// comes from the demo, see CL_DemoUpdateClientData
+	if( cl.democlientdata )
+		return;
+
 	client_data_t	cdat =
 	{
 		.viewangles = Vec3( cl.viewangles ),
@@ -754,6 +758,31 @@ static void CL_UpdateClientData( void )
 		VectorCopy( cdat.viewangles, cl.viewangles );
 		cl.local.scr_fov = cdat.fov;
 	}
+
+	CL_WriteDemoClientData( &oldcdat );
+}
+
+/*
+=================
+CL_DemoUpdateClientData
+
+Recorded client data is from before client.dll modified it, HLTV leaves the fov at zero
+=================
+*/
+void CL_DemoUpdateClientData( client_data_t *cdat )
+{
+	if( cls.state != ca_active )
+		return;
+
+	client_data_t oldcdat = *cdat;
+
+	cl.democlientdata = true;
+	clgame.dllFuncs.pfnUpdateClientData( cdat, cl.time );
+
+	// spectators look around on their own
+	if( !cls.spectator )
+		VectorCopy( cdat->viewangles, cl.viewangles );
+	cl.local.scr_fov = cdat->fov;
 
 	CL_WriteDemoClientData( &oldcdat );
 }

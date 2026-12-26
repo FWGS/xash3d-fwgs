@@ -721,9 +721,7 @@ static qboolean DEM_GS_ReadClientData( void )
 	if( !DEM_GS_Read( &cdat, sizeof( cdat )))
 		return false;
 
-	// recorded before client.dll modified it, it's passed to client.dll again in CL_UpdateClientData
-	VectorCopy( cdat.viewangles, cl.viewangles );
-	cl.local.scr_fov = cdat.fov;
+	CL_DemoUpdateClientData( &cdat );
 
 	return true;
 }

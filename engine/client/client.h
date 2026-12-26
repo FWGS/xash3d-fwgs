@@ -216,6 +216,7 @@ typedef struct
 	qboolean		skip_interp;		// skip interpolation this frame
 	float timescale; // set by the server for HLTV spectators and demo playback
 	qboolean demopaused; // demo playback is paused by the user, not by a pause that was recorded in it
+	qboolean democlientdata; // this level got client data from the demo, client.dll is only given that
 
 	uint		checksum;			// for catching cheater maps
 
@@ -834,6 +835,7 @@ void CL_UpdateFrameLerp( void );
 int CL_IsDevOverviewMode( void );
 void CL_SignonReply( connprotocol_t proto );
 void CL_ClearState( void );
+void CL_DemoUpdateClientData( client_data_t *cdat );
 void CL_SetCheatState( qboolean multiplayer, qboolean allow_cheats );
 void CL_SendGoldSrcConnectPacket( connprotocol_t proto, netadr_t adr, int challenge, const void *ticket, size_t ticketlen );
 void CL_NotifyServerListResponse( void );
