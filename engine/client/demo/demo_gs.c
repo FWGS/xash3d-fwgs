@@ -696,6 +696,11 @@ static qboolean DEM_GS_ReadClientData( void )
 	if( !DEM_GS_Read( &cdat, sizeof( cdat )))
 		return false;
 
+	// GoldSrc clears the client when it starts changing level, but records it until the next level is loaded.
+	// Skip that to keep the last view under the loading plaque
+	if( !cls.spectator && !cdat.iWeaponBits && VectorIsNull( cdat.origin ) && VectorIsNull( cdat.viewangles ))
+		return true;
+
 	CL_DemoUpdateClientData( &cdat );
 
 	return true;

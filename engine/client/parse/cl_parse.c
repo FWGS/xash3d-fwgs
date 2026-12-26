@@ -785,6 +785,25 @@ static void CL_ParseFileTransferFailed( sizebuf_t *msg )
 */
 /*
 ==================
+CL_BeginChangeLevel
+==================
+*/
+static void CL_BeginChangeLevel( void )
+{
+	cls.changelevel = true;
+	S_StopAllSounds( true );
+
+	if( cls.demoplayback )
+	{
+		SCR_BeginLoadingPlaque( cl.background );
+		cls.changedemo = true;
+	}
+
+	CL_ClearState();
+}
+
+/*
+==================
 CL_ParseServerData
 ==================
 */
@@ -813,6 +832,10 @@ static void CL_ParseServerData( sizebuf_t *msg, connprotocol_t proto )
 
 	cls.timestart = Platform_DoubleTime();
 	cls.demowaiting = false;	// server is changed
+
+	// GoldSrc has no message for it, but a demo can't go to another server
+	if( cls.demoplayback && cls.state == ca_active && COM_IsGoldSrcProtocol( proto ))
+		CL_BeginChangeLevel();
 
 	// wipe the client_t struct
 	if( !cls.changelevel && !cls.changedemo )
@@ -968,7 +991,7 @@ static void CL_ParseServerData( sizebuf_t *msg, connprotocol_t proto )
 	gameui.globals->maxClients = cl.maxclients;
 	Q_strncpy( gameui.globals->maptitle, clgame.maptitle, sizeof( gameui.globals->maptitle ));
 
-	if( !cls.changelevel && !cls.changedemo )
+	if( !clgame.entities )
 		CL_InitEdicts( cl.maxclients ); // re-arrange edicts
 
 	// get splash name
@@ -2633,18 +2656,8 @@ void CL_ParseServerMessage( sizebuf_t *msg )
 			{
 				int maxclients = cl.maxclients;
 
-				cls.changelevel = true;
-				S_StopAllSounds( true );
-
 				Con_Printf( "Server changing, reconnecting\n" );
-
-				if( cls.demoplayback )
-				{
-					SCR_BeginLoadingPlaque( cl.background );
-					cls.changedemo = true;
-				}
-
-				CL_ClearState();
+				CL_BeginChangeLevel();
 				CL_InitEdicts( maxclients ); // re-arrange edicts
 			}
 			else Con_Printf( "Server disconnected, reconnecting\n" );

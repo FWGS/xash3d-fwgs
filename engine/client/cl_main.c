@@ -2012,6 +2012,10 @@ static void CL_Reconnect_f( void )
 	if( cls.state == ca_disconnected )
 		return;
 
+	// the demo has the messages of the next level
+	if( cls.demoplayback )
+		return;
+
 	S_StopAllSounds ( true );
 
 	if( cls.state == ca_connected )
