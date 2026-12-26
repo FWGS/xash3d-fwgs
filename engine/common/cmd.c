@@ -1019,8 +1019,8 @@ void Cmd_ForwardToServer( void )
 
 	if( cls.demoplayback )
 	{
-		if( !Q_stricmp( Cmd_Argv( 0 ), "pause" ))
-			cl.paused ^= 1;
+		if( !Q_stricmp( Cmd_Argv( 0 ), "pause" ) && !CL_IsConvertingDemo( ))
+			cl.paused = cl.demopaused = !cl.demopaused;
 		return;
 	}
 

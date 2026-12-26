@@ -215,6 +215,7 @@ typedef struct
 	qboolean		proxy_redirect;		// spectator stuff
 	qboolean		skip_interp;		// skip interpolation this frame
 	float timescale; // set by the server for HLTV spectators and demo playback
+	qboolean demopaused; // demo playback is paused by the user, not by a pause that was recorded in it
 
 	uint		checksum;			// for catching cheater maps
 

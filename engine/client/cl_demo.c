@@ -126,7 +126,7 @@ qboolean CL_DemoPaused( void )
 	if( CL_IsConvertingDemo( ))
 		return false;
 
-	return ( !cl.background && cls.key_dest != key_game ) || cls.key_dest == key_console;
+	return ( !cl.background && ( cl.demopaused || cls.key_dest != key_game )) || cls.key_dest == key_console;
 }
 
 /*
