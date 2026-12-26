@@ -940,6 +940,9 @@ qboolean CL_DemoReadMessage( byte *buffer, size_t *length )
 	if( cls.demoplayback == DEMO_QUAKE1 )
 		return CL_DemoReadMessageQuake( buffer, length );
 
+	if( cls.timedemo && host.framecount == cls.td_startframe + 1 )
+		cls.td_starttime = host.realtime;
+
 	do
 	{
 		qboolean	bSkipMessage = false;
