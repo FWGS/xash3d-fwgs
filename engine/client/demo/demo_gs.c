@@ -782,6 +782,10 @@ static qboolean DEM_GS_ReadStringCmd( void )
 
 	cmd[sizeof( cmd ) - 1] = 0;
 
+	// extra data from Bunnymod XT
+	if( !Q_strncmp( cmd, "//BXTD0", 7 ))
+		return true;
+
 	// GoldSrc only records client.dll commands, so don't let the demo run anything else
 	const cmd_t *pcmd = Cmd_Exists( cmd );
 
