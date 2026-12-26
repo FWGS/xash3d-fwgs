@@ -2334,48 +2334,54 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 {
 	static char	s[512+8];
 	int p, numcl, maxcl, password, bots;
-	string host, map, gamedir, version;
+	string host, map, gamedir;
 
 	// set to beginning but skip header
 	MSG_SeekToBit( msg, (sizeof( uint32_t ) + sizeof( uint8_t )) << 3, SEEK_SET );
 
 	if( legacy_format )
 	{
-		int mod;
-
-		// FIXME: this is invalid, `m` servers might be geniune 47 proto servers
-		// but many servers that reply with legacy format are 47/48
-		// so at least let the user to connect them
-		p = PROTOCOL_GOLDSRC_STEAM_VERSION;
-
 		MSG_ReadString( msg ); // address
 		Q_strncpy( host, MSG_ReadString( msg ), sizeof( host ));
 		Q_strncpy( map, MSG_ReadString( msg ), sizeof( map ));
 		Q_strncpy( gamedir, MSG_ReadString( msg ), sizeof( gamedir ));
 		MSG_ReadString( msg ); // game description
+
+		if( MSG_GetNumBytesLeft( msg ) < 7 )
+			return;
+
 		numcl = MSG_ReadByte( msg );
 		maxcl = MSG_ReadByte( msg );
-		MSG_ReadByte( msg ); // protocol version
+		p = MSG_ReadByte( msg ); // protocol version
+		if( p != PROTOCOL_GOLDSRC_WON45_VERSION && p != PROTOCOL_GOLDSRC_WON46_VERSION )
+			p = PROTOCOL_GOLDSRC_STEAM_VERSION;
 		MSG_ReadByte( msg ); // server type
 		MSG_ReadByte( msg ); // operating system
 		password = MSG_ReadByte( msg );
-		mod = MSG_ReadByte( msg ); // mod flag
 
-		if( mod == 1 )
+		if( MSG_ReadByte( msg ) == 1 ) // mod flag
 		{
 			MSG_ReadString( msg ); // mod URL
 			MSG_ReadString( msg ); // mod download URL
+			MSG_ReadString( msg ); // HL version (empty string)
+
+			if( MSG_GetNumBytesLeft( msg ) < 10 )
+				return;
+
 			MSG_ReadLong( msg );   // mod version
 			MSG_ReadLong( msg );   // mod size
 			MSG_ReadByte( msg );   // mod type (SP/MP)
 			MSG_ReadByte( msg );   // custom DLL flag
-			Q_strncpy( version, MSG_ReadString( msg ), sizeof( version ));
+		}
+
+		if( MSG_GetNumBytesLeft( msg ) >= 2 )
+		{
+			MSG_ReadByte( msg ); // VAC secure
 			bots = MSG_ReadByte( msg ); // bots count
 		}
 		else
 		{
-			Q_strncpy( version, MSG_ReadString( msg ), sizeof( version ));
-			bots = MSG_ReadByte( msg ); // bots count
+			bots = 0;
 		}
 	}
 	else
@@ -2392,11 +2398,11 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 		MSG_ReadByte( msg ); // server type
 		MSG_ReadByte( msg ); // operating system
 		password = MSG_ReadByte( msg );
-		Q_strncpy( version, MSG_ReadString( msg ), sizeof( version ));
+		MSG_ReadString( msg ); // version
 	}
 
 	// sanity check
-	if( maxcl > MAX_CLIENTS || numcl > MAX_CLIENTS || bots > MAX_CLIENTS || numcl > maxcl || bots > maxcl )
+	if( !maxcl || maxcl > MAX_CLIENTS || numcl > MAX_CLIENTS || bots > MAX_CLIENTS || numcl > maxcl || bots > maxcl )
 		return;
 
 	if( MSG_CheckOverflow( msg ))
@@ -2406,6 +2412,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 	}
 
 	// now construct infostring for mainui
+	s[0] = 0;
 	Info_SetValueForKeyf( s, "p", sizeof( s ), "%i", p );
 	Info_SetValueForKey( s, "gs", "1", sizeof( s )); // we only support GoldSrc here, Xash never should reply with this message
 	Info_SetValueForKey( s, "map", map, sizeof( s ));
