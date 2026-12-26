@@ -691,6 +691,7 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
 			// GoldSrc only allows it for HLTV and demo playback
 			if( !( cl.timescale >= 0.1f ) || !( cls.spectator || cls.demoplayback ))
 				cl.timescale = 1.0f;
+			cl.timescale = Q_min( cl.timescale, 100.0f );
 			break;
 		default:
 			CL_ParseUserMessage( msg, cmd, proto );
