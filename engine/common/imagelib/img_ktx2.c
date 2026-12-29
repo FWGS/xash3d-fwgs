@@ -212,6 +212,10 @@ qboolean Image_LoadKTX2( const char *name, const byte *buffer, fs_offset_t files
 	memcpy( &header, buffer + KTX2_IDENTIFIER_SIZE, sizeof( header ));
 	le_struct_swap( ktx2_header_swap, &header );
 
+	// validate the raw dimensions before storing them in the 16-bit image state
+	if( !Image_ValidSize( header.pixelWidth, header.pixelHeight, name ))
+		return false;
+
 	image.width = header.pixelWidth;
 	image.height = header.pixelHeight;
 	image.depth = Q_max( 1, header.pixelDepth );

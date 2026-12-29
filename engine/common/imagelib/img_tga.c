@@ -56,8 +56,8 @@ qboolean Image_LoadTGA( const char *name, const byte *buffer, fs_offset_t filesi
 	targa_header.colormap_size = *buf_p;				buf_p += 1;
 	targa_header.x_origin = buf_p[0] + buf_p[1] * 256;		buf_p += 2;
 	targa_header.y_origin = buf_p[0] + buf_p[1] * 256;		buf_p += 2;
-	targa_header.width = image.width = buf_p[0] + buf_p[1] * 256;	buf_p += 2;
-	targa_header.height = image.height = buf_p[0] + buf_p[1] * 256;	buf_p += 2;
+	targa_header.width = buf_p[0] + buf_p[1] * 256;	buf_p += 2;
+	targa_header.height = buf_p[0] + buf_p[1] * 256;	buf_p += 2;
 	targa_header.pixel_size = *buf_p++;
 	targa_header.attributes = *buf_p++;
 	if( buf_end - buf_p < targa_header.id_length )
@@ -65,8 +65,12 @@ qboolean Image_LoadTGA( const char *name, const byte *buffer, fs_offset_t filesi
 
 	if( targa_header.id_length != 0 ) buf_p += targa_header.id_length;	// skip TARGA image comment
 
-	// check for tga file
-	if( !Image_ValidSize( name )) return false;
+	// check for tga file, validate the header dimensions before storing them
+	if( !Image_ValidSize( targa_header.width, targa_header.height, name ))
+		return false;
+
+	image.width = targa_header.width;
+	image.height = targa_header.height;
 
 	image.type = PF_RGBA_32; // always exctracted to 32-bit buffer
 

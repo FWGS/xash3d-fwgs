@@ -75,17 +75,15 @@ qboolean Image_LoadPNG( const char *name, const byte *buffer, fs_offset_t filesi
 	}
 
 	// convert image width and height to little endian
-	image.height = png_hdr.ihdr_chunk.height = BigLong( png_hdr.ihdr_chunk.height );
-	image.width  = png_hdr.ihdr_chunk.width  = BigLong( png_hdr.ihdr_chunk.width );
+	png_hdr.ihdr_chunk.height = BigLong( png_hdr.ihdr_chunk.height );
+	png_hdr.ihdr_chunk.width  = BigLong( png_hdr.ihdr_chunk.width );
 
-	if( png_hdr.ihdr_chunk.height == 0 || png_hdr.ihdr_chunk.width == 0 )
-	{
-		Con_DPrintf( S_ERROR "%s: Invalid image size %ux%u (%s)\n", __func__, png_hdr.ihdr_chunk.width, png_hdr.ihdr_chunk.height, name );
+	// validate the raw dimensions before storing them in the 16-bit image state
+	if( !Image_ValidSize( png_hdr.ihdr_chunk.width, png_hdr.ihdr_chunk.height, name ))
 		return false;
-	}
 
-	if( !Image_ValidSize( name ))
-		return false;
+	image.height = png_hdr.ihdr_chunk.height;
+	image.width  = png_hdr.ihdr_chunk.width;
 
 	if( !( png_hdr.ihdr_chunk.colortype == PNG_CT_RGB
 	    || png_hdr.ihdr_chunk.colortype == PNG_CT_RGBA
@@ -151,6 +149,14 @@ qboolean Image_LoadPNG( const char *name, const byte *buffer, fs_offset_t filesi
 	// find all critical chunks
 	while( !has_iend_chunk && ( buf_p - buffer ) < filesize )
 	{
+		// a chunk needs at least its length, signature and CRC to fit in the file
+		if( filesize - ( buf_p - buffer ) < (fs_offset_t)( sizeof( chunk_len ) + sizeof( chunk_sign ) + sizeof( crc32 )))
+		{
+			Con_DPrintf( S_ERROR "%s: Found truncated chunk (%s)\n", __func__, name );
+			if( idat_buf ) Mem_Free( idat_buf );
+			return false;
+		}
+
 		// get chunk length
 		memcpy( &chunk_len, buf_p, sizeof( chunk_len ));
 
@@ -164,7 +170,8 @@ qboolean Image_LoadPNG( const char *name, const byte *buffer, fs_offset_t filesi
 			return false;
 		}
 
-		if( chunk_len > filesize - ( buf_p - buffer ))
+		// the signature and CRC after the data must fit in the file too
+		if( chunk_len > (uint)( filesize - ( buf_p - buffer ) - (fs_offset_t)( sizeof( chunk_len ) + sizeof( chunk_sign ) + sizeof( crc32 ))))
 		{
 			Con_DPrintf( S_ERROR "%s: Found chunk with size past file size (%s)\n", __func__, name );
 			if( idat_buf ) Mem_Free( idat_buf );
@@ -448,7 +455,7 @@ qboolean Image_LoadPNG( const char *name, const byte *buffer, fs_offset_t filesi
 	switch( png_hdr.ihdr_chunk.colortype )
 	{
 	case PNG_CT_RGB:
-		if( trns )
+		if( trns && trns_len >= 6 )
 		{
 			r_alpha = trns[0] << 8 | trns[1];
 			g_alpha = trns[2] << 8 | trns[3];
@@ -461,7 +468,7 @@ qboolean Image_LoadPNG( const char *name, const byte *buffer, fs_offset_t filesi
 			*pixbuf++ = raw[1];
 			*pixbuf++ = raw[2];
 
-			if( trns && r_alpha == raw[0]
+			if( trns && trns_len >= 6 && r_alpha == raw[0]
 			    && g_alpha == raw[1]
 			    && b_alpha == raw[2] )
 				*pixbuf++ = 0;
@@ -470,7 +477,7 @@ qboolean Image_LoadPNG( const char *name, const byte *buffer, fs_offset_t filesi
 		}
 		break;
 	case PNG_CT_GREY:
-		if( trns )
+		if( trns && trns_len >= 2 )
 			r_alpha = trns[0] << 8 | trns[1];
 
 		// stretch sub-byte samples to the full range, transparency is checked against the original sample
@@ -482,7 +489,7 @@ qboolean Image_LoadPNG( const char *name, const byte *buffer, fs_offset_t filesi
 			*pixbuf++ = raw[0] * grey_scale;
 			*pixbuf++ = raw[0] * grey_scale;
 
-			if( trns && r_alpha == raw[0] )
+			if( trns && trns_len >= 2 && r_alpha == raw[0] )
 				*pixbuf++ = 0;
 			else
 				*pixbuf++ = 0xFF;

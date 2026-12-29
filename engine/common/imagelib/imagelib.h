@@ -182,7 +182,7 @@ rgbdata_t *Image_Quantize( rgbdata_t *pic );
 void Image_Reset( void );
 byte *Image_Copy( size_t size );
 void Image_CopyParms( rgbdata_t *src );
-qboolean Image_ValidSize( const char *name );
+qboolean Image_ValidSize( uint32_t width, uint32_t height, const char *name );
 qboolean Image_LumpValidSize( const char *name );
 qboolean Image_CheckFlag( int bit );
 

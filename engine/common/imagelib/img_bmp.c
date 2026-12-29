@@ -94,18 +94,15 @@ qboolean Image_LoadBMP( const char *name, const byte *buffer, fs_offset_t filesi
 		}
 	}
 
-	// image state keeps dimensions in 16 bits
-	if( bhdr.width <= 0 || bhdr.width > IMAGE_MAXWIDTH || bhdr.height < -IMAGE_MAXHEIGHT || bhdr.height > IMAGE_MAXHEIGHT )
-	{
-		Con_DPrintf( S_ERROR "%s: %s dims out of range [%dx%d]\n", __func__, name, bhdr.width, bhdr.height );
+	// a negative height marks a top-down image, take its magnitude in unsigned arithmetic
+	uint32_t height = bhdr.height < 0 ? -(uint32_t)bhdr.height : (uint32_t)bhdr.height;
+
+	// validate the raw dimensions before storing them in the 16-bit image state
+	if( !Image_ValidSize( bhdr.width, height, name ))
 		return false;
-	}
 
 	image.width = columns = bhdr.width;
-	image.height = rows = abs( bhdr.height );
-
-	if( !Image_ValidSize( name ))
-		return false;
+	image.height = rows = (int)height;
 
 	// special case for loading qfont (menu font)
 	if( !Q_strncmp( name, "#XASH_SYSTEMFONT_001", 20 ))

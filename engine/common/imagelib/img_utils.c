@@ -236,10 +236,10 @@ void Image_AddCmdFlags( uint flags )
 	SetBits( image.cmd_flags, flags );
 }
 
-qboolean Image_ValidSize( const char *name )
+qboolean Image_ValidSize( uint32_t width, uint32_t height, const char *name )
 {
-	int max_width = IMAGE_MAXWIDTH;
-	int max_height = IMAGE_MAXHEIGHT;
+	uint32_t max_width = IMAGE_MAXWIDTH;
+	uint32_t max_height = IMAGE_MAXHEIGHT;
 
 	if( Image_CheckFlag( IL_LOAD_PLAYER_DECAL ))
 	{
@@ -247,9 +247,11 @@ qboolean Image_ValidSize( const char *name )
 		max_height = PLDECAL_MAXHEIGHT;
 	}
 
-	if( image.width > max_width || image.height > max_height || image.width <= 0 || image.height <= 0 )
+	// check the raw dimensions before they are stored in the 16-bit image state,
+	// so an oversized header can't be truncated into an in-range value
+	if( width > max_width || height > max_height || width == 0 || height == 0 )
 	{
-		Con_DPrintf( S_ERROR "Image: (%s) dims out of range [%dx%d]\n", name, image.width, image.height );
+		Con_DPrintf( S_ERROR "Image: (%s) dims out of range [%ux%u]\n", name, width, height );
 		return false;
 	}
 	return true;

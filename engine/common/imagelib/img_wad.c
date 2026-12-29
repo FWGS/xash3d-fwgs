@@ -208,12 +208,13 @@ qboolean Image_LoadMDL( const char *name, const byte *buffer, fs_offset_t filesi
 
 	int flags = pin->flags;
 
+	// validate the raw dimensions before storing them in the 16-bit image state
+	if( !Image_ValidSize( pin->width, pin->height, name ))
+		return false;
+
 	image.width = pin->width;
 	image.height = pin->height;
 	size_t pixels = image.width * image.height;
-
-	if( !Image_ValidSize( name ))
-		return false;
 
 	if( image.hint == IL_HINT_HL )
 	{
@@ -342,6 +343,11 @@ qboolean Image_LoadLMP( const char *name, const byte *buffer, fs_offset_t filesi
 		fin = (byte *)buffer;
 		memcpy( &lmp, fin, sizeof( lmp ));
 		le_struct_swap( lmp_swap, &lmp );
+
+		// validate the raw dimensions before storing them in the 16-bit image state
+		if( !Image_ValidSize( lmp.width, lmp.height, name ))
+			return false;
+
 		image.width = lmp.width;
 		image.height = lmp.height;
 		rendermode = LUMP_NORMAL;
@@ -351,9 +357,6 @@ qboolean Image_LoadLMP( const char *name, const byte *buffer, fs_offset_t filesi
 	int pixels = image.width * image.height;
 
 	if( filesize < sizeof( lmp ) + pixels )
-		return false;
-
-	if( !Image_ValidSize( name ))
 		return false;
 
 	if( image.hint != IL_HINT_Q1 && filesize > (int)sizeof(lmp) + pixels )
@@ -444,11 +447,13 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 	memcpy( &mip, buffer, sizeof( mip ));
 	if( !Image_CheckFlag( IL_HOST_ENDIAN ))
 		le_struct_swap( mip_swap, &mip );
+
+	// validate the raw dimensions before storing them in the 16-bit image state
+	if( !Image_ValidSize( mip.width, mip.height, name ))
+		return false;
+
 	image.width = mip.width;
 	image.height = mip.height;
-
-	if( !Image_ValidSize( name ))
-		return false;
 
 	memcpy( ofs, mip.offsets, sizeof( ofs ));
 	int pixels = image.width * image.height;

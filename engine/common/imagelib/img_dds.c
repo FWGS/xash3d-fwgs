@@ -359,8 +359,8 @@ qboolean Image_LoadDDS( const char *name, const byte *buffer, fs_offset_t filesi
 
 	uint depth = FBitSet( header.dwFlags, DDS_DEPTH ) ? header.dwDepth : 1;
 
-	// image state keeps dimensions in 16 bits, and volume shouldn't overflow size calculations
-	if( header.dwWidth > IMAGE_MAXWIDTH || header.dwHeight > IMAGE_MAXHEIGHT || depth > IMAGE_MAXWIDTH || (uint64_t)header.dwWidth * header.dwHeight * depth > IMAGE_MAXWIDTH * IMAGE_MAXHEIGHT )
+	// volume shouldn't overflow size calculations
+	if( depth > IMAGE_MAXWIDTH || (uint64_t)header.dwWidth * header.dwHeight * depth > IMAGE_MAXWIDTH * IMAGE_MAXHEIGHT )
 	{
 		Con_DPrintf( S_ERROR "%s: (%s) dims out of range [%ux%ux%u]\n", __func__, name, header.dwWidth, header.dwHeight, depth );
 		return false;
@@ -372,11 +372,13 @@ qboolean Image_LoadDDS( const char *name, const byte *buffer, fs_offset_t filesi
 		return false;
 	}
 
+	// validate the raw dimensions before storing them in the 16-bit image state
+	if( !Image_ValidSize( header.dwWidth, header.dwHeight, name ))
+		return false;
+
 	image.width = header.dwWidth;
 	image.height = header.dwHeight;
 	image.depth = depth;
-
-	if( !Image_ValidSize( name )) return false;
 
 	Image_DXTGetPixelFormat( &header, &header2 ); // and image type too :)
 	Image_DXTAdjustVolume( &header );
