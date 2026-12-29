@@ -61,6 +61,16 @@ void Cbuf_Clear( void )
 
 /*
 ============
+Cbuf_ClearFilteredText
+============
+*/
+void Cbuf_ClearFilteredText( void )
+{
+	filteredcmd_text.cursize = 0;
+}
+
+/*
+============
 Cbuf_GetSpace
 ============
 */
@@ -563,6 +573,16 @@ const char *GAME_EXPORT Cmd_GetName( cmd_t *cmd )
 
 /*
 ============
+Cmd_GetFlags
+============
+*/
+int Cmd_GetFlags( const cmd_t *cmd )
+{
+	return cmd->flags;
+}
+
+/*
+============
 Cmd_TokenizeString
 
 Parses the given string into command line tokens.
@@ -945,6 +965,14 @@ static void Cmd_ExecuteStringWithPrivilegeCheck( const char *text, qboolean isPr
 			cmd_currentCommandIsPrivileged = isPrivileged;
 			cmd->function();
 			cmd_currentCommandIsPrivileged = true;
+#if !XASH_DEDICATED
+			// demo content comes through the unprivileged buffer, a converted demo records only that
+			if( cls.demorecording && !cls.spectator && FBitSet( cmd->flags, CMD_CLIENTDLL ) && ( !isPrivileged || !CL_IsConvertingDemo( )))
+				CL_WriteDemoStringCmd( cmd->name );
+
+			if( cls.demoplayback && !isPrivileged )
+				CL_DemoTrackButton( cmd->name );
+#endif // !XASH_DEDICATED
 		}
 		else
 		{
@@ -991,8 +1019,8 @@ void Cmd_ForwardToServer( void )
 
 	if( cls.demoplayback )
 	{
-		if( !Q_stricmp( Cmd_Argv( 0 ), "pause" ))
-			cl.paused ^= 1;
+		if( !Q_stricmp( Cmd_Argv( 0 ), "pause" ) && !CL_IsConvertingDemo( ))
+			cl.paused = cl.demopaused = !cl.demopaused;
 		return;
 	}
 

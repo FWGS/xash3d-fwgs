@@ -1078,6 +1078,13 @@ qboolean FS_FileCopy( file_t *pOutput, file_t *pInput, int fileSize )
 
 		pInput->position = in_off - pInput->offset;
 
+		if( lseek( pInput->handle, in_off, SEEK_SET ) < 0 )
+		{
+			Con_Reportf( S_ERROR "%s: lseek failed: %s\n", __func__, strerror( errno ));
+			done = false;
+			fileSize = 0;
+		}
+
 		out_pos = lseek( pOutput->handle, 0, SEEK_CUR );
 		if( out_pos < 0 )
 		{

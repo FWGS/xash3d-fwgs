@@ -814,7 +814,7 @@ int CL_ParsePacketEntities( sizebuf_t *msg, qboolean delta, connprotocol_t proto
 		Host_Error( "%s: client entities are not initialized\n", __func__ );
 
 	// save first uncompressed packet as timestamp
-	if( cls.changelevel && !delta && cls.demorecording )
+	if( cls.signon == ( SIGNONS - 1 ) && !delta && cls.demorecording )
 		CL_WriteDemoJumpTime();
 
 	// sentinel count. save it for debug checking
