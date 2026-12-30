@@ -75,6 +75,7 @@ static struct
 	float realstarttime;
 	float timestamp;
 	float lasttime;
+	qboolean has_lasttime;
 	int entryIndex;
 	qboolean readahead; // a network message was read, read on to the usercmd that was created after it
 
@@ -430,7 +431,7 @@ static void CL_ReadDemoUserCmd( qboolean discard )
 
 		// make sure what interp info contain angles from different frames
 		// or lerping will stop working
-		if( demo.lasttime != demo.timestamp )
+		if( !demo.has_lasttime || demo.lasttime != demo.timestamp )
 		{
 			// select entry into circular buffer
 			demo.angle_position = ( demo.angle_position + 1 ) & ANGLE_MASK;
@@ -440,6 +441,7 @@ static void CL_ReadDemoUserCmd( qboolean discard )
 			a->starttime = demo.timestamp;
 			VectorCopy( pcmd->cmd.viewangles, a->viewangles );
 			demo.lasttime = demo.timestamp;
+			demo.has_lasttime = true;
 		}
 
 		// NOTE: we need to have the current outgoing sequence correct
@@ -665,6 +667,7 @@ static qboolean DEM_Xash_StartPlayback( file_t *file )
 	demo.starttime = CL_GetDemoPlaybackClock(); // for determining whether to read another message
 	memset( demo.cmds, 0, sizeof( demo.cmds ));
 	demo.angle_position = 1;
+	demo.has_lasttime = false;
 	demo.framecount = 0;
 	demo.readahead = false;
 

@@ -20,6 +20,7 @@ static struct
 	double host_fps;
 	float timestamp;
 	float lasttime;
+	qboolean has_lasttime;
 
 	// interpolation stuff
 	demoangle_t cmds[ANGLE_BACKUP];
@@ -84,6 +85,7 @@ static qboolean DEM_Quake_StartPlayback( file_t *file )
 
 	memset( demo.cmds, 0, sizeof( demo.cmds ));
 	demo.angle_position = 1;
+	demo.has_lasttime = false;
 
 	// must be after DemoStartPlayback, as CL_Disconnect_f resets the protocol
 	cls.net_protocol = PROTO_QUAKE;
@@ -158,7 +160,7 @@ static qboolean DEM_Quake_ReadMessage( byte *buffer, size_t *length )
 
 	// make sure what interp info contain angles from different frames
 	// or lerping will stop working
-	if( demo.lasttime != demo.timestamp )
+	if( !demo.has_lasttime || demo.lasttime != demo.timestamp )
 	{
 		// select entry into circular buffer
 		demo.angle_position = ( demo.angle_position + 1 ) & ANGLE_MASK;
@@ -168,6 +170,7 @@ static qboolean DEM_Quake_ReadMessage( byte *buffer, size_t *length )
 		a->starttime = demo.timestamp;
 		VectorCopy( viewangles, a->viewangles );
 		demo.lasttime = demo.timestamp;
+		demo.has_lasttime = true;
 	}
 
 	if( msglen < 0 )
