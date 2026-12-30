@@ -270,6 +270,21 @@ static void SDLash_ActiveEvent( int gain )
 
 /*
 =============
+SDLash_SaveDisplayIndex
+
+remember the display the window is on, so it opens there next time
+=============
+*/
+static void SDLash_SaveDisplayIndex( void )
+{
+	const int display_index = SDL_GetWindowDisplayIndex( host.hWnd );
+
+	if( display_index >= 0 && display_index != (int)vid_display.value )
+		Cvar_DirectSet( &vid_display, va( "%d", display_index ));
+}
+
+/*
+=============
 SDLash_EventFilter
 
 =============
@@ -397,7 +412,13 @@ static void SDLash_EventHandler( SDL_Event *event )
 		case SDL_WINDOWEVENT_MOVED:
 			if( vid_fullscreen.value == WINDOW_MODE_WINDOWED )
 				Cvar_DirectSet( &vid_maximized, "0" );
+			SDLash_SaveDisplayIndex();
 			break;
+#if SDL_VERSION_ATLEAST( 2, 0, 18 )
+		case SDL_WINDOWEVENT_DISPLAY_CHANGED:
+			SDLash_SaveDisplayIndex();
+			break;
+#endif
 		case SDL_WINDOWEVENT_MINIMIZED:
 			host.status = HOST_SLEEP;
 			Cvar_DirectSet( &vid_maximized, "0" );
