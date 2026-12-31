@@ -738,15 +738,26 @@ void SCR_LoadCreditsFont( void )
 	if( !success )
 		success = Con_LoadFixedWidthFont( "gfx/conchars", font, scale, &hud_fontrender, TF_FONT|TF_NEAREST|TF_KEEP_SOURCE );
 
-	// copy font size for client.dll
 	if( success )
 	{
+		Con_DPrintf( "Loaded HUD bitmap font (scale %.1f)\n", scale );
+
+		// copy font size for client.dll
 		clgame.scrInfo.iCharHeight = cls.creditsFont.charHeight;
 
 		for( int i = 0; i < ARRAYSIZE( cls.creditsFont.charWidths ); i++ )
 			clgame.scrInfo.charWidths[i] = cls.creditsFont.charWidths[i];
 	}
-	else Con_DPrintf( S_ERROR "failed to load HUD font\n" );
+
+	if( !font->ttfont && hud_truetype.value && hud_truetype_size.value > 0 )
+	{
+		float hudScale = ( clgame.scrInfo.iWidth > 0 && refState.width > 0 ) ? refState.width / (float)clgame.scrInfo.iWidth : 1.0f;
+		int ttfSize = (int)( hud_truetype_size.value * hudScale + 0.5f );
+		CL_LoadTrueTypeFont( font, hud_truetype_name.string, DEFAULT_MENUFONT, ttfSize, 0, 0, &hud_fontrender, scale, false );
+	}
+
+	if( !success && !font->ttfont )
+		Con_DPrintf( S_ERROR "failed to load HUD font\n" );
 }
 
 /*
@@ -899,6 +910,9 @@ void SCR_VidInit( void )
 
 	CL_ClearSpriteTextures(); // now all hud sprites are invalid
 
+	CL_FreeFont( &cls.creditsFont );
+	SCR_LoadCreditsFont();
+
 	// vid_state has changed
 	if( gameui.hInstance ) gameui.dllFuncs.pfnVidInit();
 	if( clgame.hInstance ) clgame.dllFuncs.pfnVidInit();
@@ -948,7 +962,6 @@ void SCR_Init( void )
 	}
 
 	SCR_VidInit();
-	SCR_LoadCreditsFont ();
 	SCR_RegisterTextures ();
 	SCR_InstallParticlePalette ();
 	SCR_InitCinematic();

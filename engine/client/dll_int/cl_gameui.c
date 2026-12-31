@@ -1307,6 +1307,29 @@ static int GAME_EXPORT pfnPIC_Bind( HIMAGE hPic )
 	return 1;
 }
 
+static int GAME_EXPORT UI_TTFDrawChar( void *font, int x, int y, int ch, int charH, int r, int g, int b, int a )
+{
+	return TTF_DrawCharScissored( font, x, y, ch, charH, r, g, b, a, &gameui.ds.scissor );
+}
+
+static void *UI_GetNativeObject( const char *name )
+{
+	if( !Q_strcmp( name, "TTFontFuncs" ))
+	{
+		static ttf_funcs_t ui_ttf_funcs;
+		ttf_funcs_t *funcs = TTF_GetFuncs();
+
+		if( !funcs )
+			return NULL;
+
+		ui_ttf_funcs = *funcs;
+		ui_ttf_funcs.DrawChar = UI_TTFDrawChar;
+		return &ui_ttf_funcs;
+	}
+
+	return Sys_GetNativeObject( name );
+}
+
 static ui_extendedfuncs_t gExtendedfuncs =
 {
 	pfnEnableTextInput,
@@ -1318,7 +1341,7 @@ static ui_extendedfuncs_t gExtendedfuncs =
 	pfnParseFileSafe,
 	NET_AdrToString,
 	NET_CompareAdrSort,
-	Sys_GetNativeObject,
+	UI_GetNativeObject,
 	&gNetApi,
 	pfnGetGameInfo,
 	pfnGetModInfo,
