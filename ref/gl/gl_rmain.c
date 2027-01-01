@@ -992,6 +992,7 @@ void R_RenderScene( void )
 	R_DrawEntitiesOnList();
 
 	R_DrawWaterSurfaces();
+	R_RenderDOF();
 }
 
 void R_GammaChanged( qboolean do_reset_gamma )

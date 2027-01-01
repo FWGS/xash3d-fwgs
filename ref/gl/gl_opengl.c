@@ -1373,6 +1373,7 @@ qboolean R_Init( void )
 	R_InitImages();
 	R_StudioInit();
 	R_AliasInit();
+	R_InitDOF();
 	R_ClearDecals();
 	R_ClearScene();
 
@@ -1390,6 +1391,7 @@ void R_Shutdown( void )
 		return;
 
 	GL_RemoveCommands();
+	R_ShutdownDOF();
 	GL_FreeRenderTargets();
 	R_ShutdownImages();
 #if !XASH_GLES && !XASH_GL_STATIC
